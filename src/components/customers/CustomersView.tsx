@@ -21,6 +21,7 @@ import {
   Share2,
   DollarSign,
   Scale,
+  AlertCircle,
 } from 'lucide-react';
 import {
   Customer,
@@ -51,7 +52,7 @@ interface CustomersViewProps {
   settings: AppSettings;
   onAddCustomer: (customer: Omit<Customer, 'id' | 'createdAt'>) => void;
   onUpdateCustomer: (customer: Customer) => void;
-  onDeleteCustomer: (customerId: string) => void;
+  onDeleteCustomer: (customerId: string) => { success: boolean; message: string } | void;
   onAddPayment: (payment: Omit<CustomerPayment, 'id' | 'createdAt'>) => void;
   onDeletePayment: (paymentId: string) => void;
   getCustomerBalance: (customerId: string) => number;
@@ -93,6 +94,15 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   const [statementCustomer, setStatementCustomer] = useState<Customer | null>(null);
   const [deleteCustomerTarget, setDeleteCustomerTarget] = useState<Customer | null>(null);
   const [deletePaymentTarget, setDeletePaymentTarget] = useState<CustomerPayment | null>(null);
+  const [deleteErrorMessage, setDeleteErrorMessage] = useState<string | null>(null);
+
+  // Active debt calculation for customer deletion validation
+  const deleteTargetDebt = useMemo(() => {
+    if (!deleteCustomerTarget) return { syp: 0, usd: 0, hasDebt: false };
+    const dual = LocalDatabase.getCustomerDualBalance(deleteCustomerTarget.id);
+    const hasDebt = Math.abs(dual.syp) > 1 || Math.abs(dual.usd) > 0.01;
+    return { ...dual, hasDebt };
+  }, [deleteCustomerTarget, invoices, payments]);
 
   // Form fields for customer
   const [name, setName] = useState('');
@@ -1176,20 +1186,103 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
         }}
       />
 
-      {/* Confirm Customer Delete Modal */}
-      <ConfirmDeleteModal
-        isOpen={!!deleteCustomerTarget}
-        onClose={() => setDeleteCustomerTarget(null)}
-        onConfirm={() => {
-          if (deleteCustomerTarget) {
-            onDeleteCustomer(deleteCustomerTarget.id);
+      {/* Confirm Customer Delete Modal with Active Debt Protection */}
+      {deleteCustomerTarget && (
+        <Modal
+          isOpen={!!deleteCustomerTarget}
+          onClose={() => {
             setDeleteCustomerTarget(null);
-          }
-        }}
-        title="حذف العميل"
-        description={`هل أنت متأكد من حذف العميل (${deleteCustomerTarget?.name})؟`}
-        confirmText="نعم، حذف العميل"
-      />
+            setDeleteErrorMessage(null);
+          }}
+          title={deleteTargetDebt.hasDebt ? 'تعذر حذف العميل (ديون نشطة)' : 'تأكيد حذف العميل'}
+          subtitle={deleteTargetDebt.hasDebt ? 'حماية الحسابات والذمم المالية النشطة' : 'حذف ذري وآمن لسجل العميل'}
+          maxWidth="sm"
+        >
+          <div className="space-y-4 pt-1 font-display">
+            {deleteTargetDebt.hasDebt ? (
+              <div className="p-4 bg-amber-50 dark:bg-amber-950/40 rounded-2xl border border-amber-200 dark:border-amber-800 flex items-start gap-3">
+                <div className="p-2.5 bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-300 rounded-xl shrink-0 mt-0.5">
+                  <AlertCircle className="w-5 h-5" />
+                </div>
+                <div className="space-y-1.5 text-xs text-right flex-1">
+                  <h4 className="font-black text-sm text-slate-900 dark:text-white">
+                    لا يمكن حذف هذا العميل لوجود ذمم أو ديون نشطة
+                  </h4>
+                  <p className="font-bold text-amber-800 dark:text-amber-300">
+                    العميل: {deleteCustomerTarget.name}
+                  </p>
+                  <div className="p-2 bg-white dark:bg-slate-900 rounded-xl border border-amber-200/60 dark:border-amber-900/40 font-mono text-amber-700 dark:text-amber-400 font-bold">
+                    الرصيد المتبقي:{' '}
+                    {deleteTargetDebt.syp !== 0 && `${Math.round(deleteTargetDebt.syp).toLocaleString('en-US')} ل.س`}
+                    {deleteTargetDebt.syp !== 0 && deleteTargetDebt.usd !== 0 && ' + '}
+                    {deleteTargetDebt.usd !== 0 && `${deleteTargetDebt.usd.toFixed(2)} $`}
+                  </div>
+                  <p className="text-slate-600 dark:text-slate-400 leading-relaxed pt-1">
+                    لحماية الدفاتر المحاسبية، يجب سداد أو تصفية كافة الفواتير والذمم النشطة قبل حذف العميل.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="p-4 bg-red-50 dark:bg-red-950/40 rounded-2xl border border-red-200 dark:border-red-900/60 flex items-start gap-3">
+                <div className="p-2.5 bg-red-100 dark:bg-red-900/60 text-red-600 dark:text-red-400 rounded-xl shrink-0 mt-0.5">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div className="space-y-1.5 text-xs text-right flex-1">
+                  <h4 className="font-black text-sm text-slate-900 dark:text-white">
+                    هل أنت متأكد من حذف هذا العميل؟
+                  </h4>
+                  <p className="font-bold text-red-700 dark:text-red-400">
+                    {deleteCustomerTarget.name} {deleteCustomerTarget.shopName ? `(${deleteCustomerTarget.shopName})` : ''}
+                  </p>
+                  <p className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                    ✓ رصيد العميل مسدد بالكامل (0). سيتم حذف العميل وكافة سجلاته المرتبطة بشكل ذري دون ترك سجلات معلقة.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {deleteErrorMessage && (
+              <div className="p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 rounded-xl text-xs font-bold">
+                {deleteErrorMessage}
+              </div>
+            )}
+
+            <div className="flex items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteCustomerTarget(null);
+                  setDeleteErrorMessage(null);
+                }}
+                className="flex-1 py-2.5 px-4 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold rounded-xl text-xs transition cursor-pointer"
+              >
+                {deleteTargetDebt.hasDebt ? 'حسناً، فهمت' : 'إلغاء التراجع'}
+              </button>
+
+              {!deleteTargetDebt.hasDebt && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (deleteCustomerTarget) {
+                      const res = onDeleteCustomer(deleteCustomerTarget.id);
+                      if (res && !res.success) {
+                        setDeleteErrorMessage(res.message);
+                        return;
+                      }
+                      setDeleteCustomerTarget(null);
+                      setDeleteErrorMessage(null);
+                    }
+                  }}
+                  className="flex-1 py-2.5 px-4 bg-red-600 hover:bg-red-700 active:bg-red-800 text-white font-black rounded-xl text-xs transition shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>تأكيد الحذف الذري</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </Modal>
+      )}
 
       {/* Confirm Customer Payment Delete Modal */}
       <ConfirmDeleteModal

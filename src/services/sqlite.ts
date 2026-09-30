@@ -696,6 +696,19 @@ export class SqliteService {
     return [];
   }
 
+  static async deleteCustomer(customerId: string): Promise<void> {
+    if (!this.db || !this.isNativeAndroid()) return;
+    await this.db.execute('BEGIN TRANSACTION;');
+    try {
+      await this.db.run('DELETE FROM customer_payments WHERE customer_id = ?;', [customerId]);
+      await this.db.run('DELETE FROM customers WHERE id = ?;', [customerId]);
+      await this.db.execute('COMMIT;');
+    } catch (e) {
+      await this.db.execute('ROLLBACK;');
+      throw e;
+    }
+  }
+
   // Suppliers
   static async saveSuppliers(suppliers: Supplier[]): Promise<void> {
     if (!this.db || !this.isNativeAndroid()) return;

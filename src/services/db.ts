@@ -299,15 +299,7 @@ export class LocalDatabase {
 
   // Invoices
   static getInvoices(): Invoice[] {
-    const list = loadItem<Invoice[]>(STORAGE_KEYS.INVOICES, initialInvoices);
-    if (!list.some((i) => i.id === 'inv_2' || i.customerId === 'cust_4')) {
-      const inv2 = initialInvoices.find((i) => i.id === 'inv_2');
-      if (inv2) {
-        list.push(inv2);
-        this.saveInvoices(list);
-      }
-    }
-    return list;
+    return loadItem<Invoice[]>(STORAGE_KEYS.INVOICES, initialInvoices);
   }
 
   static saveInvoices(invoices: Invoice[]): void {
@@ -645,15 +637,7 @@ export class LocalDatabase {
 
   // Customers
   static getCustomers(): Customer[] {
-    const list = loadItem<Customer[]>(STORAGE_KEYS.CUSTOMERS, initialCustomers);
-    if (!list.some((c) => c.id === 'cust_4' || c.name.includes('عطايا'))) {
-      const ataya = initialCustomers.find((c) => c.id === 'cust_4');
-      if (ataya) {
-        list.push(ataya);
-        this.saveCustomers(list);
-      }
-    }
-    return list;
+    return loadItem<Customer[]>(STORAGE_KEYS.CUSTOMERS, initialCustomers);
   }
 
   static saveCustomers(customers: Customer[]): void {
@@ -681,9 +665,48 @@ export class LocalDatabase {
     }
   }
 
-  static deleteCustomer(customerId: string): void {
-    const customers = this.getCustomers().filter((c) => c.id !== customerId);
-    this.saveCustomers(customers);
+  static deleteCustomer(customerId: string): { success: boolean; message: string } {
+    const customers = this.getCustomers();
+    const customer = customers.find((c) => c.id === customerId);
+    if (!customer) {
+      return { success: false, message: 'العميل غير موجود' };
+    }
+
+    // 1. Verify active debts: Customer must have NO active debts before deletion
+    const dual = this.getCustomerDualBalance(customerId);
+    const hasActiveDebt = Math.abs(dual.syp) > 1 || Math.abs(dual.usd) > 0.01;
+    if (hasActiveDebt) {
+      const debtParts: string[] = [];
+      if (Math.abs(dual.syp) > 1) {
+        debtParts.push(`${Math.round(dual.syp).toLocaleString('en-US')} ل.س`);
+      }
+      if (Math.abs(dual.usd) > 0.01) {
+        debtParts.push(`${dual.usd.toFixed(2)} $`);
+      }
+      return {
+        success: false,
+        message: `لا يمكن حذف العميل (${customer.name}) لوجود ذمم أو ديون نشطة غير مسددة على حسابه (${debtParts.join(' و ')}). يرجى تصفية وسداد الرصيد أو فواتيره المرتبطة أولاً قبل الحذف.`,
+      };
+    }
+
+    // 2. Cascade delete customer payments & clean up customer record atomically
+    const payments = this.getCustomerPayments().filter((p) => p.customerId !== customerId);
+    this.saveCustomerPayments(payments);
+
+    const remainingCustomers = customers.filter((c) => c.id !== customerId);
+    this.saveCustomers(remainingCustomers);
+
+    // 3. Atomically cascade delete in SQLite if on Native Android
+    if (SqliteService.isNativeAndroid()) {
+      SqliteService.deleteCustomer(customerId).catch((err: unknown) => {
+        console.error('SQLite customer atomic delete error:', err);
+      });
+    }
+
+    return {
+      success: true,
+      message: `تم حذف العميل (${customer.name}) بنجاح.`,
+    };
   }
 
   // Customer balance calculation:

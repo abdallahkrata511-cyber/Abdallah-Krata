@@ -230,8 +230,11 @@ export default function App() {
   };
 
   const handleDeleteCustomer = (customerId: string) => {
-    LocalDatabase.deleteCustomer(customerId);
-    reloadData();
+    const res = LocalDatabase.deleteCustomer(customerId);
+    if (res.success) {
+      reloadData();
+    }
+    return res;
   };
 
   const handleAddCustomerPayment = (

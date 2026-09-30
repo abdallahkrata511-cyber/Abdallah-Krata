@@ -33,6 +33,7 @@ export const GoodsWithdrawalModal: React.FC<GoodsWithdrawalModalProps> = ({
   const [pieces, setPieces] = useState<number>(0);
   const [notes, setNotes] = useState<string>('');
   const [date, setDate] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [formError, setFormError] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
@@ -48,19 +49,14 @@ export const GoodsWithdrawalModal: React.FC<GoodsWithdrawalModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedProduct) {
-      alert('يرجى اختيار مادة من المخزون');
+      setFormError('يرجى اختيار مادة من المخزون');
       return;
     }
     if (totalPiecesWithdrawn <= 0) {
-      alert('يرجى تحديد كمية أكبر من صفر');
+      setFormError('يرجى تحديد كمية سحب أكبر من صفر');
       return;
     }
-    if (totalPiecesWithdrawn > selectedProduct.totalPiecesInStock) {
-      const confirmOver = window.confirm(
-        `تنبيه: الكمية المطلوبة (${totalPiecesWithdrawn} قطعة) تفوق المتوفر في المستودع (${selectedProduct.totalPiecesInStock} قطعة). هل تريد المتابعة على أية حال؟`
-      );
-      if (!confirmOver) return;
-    }
+    setFormError(null);
 
     LocalDatabase.addGoodsWithdrawal({
       person,
@@ -93,6 +89,13 @@ export const GoodsWithdrawalModal: React.FC<GoodsWithdrawalModalProps> = ({
         <div className="p-3.5 bg-amber-50 dark:bg-amber-950/30 rounded-2xl border border-amber-200 dark:border-amber-900/40 text-xs text-amber-900 dark:text-amber-300 leading-relaxed">
           <strong>قاعدة محاسبة الشركاء:</strong> تخصم هذه البضاعة من المخزون <strong>بسعر التكلفة الصافي للمورد</strong> وتسجل ديناً في حساب المسحوبات الشخصية دون احتساب أي أرباح، مع الحفاظ على سلامة الصندوق.
         </div>
+
+        {formError && (
+          <div className="p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 rounded-xl text-xs font-bold flex items-center gap-2">
+            <span>⚠️</span>
+            <span>{formError}</span>
+          </div>
+        )}
 
         {/* Who is withdrawing */}
         <div>

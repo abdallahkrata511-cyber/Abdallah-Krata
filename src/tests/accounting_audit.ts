@@ -197,6 +197,65 @@ if (typeof localStorage === 'undefined') {
   assert(LocalDatabase.getSettings().themeMode === 'dark', 'Test 14.2: Night mode persists');
 }
 
+// 10. Customer Deletion Validation & Non-Resurrection Tests
+{
+  // Create customer with active debt
+  const custWithDebt = LocalDatabase.addCustomer({
+    name: 'عميل اختبار ذمة مدينة',
+    phone: '0999999999',
+    shopName: 'محل تجربة',
+    address: 'دمشق',
+    initialDebt: 250000,
+    currency: 'SYP',
+  });
+
+  const deleteAttempt1 = LocalDatabase.deleteCustomer(custWithDebt.id);
+  assert(
+    deleteAttempt1.success === false,
+    'Test 10.1: Customer with active debt cannot be deleted',
+    deleteAttempt1
+  );
+
+  // Create customer with 0 debt
+  const zeroDebtCust = LocalDatabase.addCustomer({
+    name: 'عميل اختبار رصيد صفر',
+    phone: '0988888888',
+    shopName: 'محل بدون دين',
+    address: 'حلب',
+    initialDebt: 0,
+    currency: 'SYP',
+  });
+
+  const deleteAttempt2 = LocalDatabase.deleteCustomer(zeroDebtCust.id);
+  assert(
+    deleteAttempt2.success === true,
+    'Test 10.2: Customer with zero debt can be deleted successfully',
+    deleteAttempt2
+  );
+
+  const found = LocalDatabase.getCustomers().some(c => c.id === zeroDebtCust.id);
+  assert(!found, 'Test 10.3: Deleted customer is not resurrected by getCustomers()');
+
+  // Verify deletion of cust_4 / ataya is permanent if deleted
+  const atayaCust = LocalDatabase.getCustomers().find(c => c.id === 'cust_4');
+  if (atayaCust) {
+    // If debt is cleared, it can be deleted
+    atayaCust.initialDebt = 0;
+    LocalDatabase.updateCustomer(atayaCust);
+
+    // Also delete any invoice for him if exists
+    const atayaInvoices = LocalDatabase.getInvoices().filter(i => i.customerId === 'cust_4');
+    for (const inv of atayaInvoices) {
+      LocalDatabase.deleteInvoice(inv.id);
+    }
+
+    const delAtaya = LocalDatabase.deleteCustomer('cust_4');
+    assert(delAtaya.success === true, 'Test 10.4: Customer عطايا (أبو أحمد) deletes when debt is 0');
+    const atayaReborn = LocalDatabase.getCustomers().some(c => c.id === 'cust_4');
+    assert(!atayaReborn, 'Test 10.5: Customer عطايا (أبو أحمد) is NOT forcibly re-added');
+  }
+}
+
 console.log('====================================================');
 console.log(`🏁 TEST RESULTS: ${passedTests}/${totalTests} TESTS PASSED`);
 console.log('====================================================');

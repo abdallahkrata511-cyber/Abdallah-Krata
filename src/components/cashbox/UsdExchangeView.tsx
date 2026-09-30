@@ -17,6 +17,7 @@ import {
 import { AppSettings, UsdPurchase } from '../../types';
 import { LocalDatabase } from '../../services/db';
 import { UsdPurchaseModal } from './UsdPurchaseModal';
+import { ConfirmDeleteModal } from '../common/ConfirmDeleteModal';
 
 interface UsdExchangeViewProps {
   settings: AppSettings;
@@ -29,6 +30,7 @@ export const UsdExchangeView: React.FC<UsdExchangeViewProps> = ({
   onRefreshData,
 }) => {
   const [isPurchaseModalOpen, setIsPurchaseModalOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<UsdPurchase | null>(null);
 
   const purchases = useMemo(() => {
     return LocalDatabase.getUsdPurchases();
@@ -52,12 +54,10 @@ export const UsdExchangeView: React.FC<UsdExchangeViewProps> = ({
     return Math.round(totalSypSpent / totalUsdPurchased);
   }, [totalUsdPurchased, totalSypSpent]);
 
-  const handleDelete = (id: string) => {
-    const isConfirm = window.confirm(
-      'هل أنت متأكد من حذف عملية شراء الدولار هذه؟ سيتم استرجاع المبلغ بالليرة السورية وخصم الدولار من الصندوق.'
-    );
-    if (!isConfirm) return;
-    LocalDatabase.deleteUsdPurchase(id);
+  const handleConfirmDelete = () => {
+    if (!deleteTarget) return;
+    LocalDatabase.deleteUsdPurchase(deleteTarget.id);
+    setDeleteTarget(null);
     if (onRefreshData) onRefreshData();
   };
 
@@ -244,7 +244,7 @@ export const UsdExchangeView: React.FC<UsdExchangeViewProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => handleDelete(p.id)}
+                      onClick={() => setDeleteTarget(p)}
                       className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-xl transition cursor-pointer"
                       title="حذف العملية واسترجاع الأموال"
                     >
@@ -267,6 +267,20 @@ export const UsdExchangeView: React.FC<UsdExchangeViewProps> = ({
           setIsPurchaseModalOpen(false);
           if (onRefreshData) onRefreshData();
         }}
+      />
+
+      {/* Confirm USD Purchase Deletion Modal */}
+      <ConfirmDeleteModal
+        isOpen={!!deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+        title="حذف عملية شراء الدولار"
+        description={
+          deleteTarget
+            ? `هل أنت متأكد من حذف عملية شراء الدولار بقيمة (${deleteTarget.amountUSD.toLocaleString()} $) بتكلفة (${deleteTarget.costSYP.toLocaleString()} ل.س)؟ سيتم عكس القيد تلقائياً وإعادة الليرة السورية وخصم الدولار من رصيد الصندوق.`
+            : ''
+        }
+        confirmText="نعم، حذف وعكس الحركة"
       />
     </div>
   );
