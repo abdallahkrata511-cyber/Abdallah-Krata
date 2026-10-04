@@ -17,6 +17,8 @@ import {
   ArrowDownLeft,
   ArrowDownUp,
   Handshake,
+  HandCoins,
+  UserMinus,
 } from 'lucide-react';
 import { ActiveTab } from '../../types';
 
@@ -97,6 +99,20 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
       subtitle: 'مستحقات الموردين وفواتير الشراء',
       icon: Truck,
       color: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
+    },
+    {
+      id: 'other_debts' as ActiveTab,
+      label: 'ديون أخرى (لنا وعلينا)',
+      subtitle: 'قروض وأشخاص خارج العملاء والموردين',
+      icon: HandCoins,
+      color: 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400',
+    },
+    {
+      id: 'personal_debts' as ActiveTab,
+      label: 'ديوني الشخصية',
+      subtitle: 'ديون شخصية عليّ معزولة عن العمل',
+      icon: UserMinus,
+      color: 'bg-orange-500/10 text-orange-600 dark:text-orange-400',
     },
     {
       id: 'expenses' as ActiveTab,

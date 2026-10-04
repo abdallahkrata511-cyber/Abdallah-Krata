@@ -15,6 +15,11 @@ import {
   GoodsWithdrawal,
   PartnerCapitalTransaction,
   InventoryBatch,
+  PersonalDebt,
+  OtherDebt,
+  CustomerCredit,
+  OtherDebtPayment,
+  CustomerCreditAllocation,
 } from '../types';
 
 const DB_NAME = 'al_ataya_food_distribution';
@@ -24,9 +29,38 @@ export class SqliteService {
   private static sqliteConnection: SQLiteConnection | null = null;
   private static db: SQLiteDBConnection | null = null;
   private static isInitialized = false;
+  private static writeQueue: Promise<any> = Promise.resolve();
 
   static isNativeAndroid(): boolean {
-    return Capacitor.getPlatform() === 'android';
+    return Capacitor.getPlatform() === 'android' || (this.db !== null && (this.db as any).__isTestConnection);
+  }
+
+  static setTestingDatabase(adapter: any): void {
+    this.db = adapter;
+    this.isInitialized = false;
+  }
+
+  static enqueueWrite<T>(op: () => Promise<T>): Promise<T> {
+    const run = async (): Promise<T> => {
+      try {
+        return await op();
+      } catch (err) {
+        console.warn('SQLite write failed, retrying once...', err);
+        try {
+          return await op();
+        } catch (retryErr) {
+          console.error('SQLite write permanent error:', retryErr);
+          throw retryErr;
+        }
+      }
+    };
+    const result = this.writeQueue.then(run, run);
+    this.writeQueue = result.catch(() => {});
+    return result;
+  }
+
+  static async flush(): Promise<void> {
+    await this.writeQueue;
   }
 
   static async init(): Promise<boolean> {
@@ -180,9 +214,26 @@ export class SqliteService {
         address TEXT,
         initialDebt REAL,
         initialDebtUSD REAL,
+        initialDebtSYP REAL,
         currency TEXT,
         notes TEXT,
         createdAt TEXT,
+        raw_json TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS customer_credits (
+        id TEXT PRIMARY KEY,
+        customerId TEXT,
+        customerName TEXT,
+        amount REAL,
+        remainingAmount REAL,
+        currency TEXT,
+        sourceType TEXT,
+        sourceReferenceId TEXT,
+        date TEXT,
+        notes TEXT,
+        createdAt TEXT,
+        updatedAt TEXT,
         raw_json TEXT
       );
 
@@ -303,6 +354,57 @@ export class SqliteService {
         raw_json TEXT
       );
 
+      CREATE TABLE IF NOT EXISTS personal_debts (
+        id TEXT PRIMARY KEY,
+        personName TEXT,
+        amount REAL,
+        currency TEXT,
+        date TEXT,
+        notes TEXT,
+        status TEXT,
+        createdAt TEXT,
+        updatedAt TEXT,
+        raw_json TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS other_debts (
+        id TEXT PRIMARY KEY,
+        personName TEXT,
+        type TEXT,
+        amount REAL,
+        currency TEXT,
+        source TEXT,
+        destination TEXT,
+        date TEXT,
+        notes TEXT,
+        status TEXT,
+        isBusiness INTEGER,
+        paidAmount REAL,
+        remainingAmount REAL,
+        createdAt TEXT,
+        updatedAt TEXT,
+        raw_json TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS other_debt_payments (
+        id TEXT PRIMARY KEY,
+        debtId TEXT,
+        personName TEXT,
+        amount REAL,
+        currency TEXT,
+        paymentCurrency TEXT,
+        paymentAmount REAL,
+        allocatedAmount REAL,
+        allocatedCurrency TEXT,
+        exchangeRate REAL,
+        destination TEXT,
+        source TEXT,
+        date TEXT,
+        notes TEXT,
+        createdAt TEXT,
+        raw_json TEXT
+      );
+
       CREATE INDEX IF NOT EXISTS idx_products_name ON products(name);
       CREATE INDEX IF NOT EXISTS idx_invoices_customer ON invoices(customerId);
       CREATE INDEX IF NOT EXISTS idx_invoices_date ON invoices(date);
@@ -310,8 +412,12 @@ export class SqliteService {
       CREATE INDEX IF NOT EXISTS idx_batches_product ON inventory_batches(productId);
       CREATE INDEX IF NOT EXISTS idx_batches_remaining ON inventory_batches(remainingPieces);
       CREATE INDEX IF NOT EXISTS idx_cust_payments ON customer_payments(customerId);
+      CREATE INDEX IF NOT EXISTS idx_cust_credits ON customer_credits(customerId);
       CREATE INDEX IF NOT EXISTS idx_supp_txs ON supplier_transactions(supplierId);
       CREATE INDEX IF NOT EXISTS idx_cash_txs_date ON cash_transactions(date);
+      CREATE INDEX IF NOT EXISTS idx_personal_debts_date ON personal_debts(date);
+      CREATE INDEX IF NOT EXISTS idx_other_debts_date ON other_debts(date);
+      CREATE INDEX IF NOT EXISTS idx_other_debt_payments ON other_debt_payments(debtId);
     `;
 
     await this.db.execute(schema);
@@ -430,6 +536,20 @@ export class SqliteService {
       if (rawCapitalTxs) {
         const list: PartnerCapitalTransaction[] = JSON.parse(rawCapitalTxs);
         await this.savePartnerCapitalTransactions(list);
+      }
+
+      // 15. Other debts
+      const rawOtherDebts = localStorage.getItem('al_ataya_other_debts_v1');
+      if (rawOtherDebts) {
+        const list: OtherDebt[] = JSON.parse(rawOtherDebts);
+        await this.saveOtherDebts(list);
+      }
+
+      // 16. Personal debts
+      const rawPersonalDebts = localStorage.getItem('al_ataya_personal_debts_v1');
+      if (rawPersonalDebts) {
+        const list: PersonalDebt[] = JSON.parse(rawPersonalDebts);
+        await this.savePersonalDebts(list);
       }
 
       // Mark migration completed
@@ -700,7 +820,8 @@ export class SqliteService {
     if (!this.db || !this.isNativeAndroid()) return;
     await this.db.execute('BEGIN TRANSACTION;');
     try {
-      await this.db.run('DELETE FROM customer_payments WHERE customer_id = ?;', [customerId]);
+      await this.db.run('DELETE FROM customer_payments WHERE customerId = ?;', [customerId]);
+      await this.db.run('DELETE FROM customer_credits WHERE customerId = ?;', [customerId]);
       await this.db.run('DELETE FROM customers WHERE id = ?;', [customerId]);
       await this.db.execute('COMMIT;');
     } catch (e) {
@@ -1036,6 +1157,181 @@ export class SqliteService {
   static async loadPartnerCapitalTransactions(): Promise<PartnerCapitalTransaction[] | null> {
     if (!this.db || !this.isNativeAndroid()) return null;
     const res = await this.db.query('SELECT raw_json FROM partner_capital_transactions;');
+    if (res.values) {
+      return res.values.map((row: any) => JSON.parse(row.raw_json));
+    }
+    return [];
+  }
+
+  // Other Debts
+  static async saveOtherDebts(debts: OtherDebt[]): Promise<void> {
+    if (!this.db || !this.isNativeAndroid()) return;
+    await this.db.execute('BEGIN TRANSACTION;');
+    try {
+      await this.db.run('DELETE FROM other_debts;');
+      for (const d of debts) {
+        await this.db.run(
+          `INSERT INTO other_debts (id, personName, type, amount, currency, source, destination, date, notes, status, isBusiness, paidAmount, remainingAmount, createdAt, updatedAt, raw_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+          [
+            d.id,
+            d.personName,
+            d.type,
+            d.amount,
+            d.currency,
+            d.source,
+            d.destination || '',
+            d.date,
+            d.notes || '',
+            d.status || 'active',
+            d.isBusiness ? 1 : 0,
+            d.paidAmount || 0,
+            d.remainingAmount !== undefined ? d.remainingAmount : d.amount,
+            d.createdAt,
+            d.updatedAt || d.createdAt,
+            JSON.stringify(d),
+          ]
+        );
+      }
+      await this.db.execute('COMMIT;');
+    } catch (e) {
+      await this.db.execute('ROLLBACK;');
+      throw e;
+    }
+  }
+
+  static async loadOtherDebts(): Promise<OtherDebt[] | null> {
+    if (!this.db || !this.isNativeAndroid()) return null;
+    const res = await this.db.query('SELECT raw_json FROM other_debts;');
+    if (res.values) {
+      return res.values.map((row: any) => JSON.parse(row.raw_json));
+    }
+    return [];
+  }
+
+  // Personal Debts
+  static async savePersonalDebts(debts: PersonalDebt[]): Promise<void> {
+    if (!this.db || !this.isNativeAndroid()) return;
+    await this.db.execute('BEGIN TRANSACTION;');
+    try {
+      await this.db.run('DELETE FROM personal_debts;');
+      for (const d of debts) {
+        await this.db.run(
+          `INSERT INTO personal_debts (id, personName, amount, currency, date, notes, status, createdAt, updatedAt, raw_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+          [
+            d.id,
+            d.personName,
+            d.amount,
+            d.currency,
+            d.date,
+            d.notes || '',
+            d.status || 'active',
+            d.createdAt,
+            d.updatedAt || d.createdAt,
+            JSON.stringify(d),
+          ]
+        );
+      }
+      await this.db.execute('COMMIT;');
+    } catch (e) {
+      await this.db.execute('ROLLBACK;');
+      throw e;
+    }
+  }
+
+  static async loadPersonalDebts(): Promise<PersonalDebt[] | null> {
+    if (!this.db || !this.isNativeAndroid()) return null;
+    const res = await this.db.query('SELECT raw_json FROM personal_debts;');
+    if (res.values) {
+      return res.values.map((row: any) => JSON.parse(row.raw_json));
+    }
+    return [];
+  }
+
+  // Customer Credits
+  static async saveCustomerCredits(credits: CustomerCredit[]): Promise<void> {
+    if (!this.db || !this.isNativeAndroid()) return;
+    await this.db.execute('BEGIN TRANSACTION;');
+    try {
+      await this.db.run('DELETE FROM customer_credits;');
+      for (const c of credits) {
+        await this.db.run(
+          `INSERT INTO customer_credits (id, customerId, customerName, amount, remainingAmount, currency, sourceType, sourceReferenceId, date, notes, createdAt, updatedAt, raw_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+          [
+            c.id,
+            c.customerId,
+            c.customerName,
+            c.amount,
+            c.remainingAmount,
+            c.currency,
+            c.sourceType,
+            c.sourceReferenceId || '',
+            c.date,
+            c.notes || '',
+            c.createdAt,
+            c.updatedAt || c.createdAt,
+            JSON.stringify(c),
+          ]
+        );
+      }
+      await this.db.execute('COMMIT;');
+    } catch (e) {
+      await this.db.execute('ROLLBACK;');
+      throw e;
+    }
+  }
+
+  static async loadCustomerCredits(): Promise<CustomerCredit[] | null> {
+    if (!this.db || !this.isNativeAndroid()) return null;
+    const res = await this.db.query('SELECT raw_json FROM customer_credits;');
+    if (res.values) {
+      return res.values.map((row: any) => JSON.parse(row.raw_json));
+    }
+    return [];
+  }
+
+  // Other Debt Payments
+  static async saveOtherDebtPayments(payments: OtherDebtPayment[]): Promise<void> {
+    if (!this.db || !this.isNativeAndroid()) return;
+    await this.db.execute('BEGIN TRANSACTION;');
+    try {
+      await this.db.run('DELETE FROM other_debt_payments;');
+      for (const p of payments) {
+        await this.db.run(
+          `INSERT INTO other_debt_payments (id, debtId, personName, amount, currency, paymentCurrency, paymentAmount, allocatedAmount, allocatedCurrency, exchangeRate, destination, source, date, notes, createdAt, raw_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+          [
+            p.id,
+            p.debtId,
+            p.personName,
+            p.amount,
+            p.currency,
+            p.paymentCurrency || p.currency,
+            p.paymentAmount || p.amount,
+            p.allocatedAmount || p.amount,
+            p.allocatedCurrency || p.currency,
+            p.exchangeRate || 0,
+            p.destination,
+            p.source || '',
+            p.date,
+            p.notes || '',
+            p.createdAt,
+            JSON.stringify(p),
+          ]
+        );
+      }
+      await this.db.execute('COMMIT;');
+    } catch (e) {
+      await this.db.execute('ROLLBACK;');
+      throw e;
+    }
+  }
+
+  static async loadOtherDebtPayments(): Promise<OtherDebtPayment[] | null> {
+    if (!this.db || !this.isNativeAndroid()) return null;
+    const res = await this.db.query('SELECT raw_json FROM other_debt_payments;');
     if (res.values) {
       return res.values.map((row: any) => JSON.parse(row.raw_json));
     }

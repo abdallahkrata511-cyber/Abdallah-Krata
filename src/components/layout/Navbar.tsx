@@ -16,6 +16,8 @@ import {
   Moon,
   ArrowDownUp,
   Handshake,
+  HandCoins,
+  UserMinus,
 } from 'lucide-react';
 import { AppSettings, ActiveTab } from '../../types';
 
@@ -73,6 +75,8 @@ export const Navbar: React.FC<NavbarProps> = ({
     { id: 'partners' as ActiveTab, label: 'الشركاء', icon: Handshake },
     { id: 'customers' as ActiveTab, label: 'العملاء', icon: Users },
     { id: 'suppliers' as ActiveTab, label: 'الموردون', icon: Truck },
+    { id: 'other_debts' as ActiveTab, label: 'ديون أخرى', icon: HandCoins },
+    { id: 'personal_debts' as ActiveTab, label: 'ديوني الشخصية', icon: UserMinus },
     { id: 'expenses' as ActiveTab, label: 'المصاريف', icon: Coins },
   ];
 

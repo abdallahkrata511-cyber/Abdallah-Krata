@@ -58,6 +58,8 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
   const [capitalExchangeRate, setCapitalExchangeRate] = useState<number>(settings.exchangeRate || 15000);
   const [capitalDate, setCapitalDate] = useState<string>(new Date().toISOString().slice(0, 10));
   const [capitalNotes, setCapitalNotes] = useState<string>('');
+  const [depositDestination, setDepositDestination] = useState<'cashbox' | 'direct_supplier_payment' | 'direct_expense' | 'initial_stock'>('cashbox');
+  const [selectedSupplierId, setSelectedSupplierId] = useState<string>('');
 
   // Cash withdrawal form state
   const [withdrawer, setWithdrawer] = useState<'abdallah' | 'partner'>('partner');
@@ -247,6 +249,8 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
     setCapitalAmount(0);
     setCapitalCurrency('USD');
     setCapitalExchangeRate(settings.exchangeRate || 15000);
+    setDepositDestination('cashbox');
+    setSelectedSupplierId('');
     setCapitalDate(new Date().toISOString().slice(0, 10));
     setCapitalNotes('');
     setIsCapitalModalOpen(true);
@@ -258,6 +262,8 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
     setCapitalAmount(tx.amount);
     setCapitalCurrency(tx.currency);
     setCapitalExchangeRate(tx.exchangeRate || settings.exchangeRate || 15000);
+    setDepositDestination(tx.depositDestination || 'cashbox');
+    setSelectedSupplierId(tx.supplierId || '');
     setCapitalDate(tx.date ? tx.date.slice(0, 10) : new Date().toISOString().slice(0, 10));
     setCapitalNotes(tx.notes || '');
     setIsCapitalModalOpen(true);
@@ -273,6 +279,8 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
       : (opRate > 0 ? Number((capitalAmount / opRate).toFixed(2)) : 0);
 
     const txDate = capitalDate ? new Date(capitalDate).toISOString() : new Date().toISOString();
+    const suppliers = LocalDatabase.getSuppliers();
+    const sup = suppliers.find((s) => s.id === selectedSupplierId);
 
     if (editingCapitalTx) {
       LocalDatabase.updatePartnerCapitalTransaction({
@@ -283,6 +291,9 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
         currency: capitalCurrency,
         exchangeRate: capitalCurrency === 'SYP' ? opRate : undefined,
         equivalentUSD,
+        depositDestination: capitalTxType === 'deposit' ? depositDestination : undefined,
+        supplierId: (capitalTxType === 'deposit' && depositDestination === 'direct_supplier_payment') ? selectedSupplierId : undefined,
+        supplierName: (capitalTxType === 'deposit' && depositDestination === 'direct_supplier_payment') ? sup?.name : undefined,
         date: txDate,
         notes: capitalNotes.trim() || undefined,
       });
@@ -294,6 +305,9 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
         currency: capitalCurrency,
         exchangeRate: capitalCurrency === 'SYP' ? opRate : undefined,
         equivalentUSD,
+        depositDestination: capitalTxType === 'deposit' ? depositDestination : undefined,
+        supplierId: (capitalTxType === 'deposit' && depositDestination === 'direct_supplier_payment') ? selectedSupplierId : undefined,
+        supplierName: (capitalTxType === 'deposit' && depositDestination === 'direct_supplier_payment') ? sup?.name : undefined,
         date: txDate,
         notes: capitalNotes.trim() || undefined,
       });
@@ -1214,6 +1228,85 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                   ${(capitalExchangeRate > 0 ? capitalAmount / capitalExchangeRate : 0).toFixed(2)} USD
                 </span>
               </div>
+            </div>
+          )}
+
+          {/* Deposit Destination (PART 12) */}
+          {capitalTxType === 'deposit' && (
+            <div className="p-3 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl space-y-2">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                وجهة إيداع رأس المال (التصنيف المحاسبي):
+              </label>
+              <div className="grid grid-cols-2 gap-1.5 text-xs font-bold">
+                <button
+                  type="button"
+                  onClick={() => setDepositDestination('cashbox')}
+                  className={`p-2 rounded-lg border text-right transition cursor-pointer ${
+                    depositDestination === 'cashbox'
+                      ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 shadow-xs'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 bg-white dark:bg-slate-900'
+                  }`}
+                >
+                  <span className="block font-black">1. في صندوق العمل</span>
+                  <span className="text-[10px] text-slate-500 font-normal">يزيد النقدية الجاهزة</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDepositDestination('direct_supplier_payment')}
+                  className={`p-2 rounded-lg border text-right transition cursor-pointer ${
+                    depositDestination === 'direct_supplier_payment'
+                      ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 shadow-xs'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 bg-white dark:bg-slate-900'
+                  }`}
+                >
+                  <span className="block font-black">2. سداد مباشر لمورد</span>
+                  <span className="text-[10px] text-slate-500 font-normal">يخفض دين المورد مباشرة</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDepositDestination('direct_expense')}
+                  className={`p-2 rounded-lg border text-right transition cursor-pointer ${
+                    depositDestination === 'direct_expense'
+                      ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 shadow-xs'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 bg-white dark:bg-slate-900'
+                  }`}
+                >
+                  <span className="block font-black">3. تمويل مباشر لمصروف</span>
+                  <span className="text-[10px] text-slate-500 font-normal">لا يمس الصندوق</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDepositDestination('initial_stock')}
+                  className={`p-2 rounded-lg border text-right transition cursor-pointer ${
+                    depositDestination === 'initial_stock'
+                      ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 shadow-xs'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 bg-white dark:bg-slate-900'
+                  }`}
+                >
+                  <span className="block font-black">4. بضاعة أول المدة</span>
+                  <span className="text-[10px] text-slate-500 font-normal">بضاعة عينية بالمستودع</span>
+                </button>
+              </div>
+
+              {depositDestination === 'direct_supplier_payment' && (
+                <div className="pt-2">
+                  <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+                    اختر المورد المستفيد:
+                  </label>
+                  <select
+                    value={selectedSupplierId}
+                    onChange={(e) => setSelectedSupplierId(e.target.value)}
+                    className="w-full h-10 px-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-semibold"
+                  >
+                    <option value="">-- اختر المورد المسدد له --</option>
+                    {LocalDatabase.getSuppliers().map((sup) => (
+                      <option key={sup.id} value={sup.id}>
+                        {sup.name} {sup.company ? `(${sup.company})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
           )}
 

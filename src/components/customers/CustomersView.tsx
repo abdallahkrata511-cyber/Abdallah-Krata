@@ -30,7 +30,7 @@ import {
   AppSettings,
   Currency,
 } from '../../types';
-import { LocalDatabase } from '../../services/db';
+import { LocalDatabase, calculateCustomerPaymentAllocation } from '../../services/db';
 import {
   exportCustomerAuditPdf,
   exportCustomerStatementPdf,
@@ -88,7 +88,30 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   const [isPaymentCustomerPickerOpen, setIsPaymentCustomerPickerOpen] = useState(false);
   const [paymentAmount, setPaymentAmount] = useState<number>(100000);
   const [paymentCurrency, setPaymentCurrency] = useState<Currency>(settings.baseCurrency);
+  const [paymentExchangeRate, setPaymentExchangeRate] = useState<number>(settings.exchangeRate || 15000);
+  const [paymentTargetDebtCurrency, setPaymentTargetDebtCurrency] = useState<'auto' | 'USD' | 'SYP'>('auto');
   const [paymentNotes, setPaymentNotes] = useState<string>('');
+
+  const rate = settings.exchangeRate || 15000;
+
+  // Active dual balance of customer selected in payment modal
+  const selectedCustDual = useMemo(() => {
+    if (!paymentCustomerId) return { syp: 0, usd: 0 };
+    return LocalDatabase.getCustomerDualBalance(paymentCustomerId);
+  }, [paymentCustomerId, invoices, payments]);
+
+  // Live calculation of payment allocation across debts (PART 11)
+  const previewAllocation = useMemo(() => {
+    if (paymentAmount <= 0) return null;
+    return calculateCustomerPaymentAllocation({
+      paymentAmount,
+      paymentCurrency,
+      customerBalanceSYP: selectedCustDual.syp,
+      customerBalanceUSD: selectedCustDual.usd,
+      exchangeRate: paymentExchangeRate || rate,
+      targetDebtCurrency: paymentTargetDebtCurrency === 'auto' ? undefined : paymentTargetDebtCurrency,
+    });
+  }, [paymentAmount, paymentCurrency, selectedCustDual, paymentExchangeRate, rate, paymentTargetDebtCurrency]);
 
   // Selected customer for full statement history view
   const [statementCustomer, setStatementCustomer] = useState<Customer | null>(null);
@@ -109,8 +132,8 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   const [shopName, setShopName] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
-  const [initialDebt, setInitialDebt] = useState(0);
-  const [currency, setCurrency] = useState<Currency>(settings.baseCurrency);
+  const [initialDebtSYP, setInitialDebtSYP] = useState(0);
+  const [initialDebtUSD, setInitialDebtUSD] = useState(0);
 
   // Customer Audit modal state (Requirement 15)
   const [isCustomerAuditOpen, setIsCustomerAuditOpen] = useState(false);
@@ -121,8 +144,6 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   const [isExportingCustPdf, setIsExportingCustPdf] = useState(false);
   const [custPdfExportMsg, setCustPdfExportMsg] = useState<string | null>(null);
 
-  const rate = settings.exchangeRate || 15000;
-
   // Open add customer
   const handleOpenAddCustomer = () => {
     setEditingCustomer(null);
@@ -130,8 +151,8 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
     setShopName('');
     setPhone('');
     setAddress('');
-    setInitialDebt(0);
-    setCurrency(settings.baseCurrency);
+    setInitialDebtSYP(0);
+    setInitialDebtUSD(0);
     setIsAddCustomerOpen(true);
   };
 
@@ -141,8 +162,10 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
     setShopName(c.shopName || '');
     setPhone(c.phone || '');
     setAddress(c.address || '');
-    setInitialDebt(c.initialDebt || 0);
-    setCurrency(c.currency || 'SYP');
+    const syp = c.initialDebtSYP !== undefined ? c.initialDebtSYP : (c.currency === 'USD' ? 0 : (c.initialDebt || 0));
+    const usd = c.initialDebtUSD !== undefined ? c.initialDebtUSD : (c.currency === 'USD' ? (c.initialDebt || 0) : (c.initialDebtUSD || 0));
+    setInitialDebtSYP(syp);
+    setInitialDebtUSD(usd);
     setIsAddCustomerOpen(true);
   };
 
@@ -157,8 +180,10 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
         shopName: shopName.trim(),
         phone: phone.trim(),
         address: address.trim(),
-        initialDebt,
-        currency,
+        initialDebtSYP,
+        initialDebtUSD,
+        initialDebt: initialDebtSYP,
+        currency: 'SYP',
       });
     } else {
       onAddCustomer({
@@ -166,8 +191,10 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
         shopName: shopName.trim(),
         phone: phone.trim(),
         address: address.trim(),
-        initialDebt,
-        currency,
+        initialDebtSYP,
+        initialDebtUSD,
+        initialDebt: initialDebtSYP,
+        currency: 'SYP',
       });
     }
 
@@ -180,6 +207,8 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
     if (customerId) setPaymentCustomerId(customerId);
     setPaymentAmount(0);
     setPaymentCurrency(settings.baseCurrency);
+    setPaymentExchangeRate(settings.exchangeRate || 15000);
+    setPaymentTargetDebtCurrency('auto');
     setPaymentNotes('');
     setIsPaymentOpen(true);
   };
@@ -196,6 +225,8 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
       customerName: cust.name,
       amount: paymentAmount,
       currency: paymentCurrency,
+      exchangeRate: paymentExchangeRate || rate,
+      targetDebtCurrency: paymentTargetDebtCurrency === 'auto' ? undefined : paymentTargetDebtCurrency,
       date: new Date().toISOString(),
       paymentMethod: 'cash',
       notes: paymentNotes.trim(),
@@ -605,35 +636,38 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
             </div>
           </div>
 
-          <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
-            <div className="flex justify-between items-center">
-              <label className="text-xs font-bold text-slate-700">
-                الدين السابق للعميل (إن وُجد):
-              </label>
-              <div className="flex bg-slate-200 p-0.5 rounded text-xs font-bold">
-                <button
-                  type="button"
-                  onClick={() => setCurrency('SYP')}
-                  className={`px-2 py-0.5 rounded ${currency === 'SYP' ? 'bg-blue-600 text-white' : ''}`}
-                >
-                  ل.س
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCurrency('USD')}
-                  className={`px-2 py-0.5 rounded ${currency === 'USD' ? 'bg-emerald-600 text-white' : ''}`}
-                >
-                  $
-                </button>
+          <div className="p-3 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl space-y-3">
+            <span className="text-xs font-black text-slate-800 dark:text-slate-200 block">
+              الأرصدة الافتتاحية السابقة للعميل (يمكن إدخال العملتين معاً):
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  الرصيد الافتتاحي بالليرة السورية (ل.س)
+                </label>
+                <NumberInput
+                  value={initialDebtSYP}
+                  onChange={(v) => setInitialDebtSYP(Math.max(0, v))}
+                  min={0}
+                  step={10000}
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  الرصيد الافتتاحي بالدولار ($)
+                </label>
+                <NumberInput
+                  value={initialDebtUSD}
+                  onChange={(v) => setInitialDebtUSD(Math.max(0, v))}
+                  min={0}
+                  step={1}
+                />
               </div>
             </div>
-
-            <NumberInput
-              value={initialDebt}
-              onChange={(v) => setInitialDebt(Math.max(0, v))}
-              min={0}
-              step={currency === 'USD' ? 5 : 10000}
-            />
+            <p className="text-[10px] text-slate-400">
+              يحفظ كلا الرصيدين بشكل مستقل تماماً في حساب العميل دون إجبار على اختيار عملة واحدة.
+            </p>
           </div>
 
           <div className="pt-2">
@@ -678,6 +712,23 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
             />
           </div>
 
+          {/* Current Customer Balance Overview */}
+          {paymentCustomerId && (
+            <div className="p-3 bg-slate-50 dark:bg-slate-800/80 rounded-xl border border-slate-200 dark:border-slate-700 space-y-1">
+              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 block">
+                ذمة العميل الحالية (Dual-Currency Debt):
+              </span>
+              <div className="flex items-center justify-between text-xs font-black">
+                <span className="text-slate-800 dark:text-slate-200">
+                  {selectedCustDual.syp.toLocaleString('en-US')} ل.س
+                </span>
+                <span className="text-blue-600 dark:text-blue-400 font-mono">
+                  ${selectedCustDual.usd.toFixed(2)} USD
+                </span>
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
@@ -693,23 +744,23 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
 
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                عملة الدفعة
+                عملة الدفعة المقبوضة
               </label>
               <div className="flex h-11 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700">
                 <button
                   type="button"
                   onClick={() => setPaymentCurrency('SYP')}
-                  className={`flex-1 rounded-lg text-xs font-bold transition ${
-                    paymentCurrency === 'SYP' ? 'bg-blue-600 text-white' : 'text-slate-600 dark:text-slate-400'
+                  className={`flex-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    paymentCurrency === 'SYP' ? 'bg-blue-600 text-white font-black' : 'text-slate-600 dark:text-slate-400'
                   }`}
                 >
-                  ل.س
+                  ل.س سوري
                 </button>
                 <button
                   type="button"
                   onClick={() => setPaymentCurrency('USD')}
-                  className={`flex-1 rounded-lg text-xs font-bold transition ${
-                    paymentCurrency === 'USD' ? 'bg-emerald-600 text-white' : 'text-slate-600 dark:text-slate-400'
+                  className={`flex-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    paymentCurrency === 'USD' ? 'bg-emerald-600 text-white font-black' : 'text-slate-600 dark:text-slate-400'
                   }`}
                 >
                   $ دولار
@@ -717,6 +768,110 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Cross-currency settlement settings (PART 11) */}
+          {(selectedCustDual.usd > 0 || selectedCustDual.syp > 0) && (
+            <div className="p-3 bg-indigo-50/50 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-900/40 rounded-xl space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-[11px] font-bold text-indigo-950 dark:text-indigo-200">
+                  سعر صرف تسوية الدفعة (ل.س / 1 $):
+                </label>
+                <div className="w-28">
+                  <NumberInput
+                    value={paymentExchangeRate}
+                    onChange={(v) => setPaymentExchangeRate(Math.max(1, v))}
+                    min={1}
+                    step={100}
+                    className="h-8 text-xs font-bold"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+                  توجيه الخصم إلى:
+                </label>
+                <div className="grid grid-cols-3 gap-1.5 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentTargetDebtCurrency('auto')}
+                    className={`py-1.5 px-2 rounded-lg border transition cursor-pointer ${
+                      paymentTargetDebtCurrency === 'auto'
+                        ? 'border-indigo-600 bg-indigo-600 text-white font-black'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    تلقائي (الأقرب)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentTargetDebtCurrency('USD')}
+                    className={`py-1.5 px-2 rounded-lg border transition cursor-pointer ${
+                      paymentTargetDebtCurrency === 'USD'
+                        ? 'border-indigo-600 bg-indigo-600 text-white font-black'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    خصم دين الدولار ($)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentTargetDebtCurrency('SYP')}
+                    className={`py-1.5 px-2 rounded-lg border transition cursor-pointer ${
+                      paymentTargetDebtCurrency === 'SYP'
+                        ? 'border-indigo-600 bg-indigo-600 text-white font-black'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    خصم دين الليرة (ل.س)
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Live Allocation Preview Box (PART 11) */}
+          {previewAllocation && (
+            <div className="p-3 bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-xl space-y-1.5 text-xs">
+              <div className="flex items-center justify-between font-bold text-emerald-950 dark:text-emerald-200 border-b border-emerald-200 dark:border-emerald-800/60 pb-1">
+                <span>أثر الدفعة على الصندوق والديون:</span>
+                <span className="font-mono text-[11px] text-emerald-700 dark:text-emerald-300">
+                  سيدخل الصندوق: +{paymentAmount.toLocaleString()} {paymentCurrency === 'USD' ? '$' : 'ل.س'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-[11px]">
+                <div>
+                  <span className="text-slate-500 block">المخصوم من دين الليرة:</span>
+                  <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
+                    -{previewAllocation.sypDebtCovered.toLocaleString()} ل.س
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">المخصوم من دين الدولار:</span>
+                  <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
+                    -${previewAllocation.usdDebtCovered.toFixed(2)} USD
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">المتبقي على العميل (ليرة):</span>
+                  <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
+                    {previewAllocation.remainingSYP.toLocaleString()} ل.س
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">المتبقي على العميل (دولار):</span>
+                  <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
+                    ${previewAllocation.remainingUSD.toFixed(2)} USD
+                  </span>
+                </div>
+              </div>
+              {previewAllocation.creditUSD > 0 && (
+                <div className="text-[10px] text-purple-700 dark:text-purple-300 pt-1 font-bold">
+                  * يوجد فائض مسدد كرصيد دائن لصالح العميل: ${previewAllocation.creditUSD.toFixed(2)} USD (~ {Math.round(previewAllocation.creditSYP).toLocaleString()} ل.س)
+                </div>
+              )}
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
@@ -747,12 +902,17 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
       {statementCustomer && (() => {
         const custInvoices = invoices.filter((i) => i.customerId === statementCustomer.id);
         const custPayments = payments.filter((p) => p.customerId === statementCustomer.id);
-        const previousBalance = statementCustomer.initialDebt || 0;
+        const initSYP = statementCustomer.initialDebtSYP !== undefined
+          ? statementCustomer.initialDebtSYP
+          : (statementCustomer.currency === 'USD' ? 0 : (statementCustomer.initialDebt || 0));
+        const initUSD = statementCustomer.initialDebtUSD !== undefined
+          ? statementCustomer.initialDebtUSD
+          : (statementCustomer.currency === 'USD' ? (statementCustomer.initialDebt || 0) : (statementCustomer.initialDebtUSD || 0));
+        const dualBalance = LocalDatabase.getCustomerDualBalance(statementCustomer.id);
         const totalInvoices = custInvoices.reduce((sum, inv) => sum + inv.finalTotal, 0);
         const totalCashFromInvoices = custInvoices.reduce((sum, inv) => sum + inv.paidAmount, 0);
         const totalStandalonePayments = custPayments.reduce((sum, p) => sum + p.amount, 0);
         const totalAllPayments = totalCashFromInvoices + totalStandalonePayments;
-        const finalCalculatedBalance = previousBalance + totalInvoices - totalAllPayments;
 
         return (
           <Modal
@@ -763,29 +923,34 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
             maxWidth="xl"
           >
             <div className="space-y-4">
-              {/* Mandatory Requirement 3: Detailed Balance Formula Card */}
+              {/* Mandatory Requirement 8 & 12: Dual-Currency Balance Breakdown Card */}
               <div className="p-4 bg-slate-50 dark:bg-slate-800/80 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-3">
                 <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-2">
                   <span className="text-xs font-black text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
                     <span>📊</span>
-                    <span>معادلة احتساب رصيد العميل التراكمي:</span>
+                    <span>ملخص رصيد العميل التراكمي (ثنائي العملة):</span>
                   </span>
                   <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                    العملة: {statementCustomer.currency || 'SYP'}
+                    سعر الصرف الحالي: 1$ = {rate.toLocaleString('en-US')} ل.س
                   </span>
                 </div>
 
                 {/* Formula Breakdown Boxes */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
-                  {/* Previous Balance */}
+                  {/* Previous Balance SYP & USD */}
                   <div className="p-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl">
                     <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 block mb-0.5">
                       1. الرصيد السابق
                     </span>
-                    <span className="text-sm font-black font-mono text-slate-800 dark:text-slate-100 block">
-                      {previousBalance.toLocaleString('en-US')}
-                    </span>
-                    <span className="text-[9px] text-slate-400">رصيد افتتاحي</span>
+                    <div className="space-y-0.5 font-mono font-bold text-xs">
+                      <div className="text-slate-900 dark:text-slate-100">
+                        {initSYP.toLocaleString('en-US')} <span className="text-[9px] text-slate-400">ل.س</span>
+                      </div>
+                      <div className="text-blue-600 dark:text-blue-400">
+                        ${initUSD.toLocaleString('en-US')} <span className="text-[9px] text-slate-400">USD</span>
+                      </div>
+                    </div>
+                    <span className="text-[9px] text-slate-400 block mt-1">رصيد افتتاحي</span>
                   </div>
 
                   {/* New Invoices */}
@@ -810,22 +975,34 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                     <span className="text-[9px] text-emerald-600">مسددة نقدياً</span>
                   </div>
 
-                  {/* Final Balance */}
+                  {/* Final Dual Balance */}
                   <div className="p-2.5 bg-red-50/80 dark:bg-red-950/40 border border-red-200 dark:border-red-900/50 rounded-xl">
                     <span className="text-[10px] font-black text-red-700 dark:text-red-300 block mb-0.5">
-                      = الرصيد النهائي
+                      = الرصيد الحالي
                     </span>
-                    <span className="text-base font-black font-mono text-red-700 dark:text-red-300 block">
-                      {finalCalculatedBalance.toLocaleString('en-US')}
-                    </span>
-                    <span className="text-[9px] font-bold text-red-600">
-                      {finalCalculatedBalance > 0 ? 'مستحق بذمة العميل' : 'حساب خالص'}
+                    <div className="space-y-0.5 font-mono font-bold text-xs">
+                      {dualBalance.syp !== 0 && (
+                        <div className={dualBalance.syp > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}>
+                          {dualBalance.syp.toLocaleString('en-US')} ل.س
+                        </div>
+                      )}
+                      {dualBalance.usd !== 0 && (
+                        <div className={dualBalance.usd > 0 ? 'text-blue-600 dark:text-blue-400' : 'text-emerald-600 dark:text-emerald-400'}>
+                          ${dualBalance.usd.toLocaleString('en-US')}
+                        </div>
+                      )}
+                      {dualBalance.syp === 0 && dualBalance.usd === 0 && (
+                        <div className="text-emerald-600 dark:text-emerald-400">0.00 (خالص)</div>
+                      )}
+                    </div>
+                    <span className="text-[9px] font-bold text-red-600 block mt-1">
+                      {dualBalance.syp > 0 || dualBalance.usd > 0 ? 'مستحق بذمة العميل' : 'حساب خالص'}
                     </span>
                   </div>
                 </div>
 
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 bg-white/70 dark:bg-slate-900/50 p-2 rounded-lg border border-slate-200 dark:border-slate-800 font-mono text-center">
-                  الرصيد النهائي ({finalCalculatedBalance.toLocaleString('en-US')}) = الرصيد السابق ({previousBalance.toLocaleString('en-US')}) + الفواتير ({totalInvoices.toLocaleString('en-US')}) − الدفعات ({totalAllPayments.toLocaleString('en-US')})
+                  الرصيد السابق: {initSYP.toLocaleString('en-US')} ل.س + ${initUSD.toLocaleString('en-US')} • الرصيد الحالي: {dualBalance.syp.toLocaleString('en-US')} ل.س + ${dualBalance.usd.toLocaleString('en-US')}
                 </div>
               </div>
 
@@ -961,37 +1138,83 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                       لا توجد دفعات مباشرة مسجلة بعد
                     </p>
                   ) : (
-                    custPayments.map((p) => (
-                      <div
-                        key={p.id}
-                        className="p-2.5 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900/40 rounded-xl flex items-center justify-between text-xs"
-                      >
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-emerald-900 dark:text-emerald-300 font-bold">دفعة نقدية</span>
-                            <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                              {new Date(p.date).toLocaleString('ar-SY')}
-                            </span>
+                    custPayments.map((p) => {
+                      const alloc = p.allocation;
+                      return (
+                        <div
+                          key={p.id}
+                          className="p-3 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900/40 rounded-xl space-y-1.5 text-xs"
+                        >
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <span className="text-emerald-900 dark:text-emerald-300 font-bold">دفعة نقدية</span>
+                                <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                                  {new Date(p.date).toLocaleString('ar-SY')}
+                                </span>
+                              </div>
+                              {p.notes && (
+                                <span className="text-[10px] text-slate-600 dark:text-slate-400 block mt-0.5">{p.notes}</span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono font-black text-emerald-700 dark:text-emerald-400 text-sm">
+                                +{p.amount.toLocaleString('en-US')} {p.currency}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setDeletePaymentTarget(p)}
+                                className="p-1 text-slate-400 hover:text-red-600 transition"
+                                title="حذف الدفعة وإعادة حساب الرصيد"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </div>
-                          {p.notes && (
-                            <span className="text-[10px] text-slate-600 dark:text-slate-400 block mt-0.5">{p.notes}</span>
+
+                          {/* Requirement 12: Historical Allocation Breakdown */}
+                          {alloc && (
+                            <div className="p-2 rounded-lg bg-white/80 dark:bg-slate-900/80 border border-emerald-200/60 dark:border-emerald-800/40 text-[11px] space-y-1">
+                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 text-slate-600 dark:text-slate-300">
+                                <div>
+                                  <span className="text-[9px] text-slate-400 block">الدفعة الأصلية:</span>
+                                  <span className="font-mono font-bold text-slate-900 dark:text-white">
+                                    {alloc.originalPaymentAmount.toLocaleString('en-US')} {alloc.originalPaymentCurrency}
+                                  </span>
+                                </div>
+                                <div>
+                                  <span className="text-[9px] text-slate-400 block">سعر الصرف المستخدم:</span>
+                                  <span className="font-mono font-bold text-slate-900 dark:text-white">
+                                    {alloc.exchangeRate.toLocaleString('en-US')} ل.س
+                                  </span>
+                                </div>
+                                <div>
+                                  <span className="text-[9px] text-slate-400 block">المخصوم من دين الدولار:</span>
+                                  <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
+                                    ${alloc.usdDebtCovered.toFixed(2)}
+                                  </span>
+                                </div>
+                                <div>
+                                  <span className="text-[9px] text-slate-400 block">المخصوم من دين الليرة:</span>
+                                  <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                                    {alloc.sypDebtCovered.toLocaleString('en-US')} ل.س
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="flex items-center justify-between pt-1 border-t border-slate-100 dark:border-slate-800 text-[10px]">
+                                <span className="text-slate-500">الرصيد المتبقي بعد الحركة:</span>
+                                <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
+                                  {alloc.remainingUSD > 0 ? `$${alloc.remainingUSD.toFixed(2)} ` : ''}
+                                  {alloc.remainingSYP > 0 ? `${alloc.remainingSYP.toLocaleString('en-US')} ل.س ` : ''}
+                                  {alloc.remainingUSD === 0 && alloc.remainingSYP === 0 ? '0.00 (مسدد)' : ''}
+                                  {alloc.creditUSD > 0 ? ` (فائض دائن: $${alloc.creditUSD.toFixed(2)})` : ''}
+                                </span>
+                              </div>
+                            </div>
                           )}
                         </div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono font-black text-emerald-700 dark:text-emerald-400 text-sm">
-                            +{p.amount.toLocaleString('en-US')} {p.currency}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setDeletePaymentTarget(p)}
-                            className="p-1 text-slate-400 hover:text-red-600 transition"
-                            title="حذف الدفعة وإعادة حساب الرصيد"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               </div>
@@ -1037,19 +1260,42 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                         notes?: string;
                       }> = [];
 
-                      if (previousBalance > 0) {
+                      const initSYP = statementCustomer.initialDebtSYP !== undefined
+                        ? statementCustomer.initialDebtSYP
+                        : (statementCustomer.currency === 'USD' ? 0 : (statementCustomer.initialDebt || 0));
+                      const initUSD = statementCustomer.initialDebtUSD !== undefined
+                        ? statementCustomer.initialDebtUSD
+                        : (statementCustomer.currency === 'USD' ? (statementCustomer.initialDebt || 0) : (statementCustomer.initialDebtUSD || 0));
+
+                      if (initSYP > 0) {
                         statementEvents.push({
                           date: statementCustomer.createdAt || '2026-01-01',
-                          description: 'رصيد افتتاحي سابق',
-                          amount: previousBalance,
-                          currency: statementCustomer.currency || 'SYP',
+                          description: 'رصيد افتتاحي سابق (ليرة سورية)',
+                          amount: initSYP,
+                          currency: 'SYP',
                           type: 'initial',
-                          impactSYP: statementCustomer.currency === 'USD' ? 0 : previousBalance,
-                          impactUSD: statementCustomer.currency === 'USD' ? previousBalance : 0,
+                          impactSYP: initSYP,
+                          impactUSD: 0,
                           balanceAfterSYP: 0,
                           balanceAfterUSD: 0,
                           exchangeRate: rate,
-                          notes: 'رصيد سابق مسجل',
+                          notes: 'رصيد افتتاحي سابق بالليرة السورية',
+                        });
+                      }
+
+                      if (initUSD > 0) {
+                        statementEvents.push({
+                          date: statementCustomer.createdAt || '2026-01-01',
+                          description: 'رصيد افتتاحي سابق (دولار)',
+                          amount: initUSD,
+                          currency: 'USD',
+                          type: 'initial',
+                          impactSYP: 0,
+                          impactUSD: initUSD,
+                          balanceAfterSYP: 0,
+                          balanceAfterUSD: 0,
+                          exchangeRate: rate,
+                          notes: 'رصيد افتتاحي سابق بالدولار',
                         });
                       }
 
@@ -1076,14 +1322,32 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
 
                       for (const p of custPayments) {
                         const pRate = (p as any).exchangeRate || rate;
+                        let impactSYP = 0;
+                        let impactUSD = 0;
+                        let desc = `دفعة نقدية مسددة (${p.paymentMethod === 'cash' ? 'نقداً' : 'حوالة'})`;
+
+                        if (p.allocation) {
+                          impactSYP = -(p.allocation.sypDebtCovered || 0);
+                          impactUSD = -(p.allocation.usdDebtCovered || 0);
+                          if (p.allocation.originalPaymentCurrency !== 'USD' && p.allocation.usdDebtCovered > 0) {
+                            desc += ` [خصم $${p.allocation.usdDebtCovered.toFixed(2)} بسعر ${p.allocation.exchangeRate.toLocaleString('en-US')}]`;
+                          } else if (p.allocation.originalPaymentCurrency === 'USD' && p.allocation.sypDebtCovered > 0) {
+                            desc += ` [خصم ${p.allocation.sypDebtCovered.toLocaleString('en-US')} ل.س بسعر ${p.allocation.exchangeRate.toLocaleString('en-US')}]`;
+                          }
+                        } else if (p.currency === 'USD') {
+                          impactUSD = -p.amount;
+                        } else {
+                          impactSYP = -p.amount;
+                        }
+
                         statementEvents.push({
                           date: p.date,
-                          description: `دفعة نقدية مسددة (${p.paymentMethod === 'cash' ? 'نقداً' : 'حوالة'})`,
+                          description: desc,
                           amount: p.amount,
                           currency: p.currency,
                           type: 'payment',
-                          impactSYP: p.currency === 'USD' ? 0 : -p.amount,
-                          impactUSD: p.currency === 'USD' ? -p.amount : 0,
+                          impactSYP,
+                          impactUSD,
                           balanceAfterSYP: 0,
                           balanceAfterUSD: 0,
                           exchangeRate: pRate,

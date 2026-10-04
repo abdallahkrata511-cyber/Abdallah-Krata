@@ -209,6 +209,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </div>
 
+            {/* CashBox Initial Balances (PART 7) */}
+            <div className="pt-2 border-t border-slate-200 dark:border-slate-700/80 space-y-2">
+              <span className="text-xs font-bold text-slate-800 dark:text-slate-200 block">
+                رصيد الصندوق الافتتاحي (مفصول بالعملتين):
+              </span>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] font-bold text-slate-600 dark:text-slate-400 block mb-0.5">
+                    النقدية بالليرة السورية (SYP):
+                  </label>
+                  <NumberInput
+                    value={formData.initialCashSYP || 0}
+                    onChange={(val) => setFormData({ ...formData, initialCashSYP: Math.max(0, val) })}
+                    min={0}
+                    step={10000}
+                    className="h-9 text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-slate-600 dark:text-slate-400 block mb-0.5">
+                    النقدية بالدولار الأمريكي ($):
+                  </label>
+                  <NumberInput
+                    value={formData.initialCashUSD || 0}
+                    onChange={(val) => setFormData({ ...formData, initialCashUSD: Math.max(0, val) })}
+                    min={0}
+                    step={50}
+                    className="h-9 text-xs font-bold"
+                  />
+                </div>
+              </div>
+            </div>
+
             {/* Partner & Capital Settings */}
             <div className="pt-2 border-t border-slate-200 dark:border-slate-700/80 space-y-2">
               <div className="flex items-center justify-between">

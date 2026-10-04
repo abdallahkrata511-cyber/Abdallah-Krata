@@ -20,6 +20,8 @@ import {
   ArrowUpRight,
   ShieldCheck,
   Scale,
+  UserMinus,
+  HandCoins,
 } from 'lucide-react';
 import { AppSettings, DailyInventoryAudit } from '../../types';
 import { LocalDatabase } from '../../services/db';
@@ -380,57 +382,128 @@ export const DailyInventoryModal: React.FC<DailyInventoryModalProps> = ({
                 </div>
               </div>
 
-              {/* Debts Summary Card: Customer Debts vs Supplier Debts */}
+              {/* Requirement 16: Debts Summary Card: Customer Debts, Supplier Debts, Other Debts, Personal Debts */}
               <div className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 space-y-3">
                 <h3 className="text-xs font-bold text-slate-500 dark:text-slate-400">
-                  الذمم والديون المتبقية (ثنائي العملة)
+                  الذمم والديون والمطالبات (ثنائي العملة)
                 </h3>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {/* Customers (لنا) */}
-                  <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200/80 dark:border-slate-800">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {/* 1. Customers (لنا) */}
+                  <div className="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-sky-700 dark:text-sky-400">
-                        ديون العملاء الإجمالية (لنا)
+                        ديون العملاء (لنا)
                       </span>
                       <Store className="w-4 h-4 text-sky-600" />
                     </div>
-                    <div className="mt-2 space-y-1">
-                      <div className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                    <div className="mt-2 space-y-0.5">
+                      <div className="text-xs font-bold text-slate-800 dark:text-slate-200">
                         {audit.customerDebtSYP.toLocaleString('en-US')}{' '}
-                        <span className="text-xs font-normal text-slate-500">ل.س</span>
+                        <span className="text-[10px] font-normal text-slate-500">ل.س</span>
                       </div>
-                      <div className="text-sm font-bold text-sky-600 dark:text-sky-400">
+                      <div className="text-xs font-bold text-sky-600 dark:text-sky-400">
                         + ${audit.customerDebtUSD.toLocaleString('en-US')} دولار
                       </div>
                     </div>
-                    <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs font-bold text-slate-900 dark:text-white flex justify-between">
-                      <span>الإجمالي مقوّماً بالدولار:</span>
+                    <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] font-bold text-slate-900 dark:text-white flex justify-between">
+                      <span>المعادل بالدولار:</span>
                       <span className="font-mono">${Math.round(audit.customerDebtsInUSD).toLocaleString('en-US')}</span>
                     </div>
                   </div>
 
-                  {/* Suppliers (علينا) */}
-                  <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200/80 dark:border-slate-800">
+                  {/* 2. Suppliers (علينا) */}
+                  <div className="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-red-600 dark:text-red-400">
-                        ديون الموردين والمطالبات (علينا)
+                        ديون الموردين (علينا)
                       </span>
                       <Truck className="w-4 h-4 text-red-600" />
                     </div>
-                    <div className="mt-2 space-y-1">
-                      <div className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                    <div className="mt-2 space-y-0.5">
+                      <div className="text-xs font-bold text-slate-800 dark:text-slate-200">
                         {audit.supplierDebtSYP.toLocaleString('en-US')}{' '}
-                        <span className="text-xs font-normal text-slate-500">ل.س</span>
+                        <span className="text-[10px] font-normal text-slate-500">ل.س</span>
                       </div>
-                      <div className="text-sm font-bold text-red-600 dark:text-red-400">
+                      <div className="text-xs font-bold text-red-600 dark:text-red-400">
                         + ${audit.supplierDebtUSD.toLocaleString('en-US')} دولار
                       </div>
                     </div>
-                    <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs font-bold text-red-600 dark:text-red-400 flex justify-between">
-                      <span>الإجمالي مقوّماً بالدولار:</span>
+                    <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] font-bold text-red-600 dark:text-red-400 flex justify-between">
+                      <span>المعادل بالدولار:</span>
                       <span className="font-mono">${Math.round(audit.supplierDebtsInUSD).toLocaleString('en-US')}</span>
                     </div>
+                  </div>
+
+                  {/* 3. Other Receivables (ديون أخرى لنا - أصل للعمل) */}
+                  <div className="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-emerald-200/80 dark:border-emerald-900/40">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                        ديون أخرى لنا (أصل للعمل)
+                      </span>
+                      <HandCoins className="w-4 h-4 text-emerald-600" />
+                    </div>
+                    <div className="mt-2 space-y-0.5">
+                      <div className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                        {(audit.otherReceivablesSYP || 0).toLocaleString('en-US')}{' '}
+                        <span className="text-[10px] font-normal text-slate-500">ل.س</span>
+                      </div>
+                      <div className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                        + ${(audit.otherReceivablesUSD || 0).toLocaleString('en-US')} دولار
+                      </div>
+                    </div>
+                    <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 flex justify-between">
+                      <span>المعادل بالدولار:</span>
+                      <span className="font-mono">${Math.round(audit.otherReceivablesInUSD || 0).toLocaleString('en-US')}</span>
+                    </div>
+                  </div>
+
+                  {/* 4. Other Payables (التزامات أخرى علينا - التزام على العمل) */}
+                  <div className="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-rose-200/80 dark:border-rose-900/40">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-rose-700 dark:text-rose-400">
+                        التزامات أخرى علينا (للعمل)
+                      </span>
+                      <ArrowUpRight className="w-4 h-4 text-rose-600" />
+                    </div>
+                    <div className="mt-2 space-y-0.5">
+                      <div className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                        {(audit.otherPayablesSYP || 0).toLocaleString('en-US')}{' '}
+                        <span className="text-[10px] font-normal text-slate-500">ل.س</span>
+                      </div>
+                      <div className="text-xs font-bold text-rose-600 dark:text-rose-400">
+                        + ${(audit.otherPayablesUSD || 0).toLocaleString('en-US')} دولار
+                      </div>
+                    </div>
+                    <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] font-bold text-rose-700 dark:text-rose-400 flex justify-between">
+                      <span>المعادل بالدولار:</span>
+                      <span className="font-mono">${Math.round(audit.otherPayablesInUSD || 0).toLocaleString('en-US')}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 5. Personal Debts Card (معزولة تماماً عن حسابات وأصول العمل) */}
+                <div className="p-3 bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/40 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
+                  <div className="flex items-center gap-2">
+                    <UserMinus className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                    <div>
+                      <span className="font-bold text-amber-900 dark:text-amber-200">
+                        ديوني الشخصية (معزولة تماماً عن موجودات والتزامات العمل):
+                      </span>
+                      <span className="text-[10px] text-amber-700 dark:text-amber-300 block">
+                        لا تدخل في رأس المال أو حقوق الملكية أو أرباح المشروع
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-4 font-mono font-bold text-amber-900 dark:text-amber-100">
+                    <span>
+                      {(audit.personalDebtsSYP || 0).toLocaleString('en-US')} ل.س
+                    </span>
+                    <span>+</span>
+                    <span>
+                      ${(audit.personalDebtsUSD || 0).toLocaleString('en-US')} USD
+                    </span>
                   </div>
                 </div>
               </div>
@@ -604,7 +677,7 @@ export const DailyInventoryModal: React.FC<DailyInventoryModalProps> = ({
             </>
           )}
 
-          {/* TAB 2: RECONCILIATION (مطابقة المشروع - Requirement 17) */}
+          {/* TAB 2: RECONCILIATION (مطابقة المشروع - PART 3 & PART 4) */}
           {activeTab === 'reconciliation' && (
             <div className="space-y-4">
               <div className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 space-y-4">
@@ -612,117 +685,268 @@ export const DailyInventoryModal: React.FC<DailyInventoryModalProps> = ({
                   <div>
                     <h3 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
                       <Scale className="w-5 h-5 text-blue-600" />
-                      <span>مطابقة المشروع المحاسبية الشاملة (Project Reconciliation)</span>
+                      <span>مطابقة المركز المالي وحقوق الملكية (Capital & Assets Reconciliation)</span>
                     </h3>
                     <p className="text-xs text-slate-500">
-                      مقارنة صافي الأصول الفعلية مع (رأس المال + أرباح العمليات - المسحوبات)
+                      معادلة رأس المال، الموجودات، الالتزامات، والمسحوبات مع الفصل التام بين أرباح العمليات وفروقات العملة
                     </p>
                   </div>
 
                   {audit.reconciliation.isBalanced ? (
                     <span className="px-3 py-1 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-black text-xs flex items-center gap-1.5 border border-emerald-300">
                       <CheckCircle2 className="w-4 h-4" />
-                      <span>الحساب متطابق 100%</span>
+                      <span>الحساب متطابق محاسبياً 100% (0.00 $)</span>
                     </span>
                   ) : (
                     <span className="px-3 py-1 rounded-full bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300 font-black text-xs flex items-center gap-1.5 border border-amber-300">
                       <AlertCircle className="w-4 h-4" />
-                      <span>يوجد فرق غير مفسر</span>
+                      <span>فرق تسوية: {audit.reconciliation.settlementDifferenceUSD || audit.reconciliation.unexplainedDifferenceUSD} $</span>
                     </span>
                   )}
                 </div>
 
-                {/* Table of reconciliation elements */}
-                <div className="space-y-2 text-xs">
-                  <div className="flex justify-between p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 font-bold">
-                    <span>1. إجمالي الأصول الفعلية (Assets):</span>
-                    <span className="text-emerald-600 font-mono font-black">
-                      ${Math.round(audit.reconciliation.totalAssetsUSD).toLocaleString()}
-                    </span>
+                {/* Section A: Business Assets Breakdown */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between font-black text-xs text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 p-2.5 rounded-xl border border-emerald-200 dark:border-emerald-800">
+                    <span>أ. موجودات المشروع وأصوله الحالية (Business Assets):</span>
+                    <span className="font-mono text-sm">${audit.reconciliation.totalAssetsUSD.toLocaleString()} USD</span>
                   </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                    <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex justify-between">
+                      <span className="text-slate-600 dark:text-slate-400">• نقدية الصندوق بالليرة:</span>
+                      <span className="font-mono font-bold text-slate-900 dark:text-white">{audit.cashSYP.toLocaleString()} ل.س</span>
+                    </div>
+                    <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex justify-between">
+                      <span className="text-slate-600 dark:text-slate-400">• نقدية الصندوق بالدولار:</span>
+                      <span className="font-mono font-bold text-blue-600">${audit.cashUSD.toLocaleString()}</span>
+                    </div>
+                    <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex justify-between">
+                      <span className="text-slate-600 dark:text-slate-400">• ديون العملاء بالليرة:</span>
+                      <span className="font-mono font-bold text-slate-900 dark:text-white">{audit.customerDebtSYP.toLocaleString()} ل.س</span>
+                    </div>
+                    <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex justify-between">
+                      <span className="text-slate-600 dark:text-slate-400">• ديون العملاء بالدولار:</span>
+                      <span className="font-mono font-bold text-sky-600">${audit.customerDebtUSD.toLocaleString()}</span>
+                    </div>
+                    <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex justify-between">
+                      <span className="text-slate-600 dark:text-slate-400">• بضاعة المخزون بالتكلفة (ليرة):</span>
+                      <span className="font-mono font-bold text-slate-900 dark:text-white">{Math.round(audit.inventoryCostSYP).toLocaleString()} ل.س</span>
+                    </div>
+                    <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex justify-between">
+                      <span className="text-slate-600 dark:text-slate-400">• بضاعة المخزون بالتكلفة (دولار):</span>
+                      <span className="font-mono font-bold text-amber-600">${Math.round(audit.inventoryCostUSD).toLocaleString()}</span>
+                    </div>
+                    {(audit.otherReceivablesSYP || 0) > 0 && (
+                      <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex justify-between">
+                        <span className="text-slate-600 dark:text-slate-400">• ديون عمل أخرى لنا بالليرة:</span>
+                        <span className="font-mono font-bold text-slate-900 dark:text-white">{audit.otherReceivablesSYP?.toLocaleString()} ل.س</span>
+                      </div>
+                    )}
+                    {(audit.otherReceivablesUSD || 0) > 0 && (
+                      <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex justify-between">
+                        <span className="text-slate-600 dark:text-slate-400">• ديون عمل أخرى لنا بالدولار:</span>
+                        <span className="font-mono font-bold text-sky-600">${audit.otherReceivablesUSD?.toLocaleString()}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
 
-                  <div className="flex justify-between p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 font-bold">
-                    <span>2. إجمالي الالتزامات والمطالبات (Liabilities):</span>
-                    <span className="text-red-600 font-mono font-black">
-                      -${Math.round(audit.reconciliation.totalLiabilitiesUSD).toLocaleString()}
-                    </span>
+                {/* Section B: Business Liabilities Breakdown */}
+                <div className="space-y-2 pt-2">
+                  <div className="flex items-center justify-between font-black text-xs text-red-800 dark:text-red-300 bg-red-50 dark:bg-red-950/40 p-2.5 rounded-xl border border-red-200 dark:border-red-800">
+                    <span>ب. التزامات ومطالبات المشروع (Business Liabilities):</span>
+                    <span className="font-mono text-sm">-${audit.reconciliation.totalLiabilitiesUSD.toLocaleString()} USD</span>
                   </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                    <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex justify-between">
+                      <span className="text-slate-600 dark:text-slate-400">• ديون الموردين بالليرة:</span>
+                      <span className="font-mono font-bold text-slate-900 dark:text-white">{audit.supplierDebtSYP.toLocaleString()} ل.س</span>
+                    </div>
+                    <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex justify-between">
+                      <span className="text-slate-600 dark:text-slate-400">• ديون الموردين بالدولار:</span>
+                      <span className="font-mono font-bold text-red-600">${audit.supplierDebtUSD.toLocaleString()}</span>
+                    </div>
+                    {(audit.otherPayablesSYP || 0) > 0 && (
+                      <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex justify-between">
+                        <span className="text-slate-600 dark:text-slate-400">• التزامات عمل أخرى بالليرة:</span>
+                        <span className="font-mono font-bold text-slate-900 dark:text-white">{audit.otherPayablesSYP?.toLocaleString()} ل.س</span>
+                      </div>
+                    )}
+                    {(audit.otherPayablesUSD || 0) > 0 && (
+                      <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex justify-between">
+                        <span className="text-slate-600 dark:text-slate-400">• التزامات عمل أخرى بالدولار:</span>
+                        <span className="font-mono font-bold text-red-600">${audit.otherPayablesUSD?.toLocaleString()}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
 
-                  <div className="flex justify-between p-2.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 font-black text-blue-900 dark:text-blue-100">
-                    <span>3. صافي الأصول الفعلي القائم (1 - 2):</span>
-                    <span className="font-mono text-sm">
-                      ${Math.round(audit.reconciliation.actualNetWorthUSD).toLocaleString()}
-                    </span>
-                  </div>
+                {/* Net Business Assets */}
+                <div className="flex justify-between p-3 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 font-black text-blue-950 dark:text-blue-100 text-xs sm:text-sm">
+                  <span>ج. صافي موجودات المشروع القائم (الأصول - الالتزامات):</span>
+                  <span className="font-mono text-base">${Math.round(audit.reconciliation.actualNetWorthUSD).toLocaleString()} USD</span>
+                </div>
 
-                  <div className="pt-2">
-                    <span className="text-[11px] font-bold text-slate-400 block mb-1">
-                      مصادر رأس المال والعمليات الدفترية:
-                    </span>
-                  </div>
+                {/* Section C: Capital, Profit & Withdrawals Cycle */}
+                <div className="space-y-2 pt-2 text-xs">
+                  <span className="text-[11px] font-bold text-slate-500 block mb-1">
+                    د. حركة رأس المال، الأرباح، والمسحوبات (Equity & Operational Movement):
+                  </span>
 
                   <div className="flex justify-between p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                    <span>• رأس مال الشريك الأساسي:</span>
+                    <span>1. رأس المال الأصلي المسجل (Initial Capital):</span>
                     <span className="font-mono font-bold text-purple-600">
                       ${audit.reconciliation.initialCapitalUSD.toLocaleString()}
                     </span>
                   </div>
 
+                  {(audit.capitalReconciliation?.additionalCapitalUSD || 0) > 0 && (
+                    <div className="flex justify-between p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                      <span>2. رأس المال المضاف (Additional Capital):</span>
+                      <span className="font-mono font-bold text-purple-600">
+                        +${audit.capitalReconciliation?.additionalCapitalUSD.toLocaleString()}
+                      </span>
+                    </div>
+                  )}
+
+                  {(audit.capitalReconciliation?.capitalRepaymentsUSD || 0) > 0 && (
+                    <div className="flex justify-between p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                      <span>3. رأس المال المسترد (Capital Repayments):</span>
+                      <span className="font-mono font-bold text-orange-600">
+                        -${audit.capitalReconciliation?.capitalRepaymentsUSD.toLocaleString()}
+                      </span>
+                    </div>
+                  )}
+
                   <div className="flex justify-between p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                    <span>• أرباح العمليات التشغيلية التراكمية (المبيعات - التكاليف - المصاريف):</span>
-                    <span className={`font-mono font-bold ${audit.reconciliation.operatingProfitUSD >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+                    <div>
+                      <span className="font-bold">4. أرباح العمليات التشغيلية (Operating Profit):</span>
+                      <span className="block text-[10px] text-slate-400">المبيعات - تكلفة البضاعة المباعة التاريخية (FIFO) - المصاريف التشغيلية</span>
+                    </div>
+                    <span className={`font-mono font-black ${audit.reconciliation.operatingProfitUSD >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
                       {audit.reconciliation.operatingProfitUSD >= 0 ? '+' : ''}${Math.round(audit.reconciliation.operatingProfitUSD).toLocaleString()}
                     </span>
                   </div>
 
                   <div className="flex justify-between p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                    <span>• إجمالي مسحوبات الشركاء (نقد وبضاعة بالتكلفة):</span>
+                    <div>
+                      <span className="font-bold">5. أثر فروقات تقييم العملة على أصول والتزامات الليرة (FX Valuation Effect):</span>
+                      <span className="block text-[10px] text-slate-400">فروقات الصرف على أرصدة الليرة الفعلية (منفصلة تماماً عن أرباح البيع)</span>
+                    </div>
+                    <span className={`font-mono font-black ${(audit.reconciliation.fxValuationGainLossUSD || 0) >= 0 ? 'text-indigo-600' : 'text-orange-600'}`}>
+                      {(audit.reconciliation.fxValuationGainLossUSD || 0) >= 0 ? '+' : ''}${Math.round(audit.reconciliation.fxValuationGainLossUSD || 0).toLocaleString()}
+                    </span>
+                  </div>
+
+                  <div className="flex justify-between p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                    <div>
+                      <span className="font-bold">6. إجمالي مسحوبات الشركاء (Drawings):</span>
+                      <span className="block text-[10px] text-slate-400">مسحوبات عبدالله + الشريك (نقدية وبضاعة بالتكلفة التاريخية)</span>
+                    </div>
                     <span className="font-mono font-bold text-red-600">
                       -${Math.round(audit.reconciliation.totalWithdrawalsUSD).toLocaleString()}
                     </span>
                   </div>
 
-                  <div className="flex justify-between p-2.5 rounded-xl bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-900 font-black text-purple-900 dark:text-purple-100">
-                    <span>4. القيمة الدفترية المتوقعة لحقوق الملكية (رأس المال + الأرباح - المسحوبات):</span>
-                    <span className="font-mono text-sm">
-                      ${Math.round(audit.reconciliation.expectedEquityUSD).toLocaleString()}
+                  <div className="flex justify-between p-3 rounded-xl bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-900 font-black text-purple-950 dark:text-purple-100">
+                    <span>القيمة الدفترية المحتسبة لحقوق الملكية (رأس المال + صافي الأرباح - المسحوبات):</span>
+                    <span className="font-mono text-base">
+                      ${Math.round(audit.reconciliation.expectedEquityUSD).toLocaleString()} USD
                     </span>
                   </div>
                 </div>
 
-                {/* THE UNEXPLAINED DIFFERENCE CARD (Requirement 17) */}
+                {/* Zero Discrepancy & Reconciliation Result Card */}
                 <div
                   className={`p-4 rounded-2xl border ${
                     audit.reconciliation.isBalanced
                       ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-900 dark:text-emerald-100'
-                      : 'bg-red-50 dark:bg-red-950/40 border-red-300 dark:border-red-800 text-red-900 dark:text-red-100'
+                      : 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-100'
                   }`}
                 >
                   <div className="flex items-center justify-between">
                     <div>
                       <span className="text-xs font-bold block">
-                        الفرق غير المفسر (Unexplained Difference):
+                        نتيجة المطابقة المحاسبية (Reconciliation Result):
                       </span>
                       <div className="text-xl sm:text-2xl font-black font-mono mt-0.5">
                         {audit.reconciliation.isBalanced ? (
-                          '0.00 $ (الحساب متطابق تماماً)'
+                          '0.00 $ (الحساب متطابق ومغلق بدقة تامة)'
                         ) : (
-                          `يوجد فرق غير مفسر: ${audit.reconciliation.unexplainedDifferenceUSD > 0 ? '+' : ''}${audit.reconciliation.unexplainedDifferenceUSD.toLocaleString()} $`
+                          `فرق التسوية المحاسبية: ${(audit.reconciliation.settlementDifferenceUSD || audit.reconciliation.unexplainedDifferenceUSD || 0).toLocaleString()} $`
                         )}
                       </div>
                     </div>
 
-                    {!audit.reconciliation.isBalanced && (
-                      <div className="text-left font-mono text-xs font-bold">
-                        ~ {(Math.round(audit.reconciliation.unexplainedDifferenceUSD * exchangeRate)).toLocaleString()} ل.س
-                      </div>
-                    )}
+                    <div className="text-left font-mono text-xs font-bold">
+                      {audit.reconciliation.isBalanced ? (
+                        <span className="text-emerald-700 dark:text-emerald-300">صافي الموجودات = حقوق الملكية</span>
+                      ) : (
+                        <span>~ {(Math.round((audit.reconciliation.settlementDifferenceUSD || 0) * exchangeRate)).toLocaleString()} ل.س</span>
+                      )}
+                    </div>
                   </div>
 
-                  {!audit.reconciliation.isBalanced && (
-                    <p className="text-[11px] text-red-700 dark:text-red-300 mt-2 pt-2 border-t border-red-200 dark:border-red-900/60">
-                      ملاحظة محاسبية: لا يتم إخفاء أي فرق في مركز العطايا. الفرق ينتج عادةً عن أي مبيعات أو مشتريات نقدية خارج الفواتير، أو فروقات أسعار الصرف غير المسجلة.
-                    </p>
+                  {audit.reconciliation.notes && audit.reconciliation.notes.length > 0 && (
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-2 pt-2 border-t border-slate-200 dark:border-slate-700/60 space-y-1">
+                      {audit.reconciliation.notes.map((note, idx) => (
+                        <div key={idx} className="flex items-center gap-1.5">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span>{note}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Requirement 17: Detailed 10 Differences Breakdown when not zero */}
+                  {!audit.reconciliation.isBalanced && audit.capitalReconciliation?.reconciliationBreakdown && (
+                    <div className="mt-3 pt-3 border-t border-amber-300 dark:border-amber-800 space-y-2">
+                      <div className="text-xs font-bold text-amber-900 dark:text-amber-200">
+                        تفصيل وتحليل فروقات التسوية المحاسبية (Reconciliation Differences Breakdown):
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px] font-mono">
+                        <div className="p-2 bg-white/80 dark:bg-slate-900/80 rounded-lg border border-amber-200 dark:border-amber-900">
+                          <span className="text-[10px] text-slate-500 block">فارق النقدية:</span>
+                          <span className="font-bold">${audit.capitalReconciliation.reconciliationBreakdown.cashDifference.toFixed(2)}</span>
+                        </div>
+                        <div className="p-2 bg-white/80 dark:bg-slate-900/80 rounded-lg border border-amber-200 dark:border-amber-900">
+                          <span className="text-[10px] text-slate-500 block">فارق العملاء:</span>
+                          <span className="font-bold">${audit.capitalReconciliation.reconciliationBreakdown.customerDifference.toFixed(2)}</span>
+                        </div>
+                        <div className="p-2 bg-white/80 dark:bg-slate-900/80 rounded-lg border border-amber-200 dark:border-amber-900">
+                          <span className="text-[10px] text-slate-500 block">فارق الموردين:</span>
+                          <span className="font-bold">${audit.capitalReconciliation.reconciliationBreakdown.supplierDifference.toFixed(2)}</span>
+                        </div>
+                        <div className="p-2 bg-white/80 dark:bg-slate-900/80 rounded-lg border border-amber-200 dark:border-amber-900">
+                          <span className="text-[10px] text-slate-500 block">فارق المخزون:</span>
+                          <span className="font-bold">${audit.capitalReconciliation.reconciliationBreakdown.inventoryDifference.toFixed(2)}</span>
+                        </div>
+                        <div className="p-2 bg-white/80 dark:bg-slate-900/80 rounded-lg border border-amber-200 dark:border-amber-900">
+                          <span className="text-[10px] text-slate-500 block">ديون أخرى لنا:</span>
+                          <span className="font-bold">${audit.capitalReconciliation.reconciliationBreakdown.otherReceivableDifference.toFixed(2)}</span>
+                        </div>
+                        <div className="p-2 bg-white/80 dark:bg-slate-900/80 rounded-lg border border-amber-200 dark:border-amber-900">
+                          <span className="text-[10px] text-slate-500 block">التزامات أخرى:</span>
+                          <span className="font-bold">${audit.capitalReconciliation.reconciliationBreakdown.otherPayableDifference.toFixed(2)}</span>
+                        </div>
+                        <div className="p-2 bg-white/80 dark:bg-slate-900/80 rounded-lg border border-amber-200 dark:border-amber-900">
+                          <span className="text-[10px] text-slate-500 block">فارق رأس المال:</span>
+                          <span className="font-bold">${audit.capitalReconciliation.reconciliationBreakdown.capitalDifference.toFixed(2)}</span>
+                        </div>
+                        <div className="p-2 bg-white/80 dark:bg-slate-900/80 rounded-lg border border-amber-200 dark:border-amber-900">
+                          <span className="text-[10px] text-slate-500 block">فارق المسحوبات:</span>
+                          <span className="font-bold">${audit.capitalReconciliation.reconciliationBreakdown.withdrawalDifference.toFixed(2)}</span>
+                        </div>
+                        <div className="p-2 bg-white/80 dark:bg-slate-900/80 rounded-lg border border-amber-200 dark:border-amber-900">
+                          <span className="text-[10px] text-slate-500 block">فارق المصاريف:</span>
+                          <span className="font-bold">${audit.capitalReconciliation.reconciliationBreakdown.expenseDifference.toFixed(2)}</span>
+                        </div>
+                        <div className="p-2 bg-white/80 dark:bg-slate-900/80 rounded-lg border border-amber-200 dark:border-amber-900">
+                          <span className="text-[10px] text-slate-500 block">فروقات الصرف:</span>
+                          <span className="font-bold">${audit.capitalReconciliation.reconciliationBreakdown.currencyConversionDifference.toFixed(2)}</span>
+                        </div>
+                      </div>
+                    </div>
                   )}
                 </div>
               </div>

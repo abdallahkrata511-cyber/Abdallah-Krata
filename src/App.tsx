@@ -26,6 +26,8 @@ import { ExpensesView } from './components/expenses/ExpensesView';
 import { PartnersView } from './components/partners/PartnersView';
 import { UsdExchangeView } from './components/cashbox/UsdExchangeView';
 import { ProfitsView } from './components/profits/ProfitsView';
+import { OtherDebtsView } from './components/debts/OtherDebtsView';
+import { PersonalDebtsView } from './components/debts/PersonalDebtsView';
 import { SettingsModal } from './components/settings/SettingsModal';
 
 export default function App() {
@@ -441,6 +443,20 @@ export default function App() {
                 onAddTransaction={handleAddSupplierTransaction}
                 onDeleteTransaction={handleDeleteSupplierTransaction}
                 getSupplierBalance={getSupplierBalance}
+              />
+            )}
+
+            {currentTab === 'other_debts' && (
+              <OtherDebtsView
+                settings={settings}
+                onRefreshData={reloadData}
+              />
+            )}
+
+            {currentTab === 'personal_debts' && (
+              <PersonalDebtsView
+                settings={settings}
+                onRefreshData={reloadData}
               />
             )}
 
