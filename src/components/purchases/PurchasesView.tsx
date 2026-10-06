@@ -317,22 +317,26 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
       notes: notes.trim(),
     };
 
-    if (editingInvoice) {
-      const updated: PurchaseInvoice = {
-        ...editingInvoice,
-        ...invoicePayload,
-        updatedAt: new Date().toISOString(),
-      };
-      onUpdatePurchaseInvoice(updated);
-      setIsCreateModalOpen(false);
-      setViewingInvoice(updated);
-    } else {
-      const created = onCreatePurchaseInvoice(invoicePayload);
-      setIsCreateModalOpen(false);
-      setViewingInvoice(created);
-    }
+    try {
+      if (editingInvoice) {
+        const updated: PurchaseInvoice = {
+          ...editingInvoice,
+          ...invoicePayload,
+          updatedAt: new Date().toISOString(),
+        };
+        onUpdatePurchaseInvoice(updated);
+        setIsCreateModalOpen(false);
+        setViewingInvoice(updated);
+      } else {
+        const created = onCreatePurchaseInvoice(invoicePayload);
+        setIsCreateModalOpen(false);
+        setViewingInvoice(created);
+      }
 
-    if (onCloseInitialModal) onCloseInitialModal();
+      if (onCloseInitialModal) onCloseInitialModal();
+    } catch (err: any) {
+      setFormError(err?.message || 'حدث خطأ أثناء حفظ الفاتورة');
+    }
   };
 
   // Filter purchase invoices

@@ -89,7 +89,7 @@ export class SqliteService {
 
         await this.db.open();
         await this.createTables();
-        await this.runOneTimeMigrationIfNeeded();
+        await this.runMigrations();
         this.isInitialized = true;
         console.log('✓ SQLite database initialized successfully on Android');
         return true;
@@ -277,6 +277,7 @@ export class SqliteService {
         amountSYP REAL,
         exchangeRate REAL,
         creditUSD REAL,
+        relatedCapitalTransactionId TEXT,
         notes TEXT,
         createdAt TEXT,
         raw_json TEXT
@@ -405,6 +406,24 @@ export class SqliteService {
         raw_json TEXT
       );
 
+      CREATE TABLE IF NOT EXISTS customer_credit_allocations (
+        id TEXT PRIMARY KEY,
+        invoiceId TEXT,
+        creditId TEXT,
+        customerId TEXT,
+        amountUsed REAL,
+        currency TEXT,
+        createdAt TEXT,
+        raw_json TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS daily_audits (
+        id TEXT PRIMARY KEY,
+        asOfDate TEXT,
+        timestamp TEXT,
+        raw_json TEXT
+      );
+
       CREATE INDEX IF NOT EXISTS idx_products_name ON products(name);
       CREATE INDEX IF NOT EXISTS idx_invoices_customer ON invoices(customerId);
       CREATE INDEX IF NOT EXISTS idx_invoices_date ON invoices(date);
@@ -413,6 +432,9 @@ export class SqliteService {
       CREATE INDEX IF NOT EXISTS idx_batches_remaining ON inventory_batches(remainingPieces);
       CREATE INDEX IF NOT EXISTS idx_cust_payments ON customer_payments(customerId);
       CREATE INDEX IF NOT EXISTS idx_cust_credits ON customer_credits(customerId);
+      CREATE INDEX IF NOT EXISTS idx_cca_invoice ON customer_credit_allocations(invoiceId);
+      CREATE INDEX IF NOT EXISTS idx_cca_credit ON customer_credit_allocations(creditId);
+      CREATE INDEX IF NOT EXISTS idx_cca_customer ON customer_credit_allocations(customerId);
       CREATE INDEX IF NOT EXISTS idx_supp_txs ON supplier_transactions(supplierId);
       CREATE INDEX IF NOT EXISTS idx_cash_txs_date ON cash_transactions(date);
       CREATE INDEX IF NOT EXISTS idx_personal_debts_date ON personal_debts(date);
@@ -423,145 +445,317 @@ export class SqliteService {
     await this.db.execute(schema);
   }
 
-  // ONE-TIME MIGRATION FROM LOCALSTORAGE TO SQLITE (Requirements 1 & 4)
-  static async runOneTimeMigrationIfNeeded(): Promise<void> {
+  // VERSIONED MIGRATIONS (v1, v2, v3)
+  static async runMigrations(): Promise<void> {
     if (!this.db) return;
 
     try {
-      const checkRes = await this.db.query(
-        'SELECT * FROM schema_migrations WHERE version = 1 LIMIT 1;'
-      );
+      const checkRes = await this.db.query('SELECT version FROM schema_migrations;');
+      const executed = new Set<number>((checkRes.values || []).map((r: any) => Number(r.version)));
 
-      if (checkRes.values && checkRes.values.length > 0) {
-        return;
+      if (!executed.has(1)) {
+        await this.runMigrationV1();
       }
-
-      console.log('🔄 Checking for existing LocalStorage data to migrate into SQLite...');
-
-      // 1. Settings
-      const rawSettings = localStorage.getItem('al_ataya_settings_v1');
-      if (rawSettings) {
-        await this.db.run(
-          'INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?);',
-          ['app_settings', rawSettings]
-        );
+      if (!executed.has(2)) {
+        await this.runMigrationV2();
       }
-
-      // 2. Products
-      const rawProducts = localStorage.getItem('al_ataya_products_v1');
-      if (rawProducts) {
-        const list: Product[] = JSON.parse(rawProducts);
-        await this.saveProducts(list);
+      if (!executed.has(3)) {
+        await this.runMigrationV3();
       }
-
-      // 3. Batches
-      const rawBatches = localStorage.getItem('al_ataya_inventory_batches_v1');
-      if (rawBatches) {
-        const list: InventoryBatch[] = JSON.parse(rawBatches);
-        await this.saveInventoryBatches(list);
-      }
-
-      // 4. Invoices
-      const rawInvoices = localStorage.getItem('al_ataya_invoices_v1');
-      if (rawInvoices) {
-        const list: Invoice[] = JSON.parse(rawInvoices);
-        await this.saveInvoices(list);
-      }
-
-      // 5. Purchases
-      const rawPurchases = localStorage.getItem('al_ataya_purchase_invoices_v1');
-      if (rawPurchases) {
-        const list: PurchaseInvoice[] = JSON.parse(rawPurchases);
-        await this.savePurchases(list);
-      }
-
-      // 6. Customers
-      const rawCustomers = localStorage.getItem('al_ataya_customers_v1');
-      if (rawCustomers) {
-        const list: Customer[] = JSON.parse(rawCustomers);
-        await this.saveCustomers(list);
-      }
-
-      // 7. Suppliers
-      const rawSuppliers = localStorage.getItem('al_ataya_suppliers_v1');
-      if (rawSuppliers) {
-        const list: Supplier[] = JSON.parse(rawSuppliers);
-        await this.saveSuppliers(list);
-      }
-
-      // 8. Customer payments
-      const rawCustPayments = localStorage.getItem('al_ataya_customer_payments_v1');
-      if (rawCustPayments) {
-        const list: CustomerPayment[] = JSON.parse(rawCustPayments);
-        await this.saveCustomerPayments(list);
-      }
-
-      // 9. Supplier transactions
-      const rawSuppTxs = localStorage.getItem('al_ataya_supplier_txs_v1');
-      if (rawSuppTxs) {
-        const list: SupplierTransaction[] = JSON.parse(rawSuppTxs);
-        await this.saveSupplierTransactions(list);
-      }
-
-      // 10. Expenses
-      const rawExpenses = localStorage.getItem('al_ataya_expenses_v1');
-      if (rawExpenses) {
-        const list: Expense[] = JSON.parse(rawExpenses);
-        await this.saveExpenses(list);
-      }
-
-      // 11. Cash transactions
-      const rawCashTxs = localStorage.getItem('al_ataya_cash_txs_v1');
-      if (rawCashTxs) {
-        const list: CashTransaction[] = JSON.parse(rawCashTxs);
-        await this.saveCashTransactions(list);
-      }
-
-      // 12. USD Purchases
-      const rawUsdPurchases = localStorage.getItem('al_ataya_usd_purchases_v1');
-      if (rawUsdPurchases) {
-        const list: UsdPurchase[] = JSON.parse(rawUsdPurchases);
-        await this.saveUsdPurchases(list);
-      }
-
-      // 13. Goods withdrawals
-      const rawGoodsW = localStorage.getItem('al_ataya_goods_withdrawals_v1');
-      if (rawGoodsW) {
-        const list: GoodsWithdrawal[] = JSON.parse(rawGoodsW);
-        await this.saveGoodsWithdrawals(list);
-      }
-
-      // 14. Partner capital transactions
-      const rawCapitalTxs = localStorage.getItem('al_ataya_partner_capital_txs_v2');
-      if (rawCapitalTxs) {
-        const list: PartnerCapitalTransaction[] = JSON.parse(rawCapitalTxs);
-        await this.savePartnerCapitalTransactions(list);
-      }
-
-      // 15. Other debts
-      const rawOtherDebts = localStorage.getItem('al_ataya_other_debts_v1');
-      if (rawOtherDebts) {
-        const list: OtherDebt[] = JSON.parse(rawOtherDebts);
-        await this.saveOtherDebts(list);
-      }
-
-      // 16. Personal debts
-      const rawPersonalDebts = localStorage.getItem('al_ataya_personal_debts_v1');
-      if (rawPersonalDebts) {
-        const list: PersonalDebt[] = JSON.parse(rawPersonalDebts);
-        await this.savePersonalDebts(list);
-      }
-
-      // Mark migration completed
-      await this.db.run(
-        'INSERT OR REPLACE INTO schema_migrations (version, migratedAt, details) VALUES (?, ?, ?);',
-        [1, new Date().toISOString(), 'Completed verified one-time migration from LocalStorage into SQLite']
-      );
-
-      console.log('✓ Migration verified and recorded in SQLite.');
     } catch (err) {
-      console.error('Error during SQLite migration:', err);
+      console.error('Error running SQLite migrations:', err);
+      throw err;
     }
+  }
+
+  private static async runMigrationV1(): Promise<void> {
+    if (!this.db) return;
+    console.log('🔄 Running Migration v1: LocalStorage to SQLite...');
+
+    // 1. Settings
+    const rawSettings = typeof localStorage !== 'undefined' ? localStorage.getItem('al_ataya_settings_v1') : null;
+    if (rawSettings) {
+      await this.db.run(
+        'INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?);',
+        ['app_settings', rawSettings]
+      );
+    }
+
+    // 2. Products
+    const rawProducts = typeof localStorage !== 'undefined' ? localStorage.getItem('al_ataya_products_v1') : null;
+    if (rawProducts) {
+      const list: Product[] = JSON.parse(rawProducts);
+      await this.saveProducts(list);
+    }
+
+    // 3. Batches
+    const rawBatches = typeof localStorage !== 'undefined' ? localStorage.getItem('al_ataya_inventory_batches_v1') : null;
+    if (rawBatches) {
+      const list: InventoryBatch[] = JSON.parse(rawBatches);
+      await this.saveInventoryBatches(list);
+    }
+
+    // 4. Invoices
+    const rawInvoices = typeof localStorage !== 'undefined' ? localStorage.getItem('al_ataya_invoices_v1') : null;
+    if (rawInvoices) {
+      const list: Invoice[] = JSON.parse(rawInvoices);
+      await this.saveInvoices(list);
+    }
+
+    // 5. Purchases
+    const rawPurchases = typeof localStorage !== 'undefined' ? localStorage.getItem('al_ataya_purchase_invoices_v1') : null;
+    if (rawPurchases) {
+      const list: PurchaseInvoice[] = JSON.parse(rawPurchases);
+      await this.savePurchases(list);
+    }
+
+    // 6. Customers
+    const rawCustomers = typeof localStorage !== 'undefined' ? localStorage.getItem('al_ataya_customers_v1') : null;
+    if (rawCustomers) {
+      const list: Customer[] = JSON.parse(rawCustomers);
+      await this.saveCustomers(list);
+    }
+
+    // 7. Suppliers
+    const rawSuppliers = typeof localStorage !== 'undefined' ? localStorage.getItem('al_ataya_suppliers_v1') : null;
+    if (rawSuppliers) {
+      const list: Supplier[] = JSON.parse(rawSuppliers);
+      await this.saveSuppliers(list);
+    }
+
+    // 8. Customer payments
+    const rawCustPayments = typeof localStorage !== 'undefined' ? localStorage.getItem('al_ataya_customer_payments_v1') : null;
+    if (rawCustPayments) {
+      const list: CustomerPayment[] = JSON.parse(rawCustPayments);
+      await this.saveCustomerPayments(list);
+    }
+
+    // 9. Supplier transactions
+    const rawSuppTxs = typeof localStorage !== 'undefined' ? localStorage.getItem('al_ataya_supplier_txs_v1') : null;
+    if (rawSuppTxs) {
+      const list: SupplierTransaction[] = JSON.parse(rawSuppTxs);
+      await this.saveSupplierTransactions(list);
+    }
+
+    // 10. Expenses
+    const rawExpenses = typeof localStorage !== 'undefined' ? localStorage.getItem('al_ataya_expenses_v1') : null;
+    if (rawExpenses) {
+      const list: Expense[] = JSON.parse(rawExpenses);
+      await this.saveExpenses(list);
+    }
+
+    // 11. Cash transactions
+    const rawCashTxs = typeof localStorage !== 'undefined' ? localStorage.getItem('al_ataya_cash_txs_v1') : null;
+    if (rawCashTxs) {
+      const list: CashTransaction[] = JSON.parse(rawCashTxs);
+      await this.saveCashTransactions(list);
+    }
+
+    // 12. USD Purchases
+    const rawUsdPurchases = typeof localStorage !== 'undefined' ? localStorage.getItem('al_ataya_usd_purchases_v1') : null;
+    if (rawUsdPurchases) {
+      const list: UsdPurchase[] = JSON.parse(rawUsdPurchases);
+      await this.saveUsdPurchases(list);
+    }
+
+    // 13. Goods withdrawals
+    const rawGoodsW = typeof localStorage !== 'undefined' ? localStorage.getItem('al_ataya_goods_withdrawals_v1') : null;
+    if (rawGoodsW) {
+      const list: GoodsWithdrawal[] = JSON.parse(rawGoodsW);
+      await this.saveGoodsWithdrawals(list);
+    }
+
+    // 14. Partner capital transactions
+    const rawCapitalTxs = typeof localStorage !== 'undefined' ? localStorage.getItem('al_ataya_partner_capital_txs_v2') : null;
+    if (rawCapitalTxs) {
+      const list: PartnerCapitalTransaction[] = JSON.parse(rawCapitalTxs);
+      await this.savePartnerCapitalTransactions(list);
+    }
+
+    // 15. Other debts
+    const rawOtherDebts = typeof localStorage !== 'undefined' ? localStorage.getItem('al_ataya_other_debts_v1') : null;
+    if (rawOtherDebts) {
+      const list: OtherDebt[] = JSON.parse(rawOtherDebts);
+      await this.saveOtherDebts(list);
+    }
+
+    // 16. Personal debts
+    const rawPersonalDebts = typeof localStorage !== 'undefined' ? localStorage.getItem('al_ataya_personal_debts_v1') : null;
+    if (rawPersonalDebts) {
+      const list: PersonalDebt[] = JSON.parse(rawPersonalDebts);
+      await this.savePersonalDebts(list);
+    }
+
+    await this.db.run(
+      'INSERT OR REPLACE INTO schema_migrations (version, migratedAt, details) VALUES (?, ?, ?);',
+      [1, new Date().toISOString(), 'Completed verified one-time migration v1 from LocalStorage into SQLite']
+    );
+    console.log('✓ Migration v1 verified and recorded.');
+  }
+
+  private static async runMigrationV2(): Promise<void> {
+    if (!this.db) return;
+    console.log('🔄 Running Migration v2: customer_credits, other_debt_payments, daily_audits...');
+
+    // 1. customer_credits
+    const creditsRes = await this.db.query('SELECT count(*) as cnt FROM customer_credits;');
+    const currentCreditsCount = Number(creditsRes.values?.[0]?.cnt || 0);
+    const rawCredits = typeof localStorage !== 'undefined' ? localStorage.getItem('al_ataya_customer_credits_v1') : null;
+    if (currentCreditsCount === 0 && rawCredits) {
+      const list: CustomerCredit[] = JSON.parse(rawCredits);
+      if (Array.isArray(list) && list.length > 0) {
+        await this.saveCustomerCredits(list);
+        const checkAfter = await this.db.query('SELECT count(*) as cnt FROM customer_credits;');
+        const newCount = Number(checkAfter.values?.[0]?.cnt || 0);
+        if (newCount !== list.length) {
+          throw new Error(`عدم تطابق عدد صفوف customer_credits: متوقع ${list.length} ولكن وُجد ${newCount}`);
+        }
+      }
+    }
+
+    // 2. other_debt_payments
+    const odpRes = await this.db.query('SELECT count(*) as cnt FROM other_debt_payments;');
+    const currentOdpCount = Number(odpRes.values?.[0]?.cnt || 0);
+    const rawOdp = typeof localStorage !== 'undefined' ? localStorage.getItem('al_ataya_other_debt_payments_v1') : null;
+    if (currentOdpCount === 0 && rawOdp) {
+      const list: OtherDebtPayment[] = JSON.parse(rawOdp);
+      if (Array.isArray(list) && list.length > 0) {
+        await this.saveOtherDebtPayments(list);
+        const checkAfter = await this.db.query('SELECT count(*) as cnt FROM other_debt_payments;');
+        const newCount = Number(checkAfter.values?.[0]?.cnt || 0);
+        if (newCount !== list.length) {
+          throw new Error(`عدم تطابق عدد صفوف other_debt_payments: متوقع ${list.length} ولكن وُجد ${newCount}`);
+        }
+      }
+    }
+
+    // 3. daily_audits
+    const auditsRes = await this.db.query('SELECT count(*) as cnt FROM daily_audits;');
+    const currentAuditsCount = Number(auditsRes.values?.[0]?.cnt || 0);
+    const rawAudits = typeof localStorage !== 'undefined' ? localStorage.getItem('al_ataya_daily_audits_v1') : null;
+    if (currentAuditsCount === 0 && rawAudits) {
+      const list = JSON.parse(rawAudits);
+      if (Array.isArray(list) && list.length > 0) {
+        await this.saveDailyAudits(list);
+      }
+    }
+
+    // 4. Old partner capital v1
+    const rawOldCaps = typeof localStorage !== 'undefined' ? localStorage.getItem('al_ataya_partner_capital_v1') : null;
+    const rawOldReps = typeof localStorage !== 'undefined' ? localStorage.getItem('al_ataya_partner_capital_repayments_v1') : null;
+    const capsRes = await this.db.query('SELECT count(*) as cnt FROM partner_capital_transactions;');
+    const currentCapsCount = Number(capsRes.values?.[0]?.cnt || 0);
+    if (currentCapsCount === 0 && (rawOldCaps || rawOldReps)) {
+      const oldCaps = rawOldCaps ? JSON.parse(rawOldCaps).filter((c: any) => c && c.id !== 'cap_initial_5000' && ((c.amountUSD || 0) > 0 || (c.amount || 0) > 0)) : [];
+      const oldReps = rawOldReps ? JSON.parse(rawOldReps) : [];
+      if (oldCaps.length > 0 || oldReps.length > 0) {
+        const migratedList: PartnerCapitalTransaction[] = [];
+        for (const cap of oldCaps) {
+          const amt = cap.amountUSD || cap.amount || 0;
+          migratedList.push({
+            id: cap.id || ('cap_mig_' + Math.random().toString(36).substring(2, 7)),
+            type: 'deposit',
+            partnerName: cap.partnerName || 'الشريك',
+            amount: amt,
+            currency: 'USD',
+            equivalentUSD: amt,
+            amountUSD: amt,
+            date: cap.date || cap.createdAt || new Date().toISOString(),
+            notes: cap.notes || 'رأس مال مضاف',
+            createdAt: cap.createdAt || new Date().toISOString(),
+          });
+        }
+        for (const rep of oldReps) {
+          migratedList.push({
+            id: rep.id || ('cap_mig_rep_' + Math.random().toString(36).substring(2, 7)),
+            type: 'refund',
+            partnerName: rep.partnerName || 'الشريك',
+            amount: rep.amount,
+            currency: rep.currency || 'USD',
+            exchangeRate: rep.exchangeRate,
+            equivalentUSD: rep.equivalentUSD || rep.amount,
+            amountUSD: rep.equivalentUSD || rep.amount,
+            date: rep.date || rep.createdAt || new Date().toISOString(),
+            notes: rep.notes || 'استرداد من رأس المال',
+            createdAt: rep.createdAt || new Date().toISOString(),
+          });
+        }
+        await this.savePartnerCapitalTransactions(migratedList);
+      }
+    }
+
+    await this.db.run(
+      'INSERT OR REPLACE INTO schema_migrations (version, migratedAt, details) VALUES (?, ?, ?);',
+      [2, new Date().toISOString(), 'Migration v2 completed and verified']
+    );
+    console.log('✓ Migration v2 verified and recorded.');
+  }
+
+  private static async runMigrationV3(): Promise<void> {
+    if (!this.db) return;
+    console.log('🔄 Running Migration v3: backfill relatedCapitalTransactionId and customer_credit_allocations...');
+
+    // 1. Ensure table customer_credit_allocations exists
+    await this.db.execute(`
+      CREATE TABLE IF NOT EXISTS customer_credit_allocations (
+        id TEXT PRIMARY KEY,
+        invoiceId TEXT,
+        creditId TEXT,
+        customerId TEXT,
+        amountUsed REAL,
+        currency TEXT,
+        createdAt TEXT,
+        raw_json TEXT
+      );
+    `);
+
+    // 2. Ensure relatedCapitalTransactionId column exists in supplier_transactions
+    try {
+      await this.db.execute('ALTER TABLE supplier_transactions ADD COLUMN relatedCapitalTransactionId TEXT;');
+    } catch {
+      // Column may already exist
+    }
+
+    // 3. Backfill relatedCapitalTransactionId
+    const suppTxsRes = await this.db.query(
+      "SELECT id, supplierId, amount, currency, date, notes, raw_json FROM supplier_transactions WHERE type = 'payment' AND notes LIKE '%سداد مباشر لمورد من رأس مال الشريك%';"
+    );
+    if (suppTxsRes.values && suppTxsRes.values.length > 0) {
+      const capTxsRes = await this.db.query('SELECT id, supplierId, amount, currency, date, raw_json FROM partner_capital_transactions;');
+      const capTxs = (capTxsRes.values || []).map((r: any) => r.raw_json ? JSON.parse(r.raw_json) : r);
+
+      for (const st of suppTxsRes.values) {
+        let matchedCapId: string | null = null;
+        const matchBracket = st.notes?.match(/\[(cap_[a-zA-Z0-9_]+)\]/);
+        if (matchBracket && matchBracket[1]) {
+          matchedCapId = matchBracket[1];
+        } else {
+          const matches = capTxs.filter((c: any) =>
+            c.supplierId === st.supplierId &&
+            Math.abs(Number(c.amount) - Number(st.amount)) < 0.01 &&
+            c.currency === st.currency
+          );
+          if (matches.length === 1) {
+            matchedCapId = matches[0].id;
+          }
+        }
+
+        if (matchedCapId) {
+          const rawObj = st.raw_json ? JSON.parse(st.raw_json) : {};
+          rawObj.relatedCapitalTransactionId = matchedCapId;
+          await this.db.run(
+            'UPDATE supplier_transactions SET relatedCapitalTransactionId = ?, raw_json = ? WHERE id = ?;',
+            [matchedCapId, JSON.stringify(rawObj), st.id]
+          );
+        }
+      }
+    }
+
+    await this.db.run(
+      'INSERT OR REPLACE INTO schema_migrations (version, migratedAt, details) VALUES (?, ?, ?);',
+      [3, new Date().toISOString(), 'Migration v3 completed and verified']
+    );
+    console.log('✓ Migration v3 verified and recorded.');
   }
 
   // ================= Specific Normalized Persistence Methods =================
@@ -918,8 +1112,8 @@ export class SqliteService {
       await this.db.run('DELETE FROM supplier_transactions;');
       for (const st of txs) {
         await this.db.run(
-          `INSERT INTO supplier_transactions (id, supplierId, supplierName, type, amount, currency, date, invoiceId, invoiceNumber, amountUSD, amountSYP, exchangeRate, creditUSD, notes, createdAt, raw_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+          `INSERT INTO supplier_transactions (id, supplierId, supplierName, type, amount, currency, date, invoiceId, invoiceNumber, amountUSD, amountSYP, exchangeRate, creditUSD, relatedCapitalTransactionId, notes, createdAt, raw_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
           [
             st.id,
             st.supplierId,
@@ -934,6 +1128,7 @@ export class SqliteService {
             st.amountSYP || 0,
             st.exchangeRate || 15000,
             st.creditUSD || 0,
+            st.relatedCapitalTransactionId || '',
             st.notes || '',
             st.createdAt,
             JSON.stringify(st),
@@ -1332,6 +1527,64 @@ export class SqliteService {
   static async loadOtherDebtPayments(): Promise<OtherDebtPayment[] | null> {
     if (!this.db || !this.isNativeAndroid()) return null;
     const res = await this.db.query('SELECT raw_json FROM other_debt_payments;');
+    if (res.values) {
+      return res.values.map((row: any) => JSON.parse(row.raw_json));
+    }
+    return [];
+  }
+
+  // Customer Credit Allocations
+  static async saveCustomerCreditAllocations(allocations: CustomerCreditAllocation[]): Promise<void> {
+    if (!this.db || !this.isNativeAndroid()) return;
+    await this.db.execute('BEGIN TRANSACTION;');
+    try {
+      await this.db.run('DELETE FROM customer_credit_allocations;');
+      for (const a of allocations) {
+        await this.db.run(
+          `INSERT INTO customer_credit_allocations (id, invoiceId, creditId, customerId, amountUsed, currency, createdAt, raw_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
+          [a.id, a.invoiceId, a.creditId, a.customerId, a.amountUsed, a.currency, a.createdAt, JSON.stringify(a)]
+        );
+      }
+      await this.db.execute('COMMIT;');
+    } catch (e) {
+      await this.db.execute('ROLLBACK;');
+      throw e;
+    }
+  }
+
+  static async loadCustomerCreditAllocations(): Promise<CustomerCreditAllocation[] | null> {
+    if (!this.db || !this.isNativeAndroid()) return null;
+    const res = await this.db.query('SELECT raw_json FROM customer_credit_allocations;');
+    if (res.values) {
+      return res.values.map((row: any) => JSON.parse(row.raw_json));
+    }
+    return [];
+  }
+
+  // Daily Audits
+  static async saveDailyAudits(audits: any[]): Promise<void> {
+    if (!this.db || !this.isNativeAndroid()) return;
+    await this.db.execute('BEGIN TRANSACTION;');
+    try {
+      await this.db.run('DELETE FROM daily_audits;');
+      for (const aud of audits) {
+        await this.db.run(
+          `INSERT INTO daily_audits (id, asOfDate, timestamp, raw_json)
+           VALUES (?, ?, ?, ?);`,
+          [aud.id || aud.timestamp, aud.asOfDate || '', aud.timestamp || '', JSON.stringify(aud)]
+        );
+      }
+      await this.db.execute('COMMIT;');
+    } catch (e) {
+      await this.db.execute('ROLLBACK;');
+      throw e;
+    }
+  }
+
+  static async loadDailyAudits(): Promise<any[] | null> {
+    if (!this.db || !this.isNativeAndroid()) return null;
+    const res = await this.db.query('SELECT raw_json FROM daily_audits;');
     if (res.values) {
       return res.values.map((row: any) => JSON.parse(row.raw_json));
     }

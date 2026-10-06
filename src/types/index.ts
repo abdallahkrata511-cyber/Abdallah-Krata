@@ -66,6 +66,7 @@ export interface InvoiceItem {
   costCurrencyAtSale?: Currency; // عملة التكلفة وقت البيع
   totalCostAtSale?: number; // إجمالي تكلفة البند بعملة الفاتورة
   profitAtSale?: number; // الربح الصافي للبند بعملة الفاتورة
+  consumedBatches?: Array<{ batchId: string; pieces: number }>; // الدفعات المستهلكة لاستعادة دقيقة عند الحذف
 }
 
 export interface Invoice {

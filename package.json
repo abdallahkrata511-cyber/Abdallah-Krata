@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "lint": "tsc --noEmit",
-    "test": "tsx src/tests/accounting.test.ts && tsx src/tests/accounting_audit.ts && tsx src/tests/new_debts.test.ts"
+    "test": "tsx src/tests/accounting.test.ts && tsx src/tests/accounting_audit.ts && tsx src/tests/new_debts.test.ts && tsx src/tests/v10_bugfix.test.ts"
   },
   "dependencies": {
     "@capacitor-community/sqlite": "^8.1.1",

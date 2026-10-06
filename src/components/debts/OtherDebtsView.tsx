@@ -44,6 +44,8 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
   const [isRepayModalOpen, setIsRepayModalOpen] = useState(false);
   const [repayTargetDebt, setRepayTargetDebt] = useState<OtherDebt | null>(null);
   const [repayAmount, setRepayAmount] = useState<number>(0);
+  const [repayCurrency, setRepayCurrency] = useState<Currency>('USD');
+  const [repayExchangeRate, setRepayExchangeRate] = useState<number>(settings.exchangeRate || 15000);
   const [repayDestination, setRepayDestination] = useState<DebtDestination>('business_cash');
   const [repaySource, setRepaySource] = useState<DebtSource>('business_cash');
   const [repayDate, setRepayDate] = useState(new Date().toISOString().slice(0, 10));
@@ -134,6 +136,8 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
     setRepayTargetDebt(d);
     const rem = d.remainingAmount !== undefined ? d.remainingAmount : (d.amount - (d.paidAmount || 0));
     setRepayAmount(rem > 0 ? rem : d.amount);
+    setRepayCurrency(d.currency);
+    setRepayExchangeRate(settings.exchangeRate || 15000);
     setRepayDestination(d.source === 'business_cash' ? 'business_cash' : 'personal_cash');
     setRepaySource('business_cash');
     setRepayDate(new Date().toISOString().slice(0, 10));
@@ -147,6 +151,8 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
 
     LocalDatabase.addOtherDebtPayment(repayTargetDebt.id, {
       amount: repayAmount,
+      paymentCurrency: repayCurrency,
+      exchangeRate: repayExchangeRate,
       destination: repayTargetDebt.type === 'receivable' ? repayDestination : undefined,
       source: repayTargetDebt.type === 'payable' ? repaySource : undefined,
       date: repayDate,
@@ -302,6 +308,13 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
                       >
                         {isSettled ? 'مسدد بالكامل ✓' : `متبقي: ${remaining.toLocaleString('en-US')} ${d.currency}`}
                       </span>
+
+                      {/* Display credit if overpayment happened */}
+                      {d.creditAmount && d.creditAmount > 0 ? (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300">
+                          فائض دائن: {d.creditAmount.toLocaleString('en-US')} {d.currency}
+                        </span>
+                      ) : null}
 
                       {/* Source/Destination badge */}
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center gap-1">
@@ -590,17 +603,63 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
         subtitle={`تسجيل سداد لصالح: ${repayTargetDebt?.personName}`}
       >
         <form onSubmit={handleSaveRepayment} className="space-y-4">
-          <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-              المبلغ المسدد ({repayTargetDebt?.currency}) *
-            </label>
-            <NumberInput
-              value={repayAmount}
-              onChange={setRepayAmount}
-              min={0}
-              step={repayTargetDebt?.currency === 'USD' ? 5 : 10000}
-            />
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                عملة السداد *
+              </label>
+              <div className="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setRepayCurrency('USD')}
+                  className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    repayCurrency === 'USD'
+                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  USD ($)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRepayCurrency('SYP')}
+                  className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    repayCurrency === 'SYP'
+                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  SYP (ل.س)
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                المبلغ المسدد ({repayCurrency}) *
+              </label>
+              <NumberInput
+                value={repayAmount}
+                onChange={setRepayAmount}
+                min={0}
+                step={repayCurrency === 'USD' ? 5 : 10000}
+              />
+            </div>
           </div>
+
+          {repayTargetDebt && repayTargetDebt.currency !== repayCurrency && (
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                سعر صرف السداد (ل.س / USD) *
+              </label>
+              <NumberInput
+                value={repayExchangeRate}
+                onChange={setRepayExchangeRate}
+                min={1}
+                step={100}
+              />
+            </div>
+          )}
 
           {/* Requirement 5: وجهة مبلغ السداد */}
           {repayTargetDebt?.type === 'receivable' ? (
