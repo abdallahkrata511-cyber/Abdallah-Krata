@@ -591,19 +591,41 @@ export class LocalDatabase {
 
   // Create invoice and automatically deduct stock with batch costing
   static createInvoice(invoiceData: Omit<Invoice, 'id' | 'createdAt' | 'updatedAt'>): Invoice {
-    const invoices = this.getInvoices();
-    const products = this.getProducts();
-    const settings = this.getSettings();
-    const rate = invoiceData.exchangeRate || settings.exchangeRate || 15000;
-    const batches = this.getInventoryBatches();
+    return this.atomic(() => {
+      const invoices = this.getInvoices();
+      const products = this.getProducts();
+      const settings = this.getSettings();
+      const rate = invoiceData.exchangeRate || settings.exchangeRate || 15000;
+      const batches = this.getInventoryBatches();
 
-    // Deduct stock for each item in the invoice & allocate from inventory batches (FIFO)
-    const enrichedItems = invoiceData.items.map((item) => {
-      const product = products.find((p) => p.id === item.productId);
-      if (product) {
-        product.totalPiecesInStock = Math.max(0, product.totalPiecesInStock - item.totalPieces);
-        product.updatedAt = new Date().toISOString();
+      // Check stock availability: prevent selling more than stock
+      const requestedPiecesByProduct = new Map<string, number>();
+      for (const item of invoiceData.items) {
+        const cur = requestedPiecesByProduct.get(item.productId) || 0;
+        requestedPiecesByProduct.set(item.productId, cur + item.totalPieces);
       }
+
+      for (const [prodId, reqPieces] of requestedPiecesByProduct.entries()) {
+        const product = products.find((p) => p.id === prodId);
+        if (product && reqPieces > product.totalPiecesInStock) {
+          const ppc = product.piecesPerCarton || 1;
+          const availableCartons = Math.floor(product.totalPiecesInStock / ppc);
+          const availableLoose = product.totalPiecesInStock % ppc;
+          const reqCartons = Math.floor(reqPieces / ppc);
+          const reqLoose = reqPieces % ppc;
+          throw new Error(
+            `الكمية المطلوبة من (${product.name}) هي ${reqCartons} كرتونة${reqLoose > 0 ? ` و ${reqLoose} قطعة` : ''}، بينما المتوفر في المستودع هو ${availableCartons} كرتونة${availableLoose > 0 ? ` و ${availableLoose} قطعة` : ''} فقط. لا يمكن إتمام البيع بكمية تتجاوز المخزون.`
+          );
+        }
+      }
+
+      // Deduct stock for each item in the invoice & allocate from inventory batches (FIFO)
+      const enrichedItems = invoiceData.items.map((item) => {
+        const product = products.find((p) => p.id === item.productId);
+        if (product) {
+          product.totalPiecesInStock = product.totalPiecesInStock - item.totalPieces;
+          product.updatedAt = new Date().toISOString();
+        }
 
       // Find available batch for this product (FIFO)
       let piecesToAllocate = item.totalPieces;
@@ -724,41 +746,75 @@ export class LocalDatabase {
     invoices.unshift(newInvoice);
     this.saveInvoices(invoices);
     return newInvoice;
+    });
   }
 
   // Edit invoice: restore previous items stock, deduct new items stock, update invoice
   static updateInvoice(updatedInvoice: Invoice): void {
-    const invoices = this.getInvoices();
-    const existingIndex = invoices.findIndex((i) => i.id === updatedInvoice.id);
-    if (existingIndex === -1) return;
+    this.atomic(() => {
+      const invoices = this.getInvoices();
+      const existingIndex = invoices.findIndex((i) => i.id === updatedInvoice.id);
+      if (existingIndex === -1) return;
 
-    const oldInvoice = invoices[existingIndex];
-    const products = this.getProducts();
+      const oldInvoice = invoices[existingIndex];
+      const products = this.getProducts();
 
-    // 1. Revert previous stock deduction
-    for (const oldItem of oldInvoice.items) {
-      const product = products.find((p) => p.id === oldItem.productId);
-      if (product) {
-        product.totalPiecesInStock += oldItem.totalPieces;
+      // Check stock availability after restoring old items
+      const effectiveStock = new Map<string, number>();
+      for (const p of products) {
+        effectiveStock.set(p.id, p.totalPiecesInStock);
       }
-    }
-
-    // 2. Apply new stock deduction
-    for (const newItem of updatedInvoice.items) {
-      const product = products.find((p) => p.id === newItem.productId);
-      if (product) {
-        product.totalPiecesInStock = Math.max(0, product.totalPiecesInStock - newItem.totalPieces);
-        product.updatedAt = new Date().toISOString();
+      for (const oldItem of oldInvoice.items) {
+        const cur = effectiveStock.get(oldItem.productId) || 0;
+        effectiveStock.set(oldItem.productId, cur + oldItem.totalPieces);
       }
-    }
-    this.saveProducts(products);
 
-    invoices[existingIndex] = {
-      ...updatedInvoice,
-      exchangeRate: updatedInvoice.exchangeRate || oldInvoice.exchangeRate || this.getSettings().exchangeRate || 15000,
-      updatedAt: new Date().toISOString(),
-    };
-    this.saveInvoices(invoices);
+      const requestedPiecesByProduct = new Map<string, number>();
+      for (const newItem of updatedInvoice.items) {
+        const cur = requestedPiecesByProduct.get(newItem.productId) || 0;
+        requestedPiecesByProduct.set(newItem.productId, cur + newItem.totalPieces);
+      }
+
+      for (const [prodId, reqPieces] of requestedPiecesByProduct.entries()) {
+        const avail = effectiveStock.get(prodId) ?? 0;
+        if (reqPieces > avail) {
+          const product = products.find((p) => p.id === prodId);
+          const ppc = product?.piecesPerCarton || 1;
+          const availableCartons = Math.floor(avail / ppc);
+          const availableLoose = avail % ppc;
+          const reqCartons = Math.floor(reqPieces / ppc);
+          const reqLoose = reqPieces % ppc;
+          throw new Error(
+            `الكمية المطلوبة من (${product?.name || 'المنتج'}) هي ${reqCartons} كرتونة${reqLoose > 0 ? ` و ${reqLoose} قطعة` : ''}، بينما المتاح بعد إعادة الفاتورة السابقة هو ${availableCartons} كرتونة${availableLoose > 0 ? ` و ${availableLoose} قطعة` : ''} فقط. لا يمكن تجاوز المخزون.`
+          );
+        }
+      }
+
+      // 1. Revert previous stock deduction
+      for (const oldItem of oldInvoice.items) {
+        const product = products.find((p) => p.id === oldItem.productId);
+        if (product) {
+          product.totalPiecesInStock += oldItem.totalPieces;
+        }
+      }
+
+      // 2. Apply new stock deduction
+      for (const newItem of updatedInvoice.items) {
+        const product = products.find((p) => p.id === newItem.productId);
+        if (product) {
+          product.totalPiecesInStock = product.totalPiecesInStock - newItem.totalPieces;
+          product.updatedAt = new Date().toISOString();
+        }
+      }
+      this.saveProducts(products);
+
+      invoices[existingIndex] = {
+        ...updatedInvoice,
+        exchangeRate: updatedInvoice.exchangeRate || oldInvoice.exchangeRate || this.getSettings().exchangeRate || 15000,
+        updatedAt: new Date().toISOString(),
+      };
+      this.saveInvoices(invoices);
+    });
   }
 
   // Delete invoice: restore inventory back to stock and remove invoice
@@ -1816,54 +1872,70 @@ export class LocalDatabase {
   }
 
   static addOtherDebt(data: Omit<OtherDebt, 'id' | 'createdAt' | 'updatedAt'>): OtherDebt {
-    const debts = this.getOtherDebts();
-    const isBusiness =
-      data.source === 'business_cash' ||
-      data.destination === 'business_cash' ||
-      (data.type === 'payable' && data.isBusiness !== false);
+    return this.atomic(() => {
+      const isBusiness =
+        data.source === 'business_cash' ||
+        data.destination === 'business_cash' ||
+        (data.type === 'payable' && data.isBusiness !== false);
 
-    const newDebt: OtherDebt = {
-      ...data,
-      id: 'odebt_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
-      isBusiness,
-      status: data.status || 'active',
-      paidAmount: data.paidAmount || 0,
-      remainingAmount: data.remainingAmount !== undefined ? data.remainingAmount : data.amount,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-    debts.unshift(newDebt);
-    this.saveOtherDebts(debts);
+      // Validate cash balance when loaning out from business cashbox
+      if (data.type === 'receivable' && data.source === 'business_cash') {
+        const cashSummary = this.getCashBoxSummary();
+        const availableInBox = data.currency === 'USD' ? cashSummary.expectedCashUSD : cashSummary.expectedCashSYP;
+        if (data.amount > availableInBox) {
+          const formattedAvailable = availableInBox.toLocaleString('en-US');
+          const formattedRequested = data.amount.toLocaleString('en-US');
+          const currLabel = data.currency === 'USD' ? '$' : 'ل.س';
+          throw new Error(
+            `رصيد الصندوق الحالي هو (${formattedAvailable} ${currLabel}) فقط، ولا يكفي لإقراض (${formattedRequested} ${currLabel}). لا يمكن إخراج مبالغ من الصندوق تتجاوز الرصيد المتوفر.`
+          );
+        }
+      }
 
-    // Requirement 3: Loan from business cash
-    if (newDebt.type === 'receivable' && newDebt.source === 'business_cash') {
-      this.addCashTransaction({
-        type: 'out',
-        category: 'other_loan_given',
-        title: `إقراض من صندوق العمل: ${newDebt.personName}`,
-        amount: newDebt.amount,
-        currency: newDebt.currency,
-        date: newDebt.date || new Date().toISOString(),
-        person: newDebt.personName,
-        relatedEntityId: newDebt.id,
-        notes: newDebt.notes,
-      });
-    } else if (newDebt.type === 'payable' && newDebt.destination === 'business_cash') {
-      // Loan received into business cashbox
-      this.addCashTransaction({
-        type: 'in',
-        category: 'other_loan_received',
-        title: `استدانة لصالح العمل بالصندوق: ${newDebt.personName}`,
-        amount: newDebt.amount,
-        currency: newDebt.currency,
-        date: newDebt.date || new Date().toISOString(),
-        person: newDebt.personName,
-        relatedEntityId: newDebt.id,
-        notes: newDebt.notes,
-      });
-    }
+      const debts = this.getOtherDebts();
+      const newDebt: OtherDebt = {
+        ...data,
+        id: 'odebt_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+        isBusiness,
+        status: data.status || 'active',
+        paidAmount: data.paidAmount || 0,
+        remainingAmount: data.remainingAmount !== undefined ? data.remainingAmount : data.amount,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      debts.unshift(newDebt);
+      this.saveOtherDebts(debts);
 
-    return newDebt;
+      // Requirement 3: Loan from business cash
+      if (newDebt.type === 'receivable' && newDebt.source === 'business_cash') {
+        this.addCashTransaction({
+          type: 'out',
+          category: 'other_loan_given',
+          title: `إقراض من صندوق العمل: ${newDebt.personName}`,
+          amount: newDebt.amount,
+          currency: newDebt.currency,
+          date: newDebt.date || new Date().toISOString(),
+          person: newDebt.personName,
+          relatedEntityId: newDebt.id,
+          notes: newDebt.notes,
+        });
+      } else if (newDebt.type === 'payable' && newDebt.destination === 'business_cash') {
+        // Loan received into business cashbox
+        this.addCashTransaction({
+          type: 'in',
+          category: 'other_loan_received',
+          title: `استدانة لصالح العمل بالصندوق: ${newDebt.personName}`,
+          amount: newDebt.amount,
+          currency: newDebt.currency,
+          date: newDebt.date || new Date().toISOString(),
+          person: newDebt.personName,
+          relatedEntityId: newDebt.id,
+          notes: newDebt.notes,
+        });
+      }
+
+      return newDebt;
+    });
   }
 
   static addOtherDebtPayment(
@@ -2002,6 +2074,20 @@ export class LocalDatabase {
         (c) => !(c.relatedEntityId === updated.id && (c.category === 'other_loan_given' || c.category === 'other_loan_received'))
       );
       this.saveCashTransactions(cashTxs);
+
+      // Validate cash balance when loaning out from business cashbox
+      if (fullUpdated.type === 'receivable' && fullUpdated.source === 'business_cash') {
+        const cashSummary = this.getCashBoxSummary();
+        const availableInBox = fullUpdated.currency === 'USD' ? cashSummary.expectedCashUSD : cashSummary.expectedCashSYP;
+        if (fullUpdated.amount > availableInBox) {
+          const formattedAvailable = availableInBox.toLocaleString('en-US');
+          const formattedRequested = fullUpdated.amount.toLocaleString('en-US');
+          const currLabel = fullUpdated.currency === 'USD' ? '$' : 'ل.س';
+          throw new Error(
+            `رصيد الصندوق الحالي هو (${formattedAvailable} ${currLabel}) فقط، ولا يكفي لإقراض (${formattedRequested} ${currLabel}). لا يمكن إخراج مبالغ من الصندوق تتجاوز الرصيد المتوفر.`
+          );
+        }
+      }
 
       // 2. Re-create new cash transaction if it affects business cash
       if (fullUpdated.type === 'receivable' && fullUpdated.source === 'business_cash') {

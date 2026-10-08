@@ -102,6 +102,17 @@ assert(deleteRes.success, 'Settled customer deleted cleanly');
 
 // 4. Other Debts - Loan from Business Cash (Requirement 3):
 console.log('\n--- TEST 3: Loan from Business Cash ---');
+// Deposit $1,000 to ensure cashbox has positive balance before loaning
+const seedDeposit = LocalDatabase.addCashTransaction({
+  type: 'in',
+  category: 'capital_deposit',
+  title: 'إيداع تجريبي بالصندوق لاختبار الإقراض',
+  amount: 1000,
+  currency: 'USD',
+  date: new Date().toISOString(),
+  person: 'صاحب المشروع',
+});
+
 const initialCashSummary = LocalDatabase.getCashBoxSummary();
 const initialUSD = initialCashSummary.expectedCashUSD;
 
@@ -138,6 +149,7 @@ assert(
 
 // Clean up
 LocalDatabase.deleteOtherDebt(friendLoan.id);
+LocalDatabase.deleteCashTransaction(seedDeposit.id);
 
 console.log('\n============================================================');
 console.log('ALL NEW ACCOUNTING GAP TESTS PASSED 100%! ✓');

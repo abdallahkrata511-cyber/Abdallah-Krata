@@ -9,6 +9,7 @@ import {
 } from '../../types';
 import { LocalDatabase } from '../../services/db';
 import { Modal } from '../common/Modal';
+import { ConfirmDeleteModal } from '../common/ConfirmDeleteModal';
 import { NumberInput } from '../common/NumberInput';
 import {
   Users,
@@ -59,6 +60,11 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
   const [destination, setDestination] = useState<DebtDestination>('business_cash');
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+
+  // Delete Confirmation State
+  const [deleteTargetDebt, setDeleteTargetDebt] = useState<OtherDebt | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const reload = () => {
     setDebts(LocalDatabase.getOtherDebts());
@@ -74,6 +80,7 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
     setDestination('business_cash');
     setDate(new Date().toISOString().slice(0, 10));
     setNotes('');
+    setFormError(null);
     setIsAddModalOpen(true);
   };
 
@@ -86,48 +93,59 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
     setDestination(d.destination || 'business_cash');
     setDate(d.date ? d.date.slice(0, 10) : new Date().toISOString().slice(0, 10));
     setNotes(d.notes || '');
+    setFormError(null);
     setIsAddModalOpen(true);
   };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (!personName.trim() || amount <= 0) return;
+    setFormError(null);
 
-    if (editingDebt) {
-      LocalDatabase.updateOtherDebt({
-        ...editingDebt,
-        personName: personName.trim(),
-        amount,
-        currency,
-        source,
-        destination,
-        date,
-        notes: notes.trim() || undefined,
-        updatedAt: new Date().toISOString(),
-      });
-    } else {
-      LocalDatabase.addOtherDebt({
-        personName: personName.trim(),
-        type: activeTab,
-        amount,
-        currency,
-        source,
-        destination,
-        date,
-        notes: notes.trim() || undefined,
-        status: 'active',
-        isBusiness: activeTab === 'receivable' ? source === 'business_cash' : true,
-      });
+    try {
+      if (editingDebt) {
+        LocalDatabase.updateOtherDebt({
+          ...editingDebt,
+          personName: personName.trim(),
+          amount,
+          currency,
+          source,
+          destination,
+          date,
+          notes: notes.trim() || undefined,
+          updatedAt: new Date().toISOString(),
+        });
+      } else {
+        LocalDatabase.addOtherDebt({
+          personName: personName.trim(),
+          type: activeTab,
+          amount,
+          currency,
+          source,
+          destination,
+          date,
+          notes: notes.trim() || undefined,
+          status: 'active',
+          isBusiness: activeTab === 'receivable' ? source === 'business_cash' : true,
+        });
+      }
+
+      setIsAddModalOpen(false);
+      reload();
+    } catch (err: any) {
+      setFormError(err?.message || 'حدث خطأ أثناء حفظ الدين');
     }
-
-    setIsAddModalOpen(false);
-    reload();
   };
 
-  const handleDelete = (id: string) => {
-    if (window.confirm('هل أنت متأكد من حذف هذا السجل؟ سيتم أيضاً حذف أي حركات مرتبطة به في الصندوق.')) {
-      LocalDatabase.deleteOtherDebt(id);
+  const handleConfirmDelete = () => {
+    if (!deleteTargetDebt) return;
+    try {
+      LocalDatabase.deleteOtherDebt(deleteTargetDebt.id);
+      setDeleteTargetDebt(null);
+      setDeleteError(null);
       reload();
+    } catch (err: any) {
+      setDeleteError(err?.message || 'حدث خطأ أثناء حذف الدين');
     }
   };
 
@@ -383,7 +401,10 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
 
                       <button
                         type="button"
-                        onClick={() => handleDelete(d.id)}
+                        onClick={() => {
+                          setDeleteError(null);
+                          setDeleteTargetDebt(d);
+                        }}
                         className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/40 transition cursor-pointer"
                         title="حذف"
                       >
@@ -412,6 +433,13 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
         subtitle="حركة محاسبية مستقلة عن الزبائن والموردين"
       >
         <form onSubmit={handleSave} className="space-y-4">
+          {formError && (
+            <div className="p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 rounded-xl text-xs font-bold flex items-center gap-2">
+              <span>⚠️</span>
+              <span>{formError}</span>
+            </div>
+          )}
+
           <div>
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
               اسم الشخص / الجهة *
@@ -785,6 +813,30 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
           </div>
         </form>
       </Modal>
+
+      {/* Confirm Delete Debt Modal */}
+      <ConfirmDeleteModal
+        isOpen={!!deleteTargetDebt}
+        onClose={() => {
+          setDeleteTargetDebt(null);
+          setDeleteError(null);
+        }}
+        onConfirm={handleConfirmDelete}
+        title={deleteTargetDebt?.type === 'receivable' ? 'تأكيد حذف دين لنا' : 'تأكيد حذف دين علينا'}
+        itemName={
+          deleteTargetDebt
+            ? `${deleteTargetDebt.personName} (${deleteTargetDebt.amount.toLocaleString('en-US')} ${deleteTargetDebt.currency})`
+            : undefined
+        }
+        warningDetails={
+          deleteError
+            ? deleteError
+            : deleteTargetDebt?.type === 'receivable'
+            ? 'سيتم حذف هذا السجل نهائياً. وإذا كان الإقراض قد تم من صندوق العمل، فسيتم إرجاع المبلغ إلى رصيد الصندوق تلقائياً وعكس أي سدادات مرتبطة به.'
+            : 'سيتم حذف هذا السجل نهائياً وعكس أي حركات مرتبطة به في الصندوق.'
+        }
+        confirmButtonText="نعم، احذف الدين"
+      />
     </div>
   );
 };

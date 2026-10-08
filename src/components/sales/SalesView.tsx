@@ -166,6 +166,33 @@ export const SalesView: React.FC<SalesViewProps> = ({
     const totalPieces = itemCartons * ppc + itemPieces;
     if (totalPieces <= 0) return;
 
+    // Check available stock (including already added pieces of this product in the invoice)
+    const alreadyAddedPieces = items
+      .filter((it) => it.productId === prod.id)
+      .reduce((sum, it) => sum + it.totalPieces, 0);
+    const totalRequested = alreadyAddedPieces + totalPieces;
+
+    // Calculate effective available stock (if editing, restore the old invoice items for this product)
+    let availablePieces = prod.totalPiecesInStock;
+    if (editingInvoice) {
+      const oldInvoicePieces = editingInvoice.items
+        .filter((it) => it.productId === prod.id)
+        .reduce((sum, it) => sum + it.totalPieces, 0);
+      availablePieces += oldInvoicePieces;
+    }
+
+    if (totalRequested > availablePieces) {
+      const availableCartons = Math.floor(availablePieces / ppc);
+      const availableLoose = availablePieces % ppc;
+      const reqCartons = Math.floor(totalRequested / ppc);
+      const reqLoose = totalRequested % ppc;
+      setFormError(
+        `الكمية المطلوبة من (${prod.name}) هي ${reqCartons} كرتونة${reqLoose > 0 ? ` و ${reqLoose} قطعة` : ''}، بينما المتاح بالمستودع هو ${availableCartons} كرتونة${availableLoose > 0 ? ` و ${availableLoose} قطعة` : ''} فقط. لا يمكن إدراج كمية تتجاوز المخزون المتوفر.`
+      );
+      return;
+    }
+    setFormError(null);
+
     // Line total: cartons * price + (pieces * price / ppc)
     const cartonPartTotal = itemCartons * itemUnitPrice;
     const piecePartTotal = (itemPieces * itemUnitPrice) / ppc;
@@ -270,65 +297,69 @@ export const SalesView: React.FC<SalesViewProps> = ({
     const fixedUSDCost = isFixedUSD ? (totalInvoiceCost / (fixedExchangeRate || rate)) : undefined;
     const fixedUSDProfit = isFixedUSD ? (expectedProfit / (fixedExchangeRate || rate)) : undefined;
 
-    if (editingInvoice) {
-      const updated: Invoice = {
-        ...editingInvoice,
-        customerId: customer.id,
-        customerName: customer.name,
-        customerShop: customer.shopName,
-        currency: invoiceCurrency,
-        items,
-        subtotal,
-        discount,
-        finalTotal,
-        paidAmount,
-        remainingDebt,
-        previousCustomerBalance: prevBalance,
-        totalCost: totalInvoiceCost,
-        expectedProfit,
-        profitMarginPercent,
-        isFixedUSD,
-        fixedExchangeRate: isFixedUSD ? fixedExchangeRate : undefined,
-        fixedUSDAmount: isFixedUSD ? fixedUSDAmount : undefined,
-        fixedUSDCost,
-        fixedUSDProfit,
-        notes: notes.trim(),
-        updatedAt: new Date().toISOString(),
-      };
-      onUpdateInvoice(updated);
-      setIsCreateModalOpen(false);
-      setViewingReceiptInvoice(updated);
-    } else {
-      const invoiceNumber = `INV-${Math.floor(1000 + Math.random() * 9000)}`;
-      const created = onCreateInvoice({
-        invoiceNumber,
-        customerId: customer.id,
-        customerName: customer.name,
-        customerShop: customer.shopName,
-        date: new Date().toISOString(),
-        currency: invoiceCurrency,
-        items,
-        subtotal,
-        discount,
-        finalTotal,
-        paidAmount,
-        remainingDebt,
-        previousCustomerBalance: prevBalance,
-        totalCost: totalInvoiceCost,
-        expectedProfit,
-        profitMarginPercent,
-        isFixedUSD,
-        fixedExchangeRate: isFixedUSD ? fixedExchangeRate : undefined,
-        fixedUSDAmount: isFixedUSD ? fixedUSDAmount : undefined,
-        fixedUSDCost,
-        fixedUSDProfit,
-        notes: notes.trim(),
-      });
-      setIsCreateModalOpen(false);
-      setViewingReceiptInvoice(created);
-    }
+    try {
+      if (editingInvoice) {
+        const updated: Invoice = {
+          ...editingInvoice,
+          customerId: customer.id,
+          customerName: customer.name,
+          customerShop: customer.shopName,
+          currency: invoiceCurrency,
+          items,
+          subtotal,
+          discount,
+          finalTotal,
+          paidAmount,
+          remainingDebt,
+          previousCustomerBalance: prevBalance,
+          totalCost: totalInvoiceCost,
+          expectedProfit,
+          profitMarginPercent,
+          isFixedUSD,
+          fixedExchangeRate: isFixedUSD ? fixedExchangeRate : undefined,
+          fixedUSDAmount: isFixedUSD ? fixedUSDAmount : undefined,
+          fixedUSDCost,
+          fixedUSDProfit,
+          notes: notes.trim(),
+          updatedAt: new Date().toISOString(),
+        };
+        onUpdateInvoice(updated);
+        setIsCreateModalOpen(false);
+        setViewingReceiptInvoice(updated);
+      } else {
+        const invoiceNumber = `INV-${Math.floor(1000 + Math.random() * 9000)}`;
+        const created = onCreateInvoice({
+          invoiceNumber,
+          customerId: customer.id,
+          customerName: customer.name,
+          customerShop: customer.shopName,
+          date: new Date().toISOString(),
+          currency: invoiceCurrency,
+          items,
+          subtotal,
+          discount,
+          finalTotal,
+          paidAmount,
+          remainingDebt,
+          previousCustomerBalance: prevBalance,
+          totalCost: totalInvoiceCost,
+          expectedProfit,
+          profitMarginPercent,
+          isFixedUSD,
+          fixedExchangeRate: isFixedUSD ? fixedExchangeRate : undefined,
+          fixedUSDAmount: isFixedUSD ? fixedUSDAmount : undefined,
+          fixedUSDCost,
+          fixedUSDProfit,
+          notes: notes.trim(),
+        });
+        setIsCreateModalOpen(false);
+        setViewingReceiptInvoice(created);
+      }
 
-    if (onCloseInitialModal) onCloseInitialModal();
+      if (onCloseInitialModal) onCloseInitialModal();
+    } catch (err: any) {
+      setFormError(err?.message || 'حدث خطأ أثناء حفظ الفاتورة');
+    }
   };
 
   // Filter invoices by search

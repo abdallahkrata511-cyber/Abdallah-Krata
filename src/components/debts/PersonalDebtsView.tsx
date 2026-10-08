@@ -6,6 +6,7 @@ import {
 } from '../../types';
 import { LocalDatabase } from '../../services/db';
 import { Modal } from '../common/Modal';
+import { ConfirmDeleteModal } from '../common/ConfirmDeleteModal';
 import { NumberInput } from '../common/NumberInput';
 import {
   UserMinus,
@@ -40,6 +41,7 @@ export const PersonalDebtsView: React.FC<PersonalDebtsViewProps> = ({
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState('');
   const [status, setStatus] = useState<'active' | 'settled'>('active');
+  const [deleteTargetDebt, setDeleteTargetDebt] = useState<PersonalDebt | null>(null);
 
   const reload = () => {
     setDebts(LocalDatabase.getPersonalDebts());
@@ -98,11 +100,11 @@ export const PersonalDebtsView: React.FC<PersonalDebtsViewProps> = ({
     reload();
   };
 
-  const handleDelete = (id: string) => {
-    if (window.confirm('هل أنت متأكد من حذف هذا الدين الشخصي؟')) {
-      LocalDatabase.deletePersonalDebt(id);
-      reload();
-    }
+  const handleConfirmDelete = () => {
+    if (!deleteTargetDebt) return;
+    LocalDatabase.deletePersonalDebt(deleteTargetDebt.id);
+    setDeleteTargetDebt(null);
+    reload();
   };
 
   const handleToggleStatus = (d: PersonalDebt) => {
@@ -291,7 +293,7 @@ export const PersonalDebtsView: React.FC<PersonalDebtsViewProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => handleDelete(d.id)}
+                      onClick={() => setDeleteTargetDebt(d)}
                       className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/40 transition cursor-pointer"
                       title="حذف"
                     >
@@ -422,6 +424,21 @@ export const PersonalDebtsView: React.FC<PersonalDebtsViewProps> = ({
           </div>
         </form>
       </Modal>
+
+      {/* Confirm Delete Personal Debt Modal */}
+      <ConfirmDeleteModal
+        isOpen={!!deleteTargetDebt}
+        onClose={() => setDeleteTargetDebt(null)}
+        onConfirm={handleConfirmDelete}
+        title="تأكيد حذف الدين الشخصي"
+        itemName={
+          deleteTargetDebt
+            ? `${deleteTargetDebt.personName} (${deleteTargetDebt.amount.toLocaleString('en-US')} ${deleteTargetDebt.currency})`
+            : undefined
+        }
+        warningDetails="هل أنت متأكد من حذف هذا الدين الشخصي؟ لا يمكن التراجع عن هذه العملية."
+        confirmButtonText="نعم، احذف الدين"
+      />
     </div>
   );
 };

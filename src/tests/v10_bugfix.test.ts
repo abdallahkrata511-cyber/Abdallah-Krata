@@ -263,6 +263,16 @@ async function runV10BugFixTests() {
   // Test E: Other Debt $300, payment 1,000,000 SYP @ 13,000 => remaining $223.0769
   console.log('\n--- TEST E: Other Debt $300 paid 1,000,000 SYP @ 13,000 ---');
   {
+    const seed = LocalDatabase.addCashTransaction({
+      type: 'in',
+      category: 'capital_deposit',
+      title: 'إيداع تجريبي بالصندوق لتجربة E',
+      amount: 1000,
+      currency: 'USD',
+      date: new Date().toISOString(),
+      person: 'الشريك',
+    });
+
     const initialUSD = LocalDatabase.getCashBoxSummary().expectedCashUSD;
     const initialSYP = LocalDatabase.getCashBoxSummary().expectedCashSYP;
 
@@ -295,11 +305,22 @@ async function runV10BugFixTests() {
 
     // Clean up
     LocalDatabase.deleteOtherDebt(debt.id);
+    LocalDatabase.deleteCashTransaction(seed.id);
   }
 
   // Test F: Other Debt 500,000 SYP, payment $50 @ 13,000 => debt 0, credit 150,000 SYP
   console.log('\n--- TEST F: Other Debt 500,000 SYP paid $50 @ 13,000 ---');
   {
+    const seedSYP = LocalDatabase.addCashTransaction({
+      type: 'in',
+      category: 'capital_deposit',
+      title: 'إيداع تجريبي بالصندوق لتجربة F',
+      amount: 1000000,
+      currency: 'SYP',
+      date: new Date().toISOString(),
+      person: 'الشريك',
+    });
+
     const debt = LocalDatabase.addOtherDebt({
       personName: 'شخص اختبار F',
       type: 'receivable',
@@ -324,6 +345,7 @@ async function runV10BugFixTests() {
 
     // Clean up
     LocalDatabase.deleteOtherDebt(debt.id);
+    LocalDatabase.deleteCashTransaction(seedSYP.id);
   }
 
   // Test G: Purchase 100, sell 40, attempt to change cost must be rejected
