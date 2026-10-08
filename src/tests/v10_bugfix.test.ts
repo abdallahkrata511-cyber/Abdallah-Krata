@@ -20,6 +20,8 @@ async function runV10BugFixTests() {
     const customer = LocalDatabase.addCustomer({
       name: 'عميل اختبار A',
       phone: '0999111222',
+      shopName: 'محل A',
+      address: 'دمشق',
       currency: 'USD',
       initialDebt: 300,
       initialDebtUSD: 300,
@@ -51,6 +53,8 @@ async function runV10BugFixTests() {
     const customer = LocalDatabase.addCustomer({
       name: 'عميل اختبار B',
       phone: '0999111333',
+      shopName: 'محل B',
+      address: 'دمشق',
       currency: 'SYP',
       initialDebt: 500000,
       initialDebtSYP: 500000,
@@ -83,6 +87,8 @@ async function runV10BugFixTests() {
     const customer = LocalDatabase.addCustomer({
       name: 'عميل اختبار C',
       phone: '0999111444',
+      shopName: 'محل C',
+      address: 'دمشق',
       currency: 'SYP',
       initialDebt: 0,
     });
@@ -107,13 +113,10 @@ async function runV10BugFixTests() {
     // Create product
     const prod = LocalDatabase.addProduct({
       name: 'منتج اختبار C',
-      category: 'عام',
       unit: 'كرتونة',
       piecesPerCarton: 1,
-      costPrice: 50000,
-      sellingPrice: 100000,
+      purchaseCost: 50000,
       costCurrency: 'SYP',
-      sellingCurrency: 'SYP',
       totalPiecesInStock: 10,
     });
 
@@ -162,6 +165,8 @@ async function runV10BugFixTests() {
     const customer = LocalDatabase.addCustomer({
       name: 'عميل اختبار D',
       phone: '0999111555',
+      shopName: 'محل D',
+      address: 'دمشق',
       currency: 'SYP',
       initialDebt: 0,
     });
@@ -198,13 +203,10 @@ async function runV10BugFixTests() {
 
     const prod = LocalDatabase.addProduct({
       name: 'منتج اختبار D',
-      category: 'عام',
       unit: 'كرتونة',
       piecesPerCarton: 1,
-      costPrice: 50000,
-      sellingPrice: 150000,
+      purchaseCost: 50000,
       costCurrency: 'SYP',
-      sellingCurrency: 'SYP',
       totalPiecesInStock: 10,
     });
 
@@ -271,6 +273,8 @@ async function runV10BugFixTests() {
       currency: 'USD',
       source: 'business_cash',
       date: new Date().toISOString(),
+      status: 'active',
+      isBusiness: true,
     });
 
     const { debt: updatedDebt, payment } = LocalDatabase.addOtherDebtPayment(debt.id, {
@@ -303,6 +307,8 @@ async function runV10BugFixTests() {
       currency: 'SYP',
       source: 'business_cash',
       date: new Date().toISOString(),
+      status: 'active',
+      isBusiness: true,
     });
 
     const { debt: updatedDebt, payment } = LocalDatabase.addOtherDebtPayment(debt.id, {
@@ -325,13 +331,10 @@ async function runV10BugFixTests() {
   {
     const prod = LocalDatabase.addProduct({
       name: 'منتج اختبار G',
-      category: 'عام',
       unit: 'كرتونة',
       piecesPerCarton: 1,
-      costPrice: 10,
-      sellingPrice: 15,
+      purchaseCost: 10,
       costCurrency: 'USD',
-      sellingCurrency: 'USD',
       totalPiecesInStock: 0,
     });
 
@@ -357,8 +360,15 @@ async function runV10BugFixTests() {
       subtotal: 1000,
       discount: 0,
       finalTotal: 1000,
+      totalUSD: 1000,
+      totalSYP: 0,
+      totalEquivalentUSD: 1000,
       paidUSD: 1000,
       paidSYP: 0,
+      paidSYPConvertedToUSD: 0,
+      totalPaidEquivalentUSD: 1000,
+      remainingDebtUSD: 0,
+      supplierCreditUSD: 0,
       paidAmount: 1000,
       remainingDebt: 0,
     });
@@ -419,24 +429,18 @@ async function runV10BugFixTests() {
   {
     const prod1 = LocalDatabase.addProduct({
       name: 'منتج اختبار H1',
-      category: 'عام',
       unit: 'كرتونة',
       piecesPerCarton: 1,
-      costPrice: 10,
-      sellingPrice: 15,
+      purchaseCost: 10,
       costCurrency: 'USD',
-      sellingCurrency: 'USD',
       totalPiecesInStock: 0,
     });
     const prod2 = LocalDatabase.addProduct({
       name: 'منتج اختبار H2',
-      category: 'عام',
       unit: 'كرتونة',
       piecesPerCarton: 1,
-      costPrice: 20,
-      sellingPrice: 30,
+      purchaseCost: 20,
       costCurrency: 'USD',
-      sellingCurrency: 'USD',
       totalPiecesInStock: 0,
     });
 
@@ -462,8 +466,15 @@ async function runV10BugFixTests() {
       subtotal: 500,
       discount: 0,
       finalTotal: 500,
+      totalUSD: 500,
+      totalSYP: 0,
+      totalEquivalentUSD: 500,
       paidUSD: 500,
       paidSYP: 0,
+      paidSYPConvertedToUSD: 0,
+      totalPaidEquivalentUSD: 500,
+      remainingDebtUSD: 0,
+      supplierCreditUSD: 0,
       paidAmount: 500,
       remainingDebt: 0,
     });
@@ -505,24 +516,18 @@ async function runV10BugFixTests() {
   {
     const prod1 = LocalDatabase.addProduct({
       name: 'منتج اختبار I1',
-      category: 'عام',
       unit: 'كرتونة',
       piecesPerCarton: 1,
-      costPrice: 10,
-      sellingPrice: 15,
+      purchaseCost: 10,
       costCurrency: 'USD',
-      sellingCurrency: 'USD',
       totalPiecesInStock: 0,
     });
     const prod2 = LocalDatabase.addProduct({
       name: 'منتج اختبار I2',
-      category: 'عام',
       unit: 'كرتونة',
       piecesPerCarton: 1,
-      costPrice: 20,
-      sellingPrice: 30,
+      purchaseCost: 20,
       costCurrency: 'USD',
-      sellingCurrency: 'USD',
       totalPiecesInStock: 0,
     });
 
@@ -562,8 +567,15 @@ async function runV10BugFixTests() {
       subtotal: 1100,
       discount: 0,
       finalTotal: 1100,
+      totalUSD: 1100,
+      totalSYP: 0,
+      totalEquivalentUSD: 1100,
       paidUSD: 1100,
       paidSYP: 0,
+      paidSYPConvertedToUSD: 0,
+      totalPaidEquivalentUSD: 1100,
+      remainingDebtUSD: 0,
+      supplierCreditUSD: 0,
       paidAmount: 1100,
       remainingDebt: 0,
     });
@@ -645,6 +657,8 @@ async function runV10BugFixTests() {
     const customer = LocalDatabase.addCustomer({
       name: 'عميل اختبار K',
       phone: '0999888999',
+      shopName: 'محل K',
+      address: 'دمشق',
       currency: 'SYP',
       initialDebt: 0,
     });
