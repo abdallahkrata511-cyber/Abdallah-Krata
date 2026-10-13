@@ -23,6 +23,8 @@ import {
   ChevronDown,
   ChevronUp,
   Scale,
+  ClipboardList,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   AppSettings,
@@ -35,6 +37,8 @@ import {
 } from '../../types';
 import { LocalDatabase } from '../../services/db';
 import { DailyInventoryModal } from './DailyInventoryModal';
+import { SmartAdvisorModal } from './SmartAdvisorModal';
+import { PhysicalAuditModal } from './PhysicalAuditModal';
 
 export interface DashboardViewProps {
   settings: AppSettings;
@@ -86,7 +90,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const handleExpense = onOpenNewExpense || (() => navigateTo('expenses', 'add-expense'));
 
   const [isDailyInventoryOpen, setIsDailyInventoryOpen] = useState(false);
+  const [isSmartAdvisorOpen, setIsSmartAdvisorOpen] = useState(false);
+  const [isPhysicalAuditOpen, setIsPhysicalAuditOpen] = useState(false);
   const [showAll16Items, setShowAll16Items] = useState(false);
+
+  // Capital & Balance Sheet Reconciliation (Section 11)
+  const capReconciliation = useMemo(() => {
+    return LocalDatabase.getCapitalReconciliation(undefined, settings.exchangeRate || 15000);
+  }, [settings.exchangeRate, invoices, products, customers, suppliers, expenses]);
 
   // Compute CashBox Expected Balance
   const cashBoxSummary = useMemo(() => {
@@ -315,6 +326,128 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </span>
         </div>
       </motion.div>
+
+      {/* القسم 11: المؤشران الأساسيان للنظام المحاسبي والمركز المالي */}
+      <div className="rounded-[28px] bg-white dark:bg-[#153243]/60 border border-slate-200/90 dark:border-slate-800 p-5 shadow-xs space-y-4 font-display">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs">
+              <Scale className="w-5 h-5 stroke-[2.5]" />
+            </div>
+            <div>
+              <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-white">
+                المؤشران المركزيان للنتيجة التجارية والمركز المالي
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                الربح التشغيلي الحقيقي للمشروع ومطابقة الميزانية العمومية (الأصول = الالتزامات + حقوق الملكية).
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className={`px-3 py-1 rounded-full text-xs font-black font-mono flex items-center gap-1.5 ${
+              capReconciliation.isBalanced
+                ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800'
+                : 'bg-red-100 dark:bg-red-950/60 text-red-800 dark:text-red-300 border border-red-300'
+            }`}>
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>{capReconciliation.isBalanced ? 'المطابقة متوازنة 100% ✓' : 'فرق غير مفسر'}</span>
+            </span>
+          </div>
+        </div>
+
+        {/* The Two Core Indicators Cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          {/* Indicator 1: Cumulative Operating Profit/Loss */}
+          <div className="p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-900/40 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-emerald-950 dark:text-emerald-300 flex items-center gap-1.5">
+                <TrendingUp className="w-4 h-4 text-emerald-600" />
+                <span>المؤشر 1: الربح التشغيلي التراكمي (Operating Profit)</span>
+              </span>
+              <span className="text-[10px] font-mono text-slate-500">من بداية النشاط</span>
+            </div>
+
+            <div className="flex flex-wrap items-baseline gap-2">
+              <div className={`text-xl sm:text-2xl font-black font-mono tracking-tight ${
+                capReconciliation.operatingProfitUSD >= 0 ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-600'
+              }`}>
+                ${capReconciliation.operatingProfitUSD.toLocaleString('en-US')} USD
+              </div>
+              <span className="text-xs text-slate-500 font-mono">
+                (يعادل {Math.round(capReconciliation.operatingProfitUSD * (settings.exchangeRate || 15000)).toLocaleString('en-US')} ل.س)
+              </span>
+            </div>
+
+            <div className="pt-1.5 text-[11px] text-slate-600 dark:text-slate-300 space-y-1 font-mono border-t border-emerald-200/60 dark:border-emerald-900/40">
+              <div className="flex justify-between">
+                <span className="font-sans">السياسة المعتمدة:</span>
+                <span className="font-sans font-bold text-emerald-800 dark:text-emerald-300">المبيعات - تكلفة المبيعات (FIFO) - المصاريف</span>
+              </div>
+              <div className="flex justify-between text-[10px] text-slate-500 font-sans">
+                <span>فروقات الصرف وتقييم العملة:</span>
+                <span className="font-mono text-slate-700 dark:text-slate-300 font-bold">{capReconciliation.fxValuationGainLossUSD >= 0 ? '+' : ''}${capReconciliation.fxValuationGainLossUSD} (معزولة عن التشغيلي)</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Indicator 2: Equity & Balance Sheet Equation */}
+          <div className="p-4 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-900/40 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-indigo-950 dark:text-indigo-300 flex items-center gap-1.5">
+                <Scale className="w-4 h-4 text-indigo-600" />
+                <span>المؤشر 2: حقوق الملكية ومطابقة الميزانية</span>
+              </span>
+              <span className="text-[10px] font-mono text-slate-500">الأصول = الالتزامات + حقوق الملكية</span>
+            </div>
+
+            <div className="flex flex-wrap items-baseline gap-2">
+              <div className="text-xl sm:text-2xl font-black font-mono tracking-tight text-indigo-700 dark:text-indigo-300">
+                ${capReconciliation.endingBusinessEquityUSD.toLocaleString('en-US')} USD
+              </div>
+              <span className="text-xs text-slate-500 font-mono">
+                صافي حقوق الملكية
+              </span>
+            </div>
+
+            <div className="pt-1.5 text-[11px] text-slate-600 dark:text-slate-300 space-y-1 font-mono border-t border-indigo-200/60 dark:border-indigo-900/40">
+              <div className="flex justify-between">
+                <span className="font-sans">إجمالي الأصول (الموجودات):</span>
+                <strong className="text-emerald-700 dark:text-emerald-300">${capReconciliation.totalAssetsUSD.toLocaleString('en-US')}</strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="font-sans">إجمالي الالتزامات (الديون علينا):</span>
+                <strong className="text-red-600">${capReconciliation.totalLiabilitiesUSD.toLocaleString('en-US')}</strong>
+              </div>
+              <div className="flex justify-between pt-0.5 border-t border-indigo-200/40 dark:border-indigo-900/20 text-[10px]">
+                <span className="font-sans font-bold">معادلة التوازن:</span>
+                <span>${capReconciliation.totalAssetsUSD} = ${capReconciliation.totalLiabilitiesUSD} + ${capReconciliation.endingBusinessEquityUSD} ✓</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Quick Launch Buttons */}
+        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <button
+            type="button"
+            onClick={() => setIsSmartAdvisorOpen(true)}
+            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-bold text-xs shadow-xs flex items-center gap-1.5 transition cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#FFAA47]" />
+            <span>المستشار التجاري الذكي (بدون إنترنت)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsPhysicalAuditOpen(true)}
+            className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-bold text-xs shadow-xs flex items-center gap-1.5 transition cursor-pointer"
+          >
+            <ClipboardList className="w-3.5 h-3.5" />
+            <span>الجرد الفعلي والمطابقة الدورية</span>
+          </button>
+        </div>
+      </div>
 
       {/* 2.5. Comprehensive 16-Point Financial Audit Card (Requirements 14, 15, 16) */}
       <div className="rounded-[28px] bg-white dark:bg-[#153243]/60 border border-slate-200/90 dark:border-slate-800 p-5 shadow-xs space-y-4 font-display">
@@ -716,6 +849,58 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <span className="text-[10px] text-slate-400 font-display">حساب جاري</span>
             </div>
           </motion.div>
+
+          {/* Card 7: Smart Business Advisor (المستشار التجاري الذكي) */}
+          <motion.div
+            whileTap={{ scale: 0.97 }}
+            onClick={() => setIsSmartAdvisorOpen(true)}
+            className="p-5 rounded-[28px] bg-[#ECFDF5] dark:bg-emerald-950/25 border border-emerald-300/80 dark:border-emerald-900/40 flex flex-col justify-between h-38 cursor-pointer shadow-2xs hover:shadow-xs transition-all"
+          >
+            <div>
+              <div className="w-9 h-9 rounded-2xl bg-emerald-600 text-white flex items-center justify-center mb-2 shadow-2xs">
+                <Sparkles className="w-5 h-5 text-[#FFAA47]" />
+              </div>
+              <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white font-display">
+                المستشار الذكي (محلي)
+              </h3>
+              <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 font-display">
+                توصيات شراء وهوامش ربح دون إنترنت
+              </p>
+            </div>
+
+            <div className="flex items-center justify-between pt-1">
+              <span className="text-[10px] text-emerald-800 dark:text-emerald-300 font-bold bg-emerald-100/90 dark:bg-emerald-900/50 px-2 py-0.5 rounded-full font-display">
+                فتح المستشار
+              </span>
+              <span className="text-[10px] text-slate-400 font-display">تحليل ذكي</span>
+            </div>
+          </motion.div>
+
+          {/* Card 8: Physical Inventory & Cash Audit (الجرد الفعلي والمطابقة) */}
+          <motion.div
+            whileTap={{ scale: 0.97 }}
+            onClick={() => setIsPhysicalAuditOpen(true)}
+            className="p-5 rounded-[28px] bg-[#EFF6FF] dark:bg-blue-950/25 border border-blue-200/70 dark:border-blue-900/40 flex flex-col justify-between h-38 cursor-pointer shadow-2xs hover:shadow-xs transition-all"
+          >
+            <div>
+              <div className="w-9 h-9 rounded-2xl bg-blue-600 text-white flex items-center justify-center mb-2 shadow-2xs">
+                <ClipboardList className="w-5 h-5" />
+              </div>
+              <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white font-display">
+                الجرد الفعلي والمطابقة
+              </h3>
+              <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 font-display">
+                جرد الصندوق السريع والمخزون
+              </p>
+            </div>
+
+            <div className="flex items-center justify-between pt-1">
+              <span className="text-[10px] text-blue-800 dark:text-blue-300 font-bold bg-blue-100/90 dark:bg-blue-900/50 px-2 py-0.5 rounded-full font-display">
+                تسوية الفروقات
+              </span>
+              <span className="text-[10px] text-slate-400 font-display">جرد دوري</span>
+            </div>
+          </motion.div>
         </div>
       </div>
 
@@ -900,6 +1085,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <DailyInventoryModal
         isOpen={isDailyInventoryOpen}
         onClose={() => setIsDailyInventoryOpen(false)}
+        settings={settings}
+      />
+
+      {/* Local Smart Advisor Modal (Section 13) */}
+      <SmartAdvisorModal
+        isOpen={isSmartAdvisorOpen}
+        onClose={() => setIsSmartAdvisorOpen(false)}
+        settings={settings}
+        onNavigateToPurchase={handlePurchase}
+      />
+
+      {/* Physical Inventory & Cash Drawer Audit Modal (Section 12) */}
+      <PhysicalAuditModal
+        isOpen={isPhysicalAuditOpen}
+        onClose={() => setIsPhysicalAuditOpen(false)}
         settings={settings}
       />
     </div>

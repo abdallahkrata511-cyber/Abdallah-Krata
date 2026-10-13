@@ -365,6 +365,7 @@ export type CashTransactionCategory =
   | 'other_loan_received'        // استدانة لصالح العمل بالصندوق (دين علينا)
   | 'other_loan_repayment_in'    // تحصيل دين عمل إلى الصندوق
   | 'other_loan_repayment_out'   // سداد دين عمل من الصندوق
+  | 'cash_audit_adjustment'      // تسوية جرد نقدي معتمد
   | 'special_expense'            // مصروف خاص (غير تشغيلي)
   | 'other_withdrawal'           // سحب نقدي آخر
   | 'other_deposit';             // إيداع نقدي آخر
@@ -389,6 +390,8 @@ export type ActiveTab =
   | 'dashboard'
   | 'profits'             // قسم مستقل خاص بالأرباح
   | 'inventory_audit'     // الجرد اليومي الشامل / جرد رأس المال
+  | 'physical_audit'      // الجرد الفعلي والمطابقة الدورية
+  | 'smart_advisor'       // المستشار التجاري المحلي الذكي
   | 'usd_exchange'        // قسم شراء الدولار
   | 'partners'            // الشركاء ورأس المال والحسابات الجارية
   | 'cashbox'
@@ -708,4 +711,148 @@ export interface CapitalReconciliation {
   reconciliationBreakdown: ReconciliationBreakdown;
 }
 
+// ----------------------------------------------------
+// القسم 12: الجرد الفعلي والمطابقة الدورية
+// ----------------------------------------------------
+export interface PhysicalStockAuditItem {
+  productId: string;
+  productName: string;
+  unit: string;
+  piecesPerCarton: number;
+  bookPieces: number;
+  actualPieces: number;
+  differencePieces: number; // actual - book (سالب = عجز / نقص، موجب = زيادة)
+  unitCost: number; // تكلفة شراء الكرتونة
+  costCurrency: Currency;
+  costDifference: number; // قيمة الفرق المالية بالعملة الأصلية
+  costDifferenceUSD: number; // قيمة الفرق معادلة بالدولار
+  reason?: string; // تلف، خطأ عد، انتهاء صلاحية، هدر
+  isSettled?: boolean; // هل تمت تسوية الفرق محاسبياً
+  settlementDate?: string;
+}
 
+export interface PhysicalCashAuditItem {
+  currency: Currency;
+  bookAmount: number; // الرصيد الدفتري في النظام
+  actualAmount: number; // الرصيد الفعلي المعدود
+  difference: number; // actual - book (سالب = عجز، موجب = زيادة)
+  differenceUSD: number; // الفرق معادل بالدولار
+  reason?: string; // خطأ قبض، فرق صرف، نفقات غير مسجلة
+  isSettled?: boolean;
+  settlementDate?: string;
+}
+
+export interface PhysicalDebtAuditItem {
+  entityId: string;
+  entityName: string;
+  type: 'customer' | 'supplier' | 'other_debt';
+  bookBalanceSYP: number;
+  bookBalanceUSD: number;
+  confirmedBalanceSYP: number;
+  confirmedBalanceUSD: number;
+  differenceUSD: number;
+  notes?: string;
+  isVerified?: boolean;
+}
+
+export interface PhysicalAuditSession {
+  id: string;
+  date: string;
+  type: 'daily_cash' | 'comprehensive'; // جرد يومي سريع للصندوق | جرد شامل للمشروع
+  exchangeRate: number;
+  cashAudits: PhysicalCashAuditItem[];
+  stockAudits?: PhysicalStockAuditItem[];
+  debtAudits?: PhysicalDebtAuditItem[];
+  totalStockDiscrepancyUSD?: number;
+  totalCashDiscrepancyUSD?: number;
+  unexplainedDifferenceUSD?: number;
+  notes?: string;
+  createdAt: string;
+}
+
+// ----------------------------------------------------
+// القسم 13: المستشار التجاري المحلي الذكي (بدون إنترنت)
+// ----------------------------------------------------
+export interface ProductAdvisorMetrics {
+  productId: string;
+  productName: string;
+  unit: string;
+  piecesPerCarton: number;
+  currentStockPieces: number;
+  currentStockCartons: number;
+  costCurrency: Currency;
+  purchaseCost: number; // per carton
+  sellingPrice?: number;
+  defaultSellingPrice?: number;
+
+  // Rolling sales windows (قطع وكراتين)
+  sales7DaysPieces: number;
+  sales30DaysPieces: number;
+  sales90DaysPieces: number;
+  sales30DaysCartons: number;
+
+  // Financial performance
+  revenue30DaysUSD: number;
+  cogs30DaysUSD: number;
+  grossProfit30DaysUSD: number;
+  grossMarginPercent: number; // (Profit / Revenue) * 100
+
+  // Velocity & cover
+  dailyRunRatePieces: number; // average daily pieces over 30 days
+  stockCoverDays: number; // days until out of stock at current run-rate
+  turnoverVelocity: 'fast' | 'moderate' | 'slow' | 'stagnant';
+
+  // Cost and Price Trends
+  lastPurchaseDate?: string;
+  lastPurchaseCost?: number;
+  costTrend: 'stable' | 'increased' | 'decreased' | 'no_history';
+  costChangePercent?: number;
+
+  lastSaleDate?: string;
+  priceTrend: 'stable' | 'increased' | 'decreased' | 'no_history';
+
+  // Status Classifications
+  classifications: {
+    isTopProfit: boolean;      // الأعلى ربحاً
+    isBestSeller: boolean;     // الأكثر مبيعاً حجماً
+    isFastTurnover: boolean;   // الأسرع دوراناً
+    isLowMargin: boolean;      // ذات هامش ربح منخفض (< 8%)
+    isDeadStock: boolean;      // راكدة (مخزون موجود مع انعدام المبيعات)
+    needsReorder: boolean;     // بحاجة شراء عاجل (تغطية أقل من حد الأمان)
+    excessStock: boolean;      // مخزون فائض (تغطية أكثر من 60 يوماً)
+    needsPriceReview: boolean; // بحاجة لمراجعة سعر البيع (هامش سالب أو متآكل)
+    insufficientData: boolean; // بيانات غير كافية لتقييم الصنف
+  };
+
+  // Reorder Recommendation
+  recommendation: {
+    action: 'reorder' | 'reduce' | 'review_price' | 'hold' | 'insufficient_data';
+    suggestedCartons: number;
+    estimatedCostUSD: number;
+    reasonText: string;
+    metricsDetails: string[];
+  };
+}
+
+export interface SmartAdvisorSummary {
+  analysisDate: string;
+  exchangeRate: number;
+  totalProductsAnalyzed: number;
+  availableLiquidityUSD: number; // سيولة الصندوق دولار (النقدية الحقيقية فقط)
+  availableLiquiditySYP: number; // سيولة الصندوق ليرة
+  totalLiquidityUSD: number; // إجمالي السيولة النقدية المتاحة فعلياً
+  supplierDebtDueUSD: number; // ديون الموردين المستحقة واجبة الاعتبار
+  safePurchasingBudgetUSD: number; // الميزانية الآمنة للشراء المقترح
+
+  topProfitProducts: ProductAdvisorMetrics[];
+  bestSellerProducts: ProductAdvisorMetrics[];
+  fastTurnoverProducts: ProductAdvisorMetrics[];
+  lowMarginProducts: ProductAdvisorMetrics[];
+  deadStockProducts: ProductAdvisorMetrics[];
+  needsReorderProducts: ProductAdvisorMetrics[];
+  excessStockProducts: ProductAdvisorMetrics[];
+  priceReviewProducts: ProductAdvisorMetrics[];
+  insufficientDataProducts: ProductAdvisorMetrics[];
+
+  strategicInsights: string[];
+}

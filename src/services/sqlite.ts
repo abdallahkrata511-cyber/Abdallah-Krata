@@ -424,6 +424,19 @@ export class SqliteService {
         raw_json TEXT
       );
 
+      CREATE TABLE IF NOT EXISTS physical_audit_sessions (
+        id TEXT PRIMARY KEY,
+        date TEXT,
+        type TEXT,
+        exchangeRate REAL,
+        totalStockDiscrepancyUSD REAL,
+        totalCashDiscrepancyUSD REAL,
+        unexplainedDifferenceUSD REAL,
+        notes TEXT,
+        createdAt TEXT,
+        raw_json TEXT
+      );
+
       CREATE INDEX IF NOT EXISTS idx_products_name ON products(name);
       CREATE INDEX IF NOT EXISTS idx_invoices_customer ON invoices(customerId);
       CREATE INDEX IF NOT EXISTS idx_invoices_date ON invoices(date);

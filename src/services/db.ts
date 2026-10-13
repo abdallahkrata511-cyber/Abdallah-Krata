@@ -30,6 +30,10 @@ import {
   CustomerCreditAllocation,
   InventoryReconciliationDiscrepancy,
   PurchaseInvoiceItem,
+  PhysicalAuditSession,
+  PhysicalStockAuditItem,
+  PhysicalCashAuditItem,
+  PhysicalDebtAuditItem,
 } from '../types';
 import {
   initialSettings,
@@ -280,6 +284,7 @@ const STORAGE_KEYS = {
   PERSONAL_DEBTS: 'al_ataya_personal_debts_v1',
   CUSTOMER_CREDITS: 'al_ataya_customer_credits_v1',
   CUSTOMER_CREDIT_ALLOCATIONS: 'al_ataya_customer_credit_allocations_v1',
+  PHYSICAL_AUDITS: 'al_ataya_physical_audits_v1',
   DAILY_AUDITS: 'al_ataya_daily_audits_v1',
   AUTO_BACKUP_LATEST: 'al_ataya_auto_backup_latest',
   AUTO_BACKUP_PREVIOUS: 'al_ataya_auto_backup_previous',
@@ -2761,17 +2766,18 @@ export class LocalDatabase {
       notes?: string;
     }> = [];
 
-    // 1. Sales Invoices Cash Paid
+    // 1. Sales Invoices Cash Paid (Real cash only, excluding credits applied)
     const invoices = this.getInvoices();
     for (const inv of invoices) {
-      if (inv.paidAmount > 0) {
+      const realCashPaid = Math.max(0, (inv.paidAmount || 0) - (inv.creditUsed || inv.creditApplied || 0));
+      if (realCashPaid > 0) {
         list.push({
           id: 'cash_inv_' + inv.id,
           source: 'sale',
           type: 'in',
           category: 'مبيعات نقدية',
           title: `مقبوضات فاتورة بيع ${inv.invoiceNumber} (${inv.customerName})`,
-          amount: inv.paidAmount,
+          amount: realCashPaid,
           currency: inv.currency,
           date: inv.date || inv.createdAt,
           person: inv.customerName,
@@ -2883,15 +2889,34 @@ export class LocalDatabase {
       }
     }
 
-    // 6. Manual Cash Transactions (Deposits, Abdallah/Partner Withdrawals, Special Expenses)
+    // 6. Manual Cash Transactions (Deposits, Abdallah/Partner Withdrawals, Special Expenses, Adjustments)
     const cashTxs = this.getCashTransactions();
     for (const ctx of cashTxs) {
+      // Prevent duplication of transactions that already have a dedicated primary source:
+      if (
+        ctx.category === 'customer_payment' ||
+        ctx.category === 'sale_income' ||
+        ctx.category === 'supplier_payment' ||
+        ctx.category === 'purchase_cash' ||
+        ctx.category === 'operating_expense' ||
+        (ctx.relatedEntityId && (
+          custPayments.some((cp) => cp.id === ctx.relatedEntityId) ||
+          invoices.some((inv) => inv.id === ctx.relatedEntityId) ||
+          purchases.some((pur) => pur.id === ctx.relatedEntityId) ||
+          suppTxs.some((st) => st.id === ctx.relatedEntityId) ||
+          expenses.some((exp) => exp.id === ctx.relatedEntityId)
+        ))
+      ) {
+        continue;
+      }
+
       let catLabel = 'حركة نقدية';
       if (ctx.category === 'usd_purchase') catLabel = 'شراء دولار نقدي';
       else if (ctx.category === 'usd_sale') catLabel = 'بيع دولار نقدي';
       else if (ctx.category === 'abdallah_withdrawal') catLabel = 'سحب عبدالله';
       else if (ctx.category === 'partner_withdrawal') catLabel = 'سحب الشريك';
       else if (ctx.category === 'special_expense') catLabel = 'مصروف خاص';
+      else if (ctx.category === 'cash_audit_adjustment') catLabel = 'تسوية جرد نقدي معتمد';
       else if (ctx.category === 'partner_capital_repayment') catLabel = 'سداد رأس مال الشريك';
       else if (ctx.category === 'capital_deposit') catLabel = 'إيداع نقدي / رأس مال';
       else if (ctx.category === 'other_loan_given') catLabel = 'إقراض من صندوق العمل';
@@ -3917,6 +3942,145 @@ export class LocalDatabase {
     };
   }
 
+  // ----------------------------------------------------
+  // القسم 12: الجرد الفعلي والمطابقة الدورية
+  // ----------------------------------------------------
+  static getPhysicalAuditSessions(): PhysicalAuditSession[] {
+    return loadItem<PhysicalAuditSession[]>(STORAGE_KEYS.PHYSICAL_AUDITS, []);
+  }
+
+  static savePhysicalAuditSessions(sessions: PhysicalAuditSession[]): void {
+    saveItem(STORAGE_KEYS.PHYSICAL_AUDITS, sessions);
+  }
+
+  static recordPhysicalAuditSession(
+    sessionData: Omit<PhysicalAuditSession, 'id' | 'createdAt'>
+  ): PhysicalAuditSession {
+    const sessions = this.getPhysicalAuditSessions();
+    const newSession: PhysicalAuditSession = {
+      ...sessionData,
+      id: 'pas_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+      createdAt: new Date().toISOString(),
+    };
+    sessions.unshift(newSession);
+    this.savePhysicalAuditSessions(sessions);
+    return newSession;
+  }
+
+  static getInitialStockAuditItems(customRate?: number): PhysicalStockAuditItem[] {
+    const settings = this.getSettings();
+    const rate = (customRate && customRate > 0) ? customRate : (settings.exchangeRate || 15000);
+    const products = this.getProducts().filter((p) => !p.isArchived);
+
+    return products.map((prod) => {
+      const ppc = prod.piecesPerCarton || 1;
+      const bookPieces = prod.totalPiecesInStock;
+      const unitCost = prod.purchaseCost || 0;
+      const costCurrency = prod.costCurrency || 'SYP';
+
+      return {
+        productId: prod.id,
+        productName: prod.name,
+        unit: prod.unit,
+        piecesPerCarton: ppc,
+        bookPieces,
+        actualPieces: bookPieces,
+        differencePieces: 0,
+        unitCost,
+        costCurrency,
+        costDifference: 0,
+        costDifferenceUSD: 0,
+        reason: '',
+        isSettled: false,
+      };
+    });
+  }
+
+  static applyStockAuditSettlement(
+    itemsToSettle: PhysicalStockAuditItem[],
+    auditDate: string,
+    notes?: string
+  ): void {
+    this.atomic(() => {
+      const products = this.getProducts();
+      const batches = this.getInventoryBatches();
+      const settings = this.getSettings();
+      const rate = settings.exchangeRate || 15000;
+
+      for (const item of itemsToSettle) {
+        if (item.differencePieces === 0) continue;
+
+        const product = products.find((p) => p.id === item.productId);
+        if (!product) continue;
+
+        product.totalPiecesInStock = item.actualPieces;
+        product.updatedAt = new Date().toISOString();
+
+        if (item.differencePieces > 0) {
+          batches.push({
+            id: 'batch_audit_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+            productId: item.productId,
+            productName: item.productName,
+            supplierId: 'audit_surplus',
+            supplierName: 'تسوية جرد فعلي (فائض)',
+            date: auditDate,
+            quantityTotalPieces: item.differencePieces,
+            remainingPieces: item.differencePieces,
+            unitCost: item.unitCost,
+            currency: item.costCurrency,
+            exchangeRate: rate,
+            notes: `فائض جرد فعلي: ${item.reason || notes || 'تسوية معتمدة'}`,
+            createdAt: new Date().toISOString(),
+          });
+        } else {
+          let piecesToDeduct = Math.abs(item.differencePieces);
+          for (const b of batches) {
+            if (b.productId === item.productId && b.remainingPieces > 0) {
+              const deduct = Math.min(piecesToDeduct, b.remainingPieces);
+              b.remainingPieces -= deduct;
+              piecesToDeduct -= deduct;
+              if (piecesToDeduct <= 0) break;
+            }
+          }
+        }
+      }
+
+      this.saveProducts(products);
+      this.saveInventoryBatches(batches);
+    });
+  }
+
+  static applyCashAuditSettlement(
+    cashAudit: PhysicalCashAuditItem,
+    auditDate: string,
+    reason?: string
+  ): CashTransaction {
+    if (cashAudit.difference === 0) {
+      throw new Error('لا يوجد فرق نقدي للتسوية.');
+    }
+
+    const type: 'in' | 'out' = cashAudit.difference > 0 ? 'in' : 'out';
+    const absAmount = Math.abs(cashAudit.difference);
+    const settings = this.getSettings();
+    const rate = settings.exchangeRate || 15000;
+
+    const actionTitle = cashAudit.difference > 0
+      ? `تسوية فائض جرد صندوق (${absAmount.toLocaleString()} ${cashAudit.currency})`
+      : `تسوية عجز جرد صندوق (${absAmount.toLocaleString()} ${cashAudit.currency})`;
+
+    return this.addCashTransaction({
+      type,
+      category: 'cash_audit_adjustment',
+      title: actionTitle,
+      amount: absAmount,
+      currency: cashAudit.currency,
+      date: auditDate,
+      person: 'أمين الصندوق (عبدالله)',
+      notes: reason || cashAudit.reason || 'تسوية جرد نقدي معتمد من قبل المستخدم',
+      exchangeRate: rate,
+    });
+  }
+
   // Automatic and Safety Backup System
   static triggerAutoBackup(): void {
     try {
@@ -3961,11 +4125,12 @@ export class LocalDatabase {
     const otherDebtPayments = this.getOtherDebtPayments();
     const customerCredits = this.getCustomerCredits();
     const customerCreditAllocations = this.getCustomerCreditAllocations();
+    const physicalAuditSessions = this.getPhysicalAuditSessions();
 
     const data = {
       appName: 'مركز العطايا لتوزيع المواد الغذائية',
-      backupVersion: '2.3.0',
-      databaseVersion: 3,
+      backupVersion: '2.4.0',
+      databaseVersion: 4,
       createdAt: new Date().toISOString(),
       timestamp: new Date().toISOString(),
       recordCounts: {
@@ -3985,6 +4150,7 @@ export class LocalDatabase {
         otherDebtPayments: otherDebtPayments.length,
         customerCredits: customerCredits.length,
         customerCreditAllocations: customerCreditAllocations.length,
+        physicalAuditSessions: physicalAuditSessions.length,
       },
       settings: this.getSettings(),
       products,
@@ -4005,6 +4171,7 @@ export class LocalDatabase {
       otherDebtPayments,
       customerCredits,
       customerCreditAllocations,
+      physicalAuditSessions,
     };
     return JSON.stringify(data, null, 2);
   }
@@ -4057,6 +4224,7 @@ export class LocalDatabase {
         if (Array.isArray(data.otherDebtPayments)) this.saveOtherDebtPayments(data.otherDebtPayments);
         if (Array.isArray(data.customerCredits)) this.saveCustomerCredits(data.customerCredits);
         if (Array.isArray(data.customerCreditAllocations)) this.saveCustomerCreditAllocations(data.customerCreditAllocations);
+        if (Array.isArray(data.physicalAuditSessions)) this.savePhysicalAuditSessions(data.physicalAuditSessions);
 
         // Restore Partner Capital Transactions
         if (Array.isArray(data.partnerCapitalTransactions)) {

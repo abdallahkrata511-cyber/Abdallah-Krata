@@ -147,10 +147,20 @@ assert(
   `Business USD cashbox restored back to initial by $300 repayment (now: ${afterRepayCashSummary.expectedCashUSD})`
 );
 
-// Clean up
+// Clean up and verify deletion of Other Debt (ديون لنا)
+console.log('\n--- TEST 6: Delete Other Debt (ديون لنا) ---');
+const debtListBeforeDelete = LocalDatabase.getOtherDebts();
+assert(debtListBeforeDelete.some(d => d.id === friendLoan.id), 'Friend loan exists before deletion');
+
 LocalDatabase.deleteOtherDebt(friendLoan.id);
+const debtListAfterDelete = LocalDatabase.getOtherDebts();
+assert(!debtListAfterDelete.some(d => d.id === friendLoan.id), 'Friend loan is successfully deleted from database');
+const paymentsAfterDelete = LocalDatabase.getOtherDebtPayments().filter(p => p.debtId === friendLoan.id);
+assert(paymentsAfterDelete.length === 0, 'Linked payments for deleted debt are cleaned up');
+
 LocalDatabase.deleteCashTransaction(seedDeposit.id);
 
 console.log('\n============================================================');
 console.log('ALL NEW ACCOUNTING GAP TESTS PASSED 100%! ✓');
 console.log('============================================================');
+
