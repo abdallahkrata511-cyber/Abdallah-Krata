@@ -332,74 +332,85 @@ function loadItem<T>(key: string, fallback: T): T {
   }
 }
 
+let isInsideTransaction = false;
+const pendingTransactionSaves = new Map<string, any>();
+
+function dispatchSqliteSave(key: string, data: any): void {
+  if (!SqliteService.isNativeAndroid()) return;
+  SqliteService.enqueueWrite(async () => {
+    switch (key) {
+      case STORAGE_KEYS.SETTINGS:
+        await SqliteService.saveSettings(data as any);
+        break;
+      case STORAGE_KEYS.PRODUCTS:
+        await SqliteService.saveProducts(data as any);
+        break;
+      case STORAGE_KEYS.CUSTOMERS:
+        await SqliteService.saveCustomers(data as any);
+        break;
+      case STORAGE_KEYS.INVOICES:
+        await SqliteService.saveInvoices(data as any);
+        break;
+      case STORAGE_KEYS.PURCHASE_INVOICES:
+        await SqliteService.savePurchases(data as any);
+        break;
+      case STORAGE_KEYS.INVENTORY_BATCHES:
+        await SqliteService.saveInventoryBatches(data as any);
+        break;
+      case STORAGE_KEYS.CUSTOMER_PAYMENTS:
+        await SqliteService.saveCustomerPayments(data as any);
+        break;
+      case STORAGE_KEYS.SUPPLIERS:
+        await SqliteService.saveSuppliers(data as any);
+        break;
+      case STORAGE_KEYS.SUPPLIER_TXS:
+        await SqliteService.saveSupplierTransactions(data as any);
+        break;
+      case STORAGE_KEYS.EXPENSES:
+        await SqliteService.saveExpenses(data as any);
+        break;
+      case STORAGE_KEYS.CASH_TRANSACTIONS:
+        await SqliteService.saveCashTransactions(data as any);
+        break;
+      case STORAGE_KEYS.USD_PURCHASES:
+        await SqliteService.saveUsdPurchases(data as any);
+        break;
+      case STORAGE_KEYS.GOODS_WITHDRAWALS:
+        await SqliteService.saveGoodsWithdrawals(data as any);
+        break;
+      case STORAGE_KEYS.PARTNER_CAPITAL_TRANSACTIONS:
+        await SqliteService.savePartnerCapitalTransactions(data as any);
+        break;
+      case STORAGE_KEYS.OTHER_DEBTS:
+        await SqliteService.saveOtherDebts(data as any);
+        break;
+      case STORAGE_KEYS.OTHER_DEBT_PAYMENTS:
+        await SqliteService.saveOtherDebtPayments(data as any);
+        break;
+      case STORAGE_KEYS.PERSONAL_DEBTS:
+        await SqliteService.savePersonalDebts(data as any);
+        break;
+      case STORAGE_KEYS.CUSTOMER_CREDITS:
+        await SqliteService.saveCustomerCredits(data as any);
+        break;
+      case STORAGE_KEYS.CUSTOMER_CREDIT_ALLOCATIONS:
+        await SqliteService.saveCustomerCreditAllocations(data as any);
+        break;
+      case STORAGE_KEYS.DAILY_AUDITS:
+        await SqliteService.saveDailyAudits(data as any);
+        break;
+    }
+  }).catch((err: unknown) => console.warn(`SQLite queued save error (${key}):`, err));
+}
+
 function saveItem<T>(key: string, data: T): void {
   try {
     setStorageItem(key, JSON.stringify(data));
-    // Asynchronous normalized sync to SQLite on Android
-    if (SqliteService.isNativeAndroid()) {
-      switch (key) {
-        case STORAGE_KEYS.SETTINGS:
-          SqliteService.saveSettings(data as any).catch((err: unknown) => console.warn('SQLite save error (settings):', err));
-          break;
-        case STORAGE_KEYS.PRODUCTS:
-          SqliteService.saveProducts(data as any).catch((err: unknown) => console.warn('SQLite save error (products):', err));
-          break;
-        case STORAGE_KEYS.CUSTOMERS:
-          SqliteService.saveCustomers(data as any).catch((err: unknown) => console.warn('SQLite save error (customers):', err));
-          break;
-        case STORAGE_KEYS.INVOICES:
-          SqliteService.saveInvoices(data as any).catch((err: unknown) => console.warn('SQLite save error (invoices):', err));
-          break;
-        case STORAGE_KEYS.PURCHASE_INVOICES:
-          SqliteService.savePurchases(data as any).catch((err: unknown) => console.warn('SQLite save error (purchases):', err));
-          break;
-        case STORAGE_KEYS.INVENTORY_BATCHES:
-          SqliteService.saveInventoryBatches(data as any).catch((err: unknown) => console.warn('SQLite save error (batches):', err));
-          break;
-        case STORAGE_KEYS.CUSTOMER_PAYMENTS:
-          SqliteService.saveCustomerPayments(data as any).catch((err: unknown) => console.warn('SQLite save error (customer payments):', err));
-          break;
-        case STORAGE_KEYS.SUPPLIERS:
-          SqliteService.saveSuppliers(data as any).catch((err: unknown) => console.warn('SQLite save error (suppliers):', err));
-          break;
-        case STORAGE_KEYS.SUPPLIER_TXS:
-          SqliteService.saveSupplierTransactions(data as any).catch((err: unknown) => console.warn('SQLite save error (supplier txs):', err));
-          break;
-        case STORAGE_KEYS.EXPENSES:
-          SqliteService.saveExpenses(data as any).catch((err: unknown) => console.warn('SQLite save error (expenses):', err));
-          break;
-        case STORAGE_KEYS.CASH_TRANSACTIONS:
-          SqliteService.saveCashTransactions(data as any).catch((err: unknown) => console.warn('SQLite save error (cash txs):', err));
-          break;
-        case STORAGE_KEYS.USD_PURCHASES:
-          SqliteService.saveUsdPurchases(data as any).catch((err: unknown) => console.warn('SQLite save error (usd purchases):', err));
-          break;
-        case STORAGE_KEYS.GOODS_WITHDRAWALS:
-          SqliteService.saveGoodsWithdrawals(data as any).catch((err: unknown) => console.warn('SQLite save error (goods withdrawals):', err));
-          break;
-        case STORAGE_KEYS.PARTNER_CAPITAL_TRANSACTIONS:
-          SqliteService.savePartnerCapitalTransactions(data as any).catch((err: unknown) => console.warn('SQLite save error (partner capital txs):', err));
-          break;
-        case STORAGE_KEYS.OTHER_DEBTS:
-          SqliteService.saveOtherDebts(data as any).catch((err: unknown) => console.warn('SQLite save error (other debts):', err));
-          break;
-        case STORAGE_KEYS.OTHER_DEBT_PAYMENTS:
-          SqliteService.saveOtherDebtPayments(data as any).catch((err: unknown) => console.warn('SQLite save error (other debt payments):', err));
-          break;
-        case STORAGE_KEYS.PERSONAL_DEBTS:
-          SqliteService.savePersonalDebts(data as any).catch((err: unknown) => console.warn('SQLite save error (personal debts):', err));
-          break;
-        case STORAGE_KEYS.CUSTOMER_CREDITS:
-          SqliteService.saveCustomerCredits(data as any).catch((err: unknown) => console.warn('SQLite save error (customer credits):', err));
-          break;
-        case STORAGE_KEYS.CUSTOMER_CREDIT_ALLOCATIONS:
-          SqliteService.saveCustomerCreditAllocations(data as any).catch((err: unknown) => console.warn('SQLite save error (credit allocations):', err));
-          break;
-        case STORAGE_KEYS.DAILY_AUDITS:
-          SqliteService.saveDailyAudits(data as any).catch((err: unknown) => console.warn('SQLite save error (daily audits):', err));
-          break;
-      }
+    if (isInsideTransaction) {
+      pendingTransactionSaves.set(key, data);
+      return;
     }
+    dispatchSqliteSave(key, data);
   } catch (err) {
     console.error(`Error saving key ${key} to storage:`, err);
   }
@@ -408,8 +419,13 @@ function saveItem<T>(key: string, data: T): void {
 export class LocalDatabase {
   private static isInitialized = false;
 
-  // Transaction-like atomic executor (Snapshot and Rollback)
+  // Transaction-like atomic executor (Snapshot and Rollback with genuine atomic buffering)
   static atomic<T>(fn: () => T): T {
+    if (isInsideTransaction) {
+      // Nested atomic call: execute directly within current active transaction
+      return fn();
+    }
+
     const memorySnapshot = { ...memoryStorage };
     const localSnapshot: Record<string, string | null> = {};
     for (const key of Object.values(STORAGE_KEYS)) {
@@ -418,9 +434,21 @@ export class LocalDatabase {
       }
     }
 
+    isInsideTransaction = true;
+    pendingTransactionSaves.clear();
+
     try {
-      return fn();
+      const res = fn();
+      isInsideTransaction = false;
+      // Commit pending saves to SQLite only after fn() succeeds completely
+      for (const [key, data] of pendingTransactionSaves.entries()) {
+        dispatchSqliteSave(key, data);
+      }
+      pendingTransactionSaves.clear();
+      return res;
     } catch (err) {
+      isInsideTransaction = false;
+      pendingTransactionSaves.clear();
       // Revert memoryStorage
       for (const k of Object.keys(memoryStorage)) {
         if (!(k in memorySnapshot)) {
@@ -795,27 +823,106 @@ export class LocalDatabase {
         }
       }
 
-      // 1. Revert previous stock deduction
+      // 1. Revert previous stock deduction & consumed batches
+      const batches = this.getInventoryBatches();
       for (const oldItem of oldInvoice.items) {
         const product = products.find((p) => p.id === oldItem.productId);
         if (product) {
           product.totalPiecesInStock += oldItem.totalPieces;
         }
-      }
 
-      // 2. Apply new stock deduction
-      for (const newItem of updatedInvoice.items) {
-        const product = products.find((p) => p.id === newItem.productId);
-        if (product) {
-          product.totalPiecesInStock = product.totalPiecesInStock - newItem.totalPieces;
-          product.updatedAt = new Date().toISOString();
+        if (oldItem.consumedBatches && oldItem.consumedBatches.length > 0) {
+          for (const cb of oldItem.consumedBatches) {
+            const batch = batches.find((b) => b.id === cb.batchId);
+            if (batch) {
+              batch.remainingPieces = Math.min(batch.quantityTotalPieces, batch.remainingPieces + cb.pieces);
+            }
+          }
+        } else {
+          let toRestore = oldItem.totalPieces;
+          const prodBatches = batches.filter((b) => b.productId === oldItem.productId).sort((a, b) => b.date.localeCompare(a.date));
+          for (const b of prodBatches) {
+            const space = b.quantityTotalPieces - b.remainingPieces;
+            if (space > 0) {
+              const add = Math.min(toRestore, space);
+              b.remainingPieces += add;
+              toRestore -= add;
+              if (toRestore <= 0) break;
+            }
+          }
         }
       }
+
+      // 2. Apply new stock deduction & allocate batches via FIFO
+      const rate = updatedInvoice.exchangeRate || oldInvoice.exchangeRate || this.getSettings().exchangeRate || 15000;
+      const enrichedItems = updatedInvoice.items.map((item) => {
+        const product = products.find((p) => p.id === item.productId);
+        if (product) {
+          product.totalPiecesInStock = product.totalPiecesInStock - item.totalPieces;
+          product.updatedAt = new Date().toISOString();
+        }
+
+        let piecesToAllocate = item.totalPieces;
+        let totalCostAccumulated = 0;
+        let matchedCost = product?.purchaseCost || 0;
+        let matchedCurrency = product?.costCurrency || 'SYP';
+        const ppc = item.piecesPerCarton || 1;
+        const consumedBatches: Array<{ batchId: string; pieces: number }> = [];
+
+        for (const b of batches) {
+          if (b.productId === item.productId && b.remainingPieces > 0) {
+            const used = Math.min(piecesToAllocate, b.remainingPieces);
+            b.remainingPieces -= used;
+            piecesToAllocate -= used;
+            matchedCost = b.unitCost;
+            matchedCurrency = b.currency;
+            consumedBatches.push({ batchId: b.id, pieces: used });
+
+            const sliceCost = (used / ppc) * b.unitCost;
+            if (b.currency === updatedInvoice.currency) {
+              totalCostAccumulated += sliceCost;
+            } else if (updatedInvoice.currency === 'USD' && b.currency === 'SYP') {
+              totalCostAccumulated += (sliceCost / (b.exchangeRate || rate));
+            } else {
+              totalCostAccumulated += (sliceCost * (b.exchangeRate || rate));
+            }
+
+            if (piecesToAllocate <= 0) break;
+          }
+        }
+
+        if (piecesToAllocate > 0 && product) {
+          const sliceCost = (piecesToAllocate / ppc) * product.purchaseCost;
+          if (product.costCurrency === updatedInvoice.currency) {
+            totalCostAccumulated += sliceCost;
+          } else if (updatedInvoice.currency === 'USD' && product.costCurrency === 'SYP') {
+            totalCostAccumulated += (sliceCost / rate);
+          } else {
+            totalCostAccumulated += (sliceCost * rate);
+          }
+        }
+
+        const cartonsEquivalent = item.totalPieces / ppc;
+        const effectiveUnitCost = cartonsEquivalent > 0 ? (totalCostAccumulated / cartonsEquivalent) : matchedCost;
+        const profitAtSale = item.itemTotal - totalCostAccumulated;
+
+        return {
+          ...item,
+          costPriceAtSale: Number(effectiveUnitCost.toFixed(2)),
+          costCurrencyAtSale: matchedCurrency,
+          totalCostAtSale: Number(totalCostAccumulated.toFixed(2)),
+          profitAtSale: Number(profitAtSale.toFixed(2)),
+          consumedBatches,
+        };
+      });
+
       this.saveProducts(products);
+      this.saveInventoryBatches(batches);
 
       invoices[existingIndex] = {
         ...updatedInvoice,
-        exchangeRate: updatedInvoice.exchangeRate || oldInvoice.exchangeRate || this.getSettings().exchangeRate || 15000,
+        items: enrichedItems,
+        exchangeRate: rate,
         updatedAt: new Date().toISOString(),
       };
       this.saveInvoices(invoices);
@@ -824,84 +931,86 @@ export class LocalDatabase {
 
   // Delete invoice: restore inventory back to stock and remove invoice
   static deleteInvoice(invoiceId: string): void {
-    const invoices = this.getInvoices();
-    const targetInvoice = invoices.find((i) => i.id === invoiceId);
-    if (!targetInvoice) return;
+    this.atomic(() => {
+      const invoices = this.getInvoices();
+      const targetInvoice = invoices.find((i) => i.id === invoiceId);
+      if (!targetInvoice) return;
 
-    // Restore stock
-    const products = this.getProducts();
-    const batches = this.getInventoryBatches();
+      // Restore stock
+      const products = this.getProducts();
+      const batches = this.getInventoryBatches();
 
-    for (const item of targetInvoice.items) {
-      const product = products.find((p) => p.id === item.productId);
-      if (product) {
-        product.totalPiecesInStock += item.totalPieces;
-        product.updatedAt = new Date().toISOString();
-      }
+      for (const item of targetInvoice.items) {
+        const product = products.find((p) => p.id === item.productId);
+        if (product) {
+          product.totalPiecesInStock += item.totalPieces;
+          product.updatedAt = new Date().toISOString();
+        }
 
-      // Restore consumed batches if tracked, or restore to most recent batches of that product
-      if (item.consumedBatches && item.consumedBatches.length > 0) {
-        for (const cb of item.consumedBatches) {
-          const batch = batches.find((b) => b.id === cb.batchId);
-          if (batch) {
-            batch.remainingPieces = Math.min(batch.quantityTotalPieces, batch.remainingPieces + cb.pieces);
+        // Restore consumed batches if tracked, or restore to most recent batches of that product
+        if (item.consumedBatches && item.consumedBatches.length > 0) {
+          for (const cb of item.consumedBatches) {
+            const batch = batches.find((b) => b.id === cb.batchId);
+            if (batch) {
+              batch.remainingPieces = Math.min(batch.quantityTotalPieces, batch.remainingPieces + cb.pieces);
+            }
           }
-        }
-      } else {
-        // Fallback: restore to batches of this product starting from newest
-        let toRestore = item.totalPieces;
-        const prodBatches = batches.filter((b) => b.productId === item.productId).sort((a, b) => b.date.localeCompare(a.date));
-        for (const b of prodBatches) {
-          const space = b.quantityTotalPieces - b.remainingPieces;
-          if (space > 0) {
-            const add = Math.min(toRestore, space);
-            b.remainingPieces += add;
-            toRestore -= add;
-            if (toRestore <= 0) break;
-          }
-        }
-      }
-    }
-    this.saveProducts(products);
-    this.saveInventoryBatches(batches);
-
-    // Requirement B2: Restore credit precisely from allocations, with legacy fallback
-    const allocations = this.getCustomerCreditAllocations().filter((a) => a.invoiceId === invoiceId);
-    if (allocations.length > 0) {
-      const credits = this.getCustomerCredits();
-      for (const alloc of allocations) {
-        const cred = credits.find((c) => c.id === alloc.creditId);
-        if (cred) {
-          cred.remainingAmount = Number((cred.remainingAmount + alloc.amountUsed).toFixed(4));
-          cred.updatedAt = new Date().toISOString();
-        }
-      }
-      this.saveCustomerCredits(credits);
-      const remainingAllocations = this.getCustomerCreditAllocations().filter((a) => a.invoiceId !== invoiceId);
-      this.saveCustomerCreditAllocations(remainingAllocations);
-    } else {
-      const creditToRestore = targetInvoice.creditApplied || targetInvoice.creditUsed || 0;
-      if (creditToRestore > 0 && targetInvoice.customerId) {
-        const credits = this.getCustomerCredits();
-        let leftToRestore = creditToRestore;
-        for (const cred of credits) {
-          if (cred.customerId === targetInvoice.customerId && cred.currency === targetInvoice.currency) {
-            const maxRestore = cred.amount - cred.remainingAmount;
-            if (maxRestore > 0) {
-              const restore = Math.min(leftToRestore, maxRestore);
-              cred.remainingAmount += restore;
-              cred.updatedAt = new Date().toISOString();
-              leftToRestore -= restore;
-              if (leftToRestore <= 0) break;
+        } else {
+          // Fallback: restore to batches of this product starting from newest
+          let toRestore = item.totalPieces;
+          const prodBatches = batches.filter((b) => b.productId === item.productId).sort((a, b) => b.date.localeCompare(a.date));
+          for (const b of prodBatches) {
+            const space = b.quantityTotalPieces - b.remainingPieces;
+            if (space > 0) {
+              const add = Math.min(toRestore, space);
+              b.remainingPieces += add;
+              toRestore -= add;
+              if (toRestore <= 0) break;
             }
           }
         }
-        this.saveCustomerCredits(credits);
       }
-    }
+      this.saveProducts(products);
+      this.saveInventoryBatches(batches);
 
-    const filtered = invoices.filter((i) => i.id !== invoiceId);
-    this.saveInvoices(filtered);
+      // Requirement B2: Restore credit precisely from allocations, with legacy fallback
+      const allocations = this.getCustomerCreditAllocations().filter((a) => a.invoiceId === invoiceId);
+      if (allocations.length > 0) {
+        const credits = this.getCustomerCredits();
+        for (const alloc of allocations) {
+          const cred = credits.find((c) => c.id === alloc.creditId);
+          if (cred) {
+            cred.remainingAmount = Number((cred.remainingAmount + alloc.amountUsed).toFixed(4));
+            cred.updatedAt = new Date().toISOString();
+          }
+        }
+        this.saveCustomerCredits(credits);
+        const remainingAllocations = this.getCustomerCreditAllocations().filter((a) => a.invoiceId !== invoiceId);
+        this.saveCustomerCreditAllocations(remainingAllocations);
+      } else {
+        const creditToRestore = targetInvoice.creditApplied || targetInvoice.creditUsed || 0;
+        if (creditToRestore > 0 && targetInvoice.customerId) {
+          const credits = this.getCustomerCredits();
+          let leftToRestore = creditToRestore;
+          for (const cred of credits) {
+            if (cred.customerId === targetInvoice.customerId && cred.currency === targetInvoice.currency) {
+              const maxRestore = cred.amount - cred.remainingAmount;
+              if (maxRestore > 0) {
+                const restore = Math.min(leftToRestore, maxRestore);
+                cred.remainingAmount += restore;
+                cred.updatedAt = new Date().toISOString();
+                leftToRestore -= restore;
+                if (leftToRestore <= 0) break;
+              }
+            }
+          }
+          this.saveCustomerCredits(credits);
+        }
+      }
+
+      const filtered = invoices.filter((i) => i.id !== invoiceId);
+      this.saveInvoices(filtered);
+    });
   }
 
   // ================= Inventory Batches (FIFO / Batch Costing) =================

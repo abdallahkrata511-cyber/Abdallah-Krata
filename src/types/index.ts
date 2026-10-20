@@ -844,6 +844,7 @@ export interface SmartAdvisorSummary {
   supplierDebtDueUSD: number; // ديون الموردين المستحقة واجبة الاعتبار
   safePurchasingBudgetUSD: number; // الميزانية الآمنة للشراء المقترح
 
+  allProducts: ProductAdvisorMetrics[]; // جميع الأصناف التي حللها المستشار
   topProfitProducts: ProductAdvisorMetrics[];
   bestSellerProducts: ProductAdvisorMetrics[];
   fastTurnoverProducts: ProductAdvisorMetrics[];

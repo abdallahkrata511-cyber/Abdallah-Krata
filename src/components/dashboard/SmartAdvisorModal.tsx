@@ -30,6 +30,28 @@ interface SmartAdvisorModalProps {
   onNavigateToPurchase?: () => void;
 }
 
+const EMPTY_ADVISOR_SUMMARY: SmartAdvisorSummary = {
+  analysisDate: '',
+  exchangeRate: 1,
+  totalProductsAnalyzed: 0,
+  availableLiquidityUSD: 0,
+  availableLiquiditySYP: 0,
+  totalLiquidityUSD: 0,
+  supplierDebtDueUSD: 0,
+  safePurchasingBudgetUSD: 0,
+  allProducts: [],
+  topProfitProducts: [],
+  bestSellerProducts: [],
+  fastTurnoverProducts: [],
+  lowMarginProducts: [],
+  deadStockProducts: [],
+  needsReorderProducts: [],
+  excessStockProducts: [],
+  priceReviewProducts: [],
+  insufficientDataProducts: [],
+  strategicInsights: [],
+};
+
 export const SmartAdvisorModal: React.FC<SmartAdvisorModalProps> = ({
   isOpen,
   onClose,
@@ -42,31 +64,45 @@ export const SmartAdvisorModal: React.FC<SmartAdvisorModalProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
 
   const advisorData: SmartAdvisorSummary = useMemo(() => {
+    if (!isOpen) return EMPTY_ADVISOR_SUMMARY;
     return SmartAdvisorService.generateAdvisorSummary(settings.exchangeRate);
   }, [settings.exchangeRate, isOpen]);
 
+  // Base list of products based on selected tab
+  const baseProducts = useMemo(() => {
+    if (!isOpen) return [];
+    switch (activeFilter) {
+      case 'needs_reorder':
+        return advisorData.needsReorderProducts;
+      case 'dead_stock':
+        return advisorData.deadStockProducts;
+      case 'top_profit':
+        return advisorData.topProfitProducts;
+      case 'best_seller':
+        return advisorData.bestSellerProducts;
+      case 'low_margin':
+        return advisorData.lowMarginProducts;
+      case 'excess':
+        return advisorData.excessStockProducts;
+      case 'all':
+      default:
+        return advisorData.allProducts || [];
+    }
+  }, [activeFilter, advisorData, isOpen]);
+
+  // Filter products based on search query
+  const filteredProducts = useMemo(() => {
+    if (!isOpen) return [];
+    if (!searchQuery.trim()) return baseProducts;
+    const query = searchQuery.toLowerCase().trim();
+    return baseProducts.filter(
+      (p) =>
+        p.productName.toLowerCase().includes(query) ||
+        p.unit.toLowerCase().includes(query)
+    );
+  }, [baseProducts, searchQuery, isOpen]);
+
   if (!isOpen) return null;
-
-  // Filter products based on selected tab and search query
-  const filteredProducts = advisorData.topProfitProducts.concat(
-    advisorData.insufficientDataProducts.filter(
-      (p) => !advisorData.topProfitProducts.some((tp) => tp.productId === p.productId)
-    )
-  ).filter((p) => {
-    const matchesSearch =
-      p.productName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      p.unit.toLowerCase().includes(searchQuery.toLowerCase());
-
-    if (!matchesSearch) return false;
-
-    if (activeFilter === 'needs_reorder') return p.classifications.needsReorder;
-    if (activeFilter === 'dead_stock') return p.classifications.isDeadStock;
-    if (activeFilter === 'top_profit') return p.classifications.isTopProfit;
-    if (activeFilter === 'best_seller') return p.classifications.isBestSeller;
-    if (activeFilter === 'low_margin') return p.classifications.isLowMargin || p.grossProfit30DaysUSD < 0;
-    if (activeFilter === 'excess') return p.classifications.excessStock;
-    return true;
-  });
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/75 backdrop-blur-sm overflow-y-auto font-display" dir="rtl">

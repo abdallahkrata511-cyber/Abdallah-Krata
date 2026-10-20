@@ -3,6 +3,7 @@ import {
   Product,
   Invoice,
   PurchaseInvoice,
+  PurchaseInvoiceItem,
   ProductAdvisorMetrics,
   SmartAdvisorSummary,
 } from '../types';
@@ -14,6 +15,52 @@ import { LocalDatabase } from './db';
  * يحلل أداء الأصناف، تكلفة البضاعة، هوامش الربح، سرعة الدوران، والسيولة النقدية الحقيقية
  */
 export class SmartAdvisorService {
+  /**
+   * حساب تكلفة شراء الكرتونة بالدولار الأمريكي بالاعتماد الحصري على سعر الصرف التاريخي
+   * لا يستخدم سعر الصرف الحالي إطلاقاً لتجنب تشويه المقارنة التاريخية
+   * يعيد null إذا كانت البيانات مفقودة أو العملة أو سعر الصرف التاريخي غير صالح
+   */
+  static getItemCartonCostUSD(
+    item: PurchaseInvoiceItem | undefined,
+    invoice: PurchaseInvoice | undefined
+  ): number | null {
+    if (!item) return null;
+
+    let costPerCarton = item.costPerCarton;
+    if (typeof costPerCarton !== 'number' || isNaN(costPerCarton) || costPerCarton <= 0) {
+      if (item.cartons && item.cartons > 0 && item.itemTotal && item.itemTotal > 0) {
+        costPerCarton = item.itemTotal / item.cartons;
+      } else {
+        return null;
+      }
+    }
+
+    const currency: Currency | undefined =
+      item.currency || (invoice && invoice.currency !== 'MIXED' ? (invoice.currency as Currency) : undefined);
+
+    if (currency === 'USD') {
+      return costPerCarton;
+    }
+
+    if (currency === 'SYP') {
+      // سعر الصرف التاريخي الخاص ببند الشراء، وإن لم يوجد فاستخدم سعر صرف فاتورة الشراء
+      let historicalRate = item.exchangeRate;
+      if (!historicalRate || typeof historicalRate !== 'number' || isNaN(historicalRate) || historicalRate <= 0) {
+        historicalRate = invoice?.invoiceExchangeRate;
+      }
+
+      if (historicalRate && typeof historicalRate === 'number' && !isNaN(historicalRate) && historicalRate > 0) {
+        return costPerCarton / historicalRate;
+      }
+
+      // لا يوجد سعر صرف تاريخي صالح للبند أو الفاتورة
+      return null;
+    }
+
+    // عملة مفقودة أو غير صالحة
+    return null;
+  }
+
   /**
    * حساب وتحليل كافة الأصناف وتوليد التقرير الاستشاري الشامل
    */
@@ -122,10 +169,11 @@ export class SmartAdvisorService {
         stockCoverDays = 0;
       }
 
-      // تتبع تاريخ وتغير تكلفة الشراء
+      // تتبع تاريخ وتغير تكلفة الشراء بالدولار الأمريكي تاريخياً
       let lastPurchaseDate: string | undefined = undefined;
       let lastPurchaseCost: number | undefined = undefined;
-      let previousPurchaseCost: number | undefined = undefined;
+      let latestCostUSD: number | null = null;
+      let previousCostUSD: number | null = null;
 
       const relevantPurchases = purchaseInvoices
         .filter((pur) => pur.items.some((it) => it.productId === product.id))
@@ -137,27 +185,37 @@ export class SmartAdvisorService {
         const it = latest.items.find((i) => i.productId === product.id);
         if (it) {
           lastPurchaseCost = it.costPerCarton;
+          latestCostUSD = SmartAdvisorService.getItemCartonCostUSD(it, latest);
         }
 
         if (relevantPurchases.length > 1) {
           const prev = relevantPurchases[1];
           const itPrev = prev.items.find((i) => i.productId === product.id);
           if (itPrev) {
-            previousPurchaseCost = itPrev.costPerCarton;
+            previousCostUSD = SmartAdvisorService.getItemCartonCostUSD(itPrev, prev);
           }
         }
       }
 
       let costTrend: 'stable' | 'increased' | 'decreased' | 'no_history' = 'no_history';
       let costChangePercent: number | undefined = undefined;
-      if (lastPurchaseCost !== undefined && previousPurchaseCost !== undefined && previousPurchaseCost > 0) {
-        const diff = lastPurchaseCost - previousPurchaseCost;
-        costChangePercent = Number(((diff / previousPurchaseCost) * 100).toFixed(1));
-        if (diff > 0.05 * previousPurchaseCost) costTrend = 'increased';
-        else if (diff < -0.05 * previousPurchaseCost) costTrend = 'decreased';
-        else costTrend = 'stable';
-      } else if (lastPurchaseCost !== undefined) {
+
+      if (latestCostUSD !== null && previousCostUSD !== null && previousCostUSD > 0) {
+        // مقارنة تكلفة الكرتونة بعد توحيد العملة حصراً بالدولار
+        const diffUSD = latestCostUSD - previousCostUSD;
+        costChangePercent = Number(((diffUSD / previousCostUSD) * 100).toFixed(1));
+        if (diffUSD > 0.05 * previousCostUSD) {
+          costTrend = 'increased';
+        } else if (diffUSD < -0.05 * previousCostUSD) {
+          costTrend = 'decreased';
+        } else {
+          costTrend = 'stable';
+        }
+      } else if (relevantPurchases.length === 1 && latestCostUSD !== null) {
         costTrend = 'stable';
+      } else {
+        // لا يوجد تاريخ شراء كافٍ أو سعر الصرف/العملة مفقود أو غير صالح -> no_history لتجنب التنبيه المضلل
+        costTrend = 'no_history';
       }
 
       // سرعة دوران المخزون
@@ -173,16 +231,19 @@ export class SmartAdvisorService {
       }
 
       // تصنيف الصنف
-      const isDeadStock = currentStockPieces > 0 && sales30DaysPieces === 0;
+      // بيانات غير كافية: لا توجد حركة مبيعات ولا فواتير شراء ولا رصيد مخزون فعلي
+      const insufficientData = currentStockPieces === 0 && sales30DaysPieces === 0 && relevantPurchases.length === 0;
+      // راكد: يوجد رصيد مخزون فعلي في المستودع ولكن دون أي حركة بيع خلال 30 يوماً
+      const isDeadStock = currentStockPieces > 0 && sales30DaysPieces === 0 && !insufficientData;
       const isLowMargin = revenue30DaysUSD > 0 && grossMarginPercent < 8;
       const isNegativeMargin = revenue30DaysUSD > 0 && grossProfit30DaysUSD < 0;
-      const needsReorder = dailyRunRatePieces > 0 && stockCoverDays <= 7;
+      // يحتاج شراء: يوجد طلب ومعدل بيع فعلي والمخزون الحالي يغطي 7 أيام أو أقل
+      const needsReorder = dailyRunRatePieces > 0 && stockCoverDays <= 7 && !insufficientData;
       const excessStock = dailyRunRatePieces > 0 && stockCoverDays >= 60;
-      const insufficientData = sales30DaysPieces === 0 && relevantPurchases.length === 0;
 
       const classifications = {
-        isTopProfit: grossProfit30DaysUSD >= 25,
-        isBestSeller: sales30DaysPieces >= 50,
+        isTopProfit: grossProfit30DaysUSD > 0,
+        isBestSeller: sales30DaysPieces > 0,
         isFastTurnover: turnoverVelocity === 'fast',
         isLowMargin,
         isDeadStock,
@@ -341,6 +402,7 @@ export class SmartAdvisorService {
       totalLiquidityUSD,
       supplierDebtDueUSD,
       safePurchasingBudgetUSD,
+      allProducts: analyzedProducts,
       topProfitProducts,
       bestSellerProducts,
       fastTurnoverProducts,

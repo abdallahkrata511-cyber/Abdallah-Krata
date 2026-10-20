@@ -40,6 +40,65 @@ export class SqliteService {
     this.isInitialized = false;
   }
 
+  /**
+   * إنشاء محول SQLite في الذاكرة باستخدام sql.js للبيئات المعزولة والاختبارات
+   */
+  static async createSqlJsAdapter(): Promise<any> {
+    const initSqlJs = (await import('sql.js')).default;
+    const SQL = await initSqlJs();
+    const db = new SQL.Database();
+
+    return {
+      __isTestConnection: true,
+      async open(): Promise<void> {},
+      async close(): Promise<void> {
+        db.close();
+      },
+      async execute(sql: string): Promise<{ changes: { changes: number } }> {
+        db.exec(sql);
+        return { changes: { changes: db.getRowsModified() } };
+      },
+      async run(sql: string, params?: any[]): Promise<{ changes: { changes: number } }> {
+        const sanitized = (params || []).map((p) => (p === undefined ? null : p));
+        db.run(sql, sanitized);
+        return { changes: { changes: db.getRowsModified() } };
+      },
+      async query(sql: string, params?: any[]): Promise<{ values: any[] }> {
+        if (!params || params.length === 0) {
+          const res = db.exec(sql);
+          if (!res || res.length === 0) return { values: [] };
+          const cols = res[0].columns;
+          const rows = res[0].values.map((row: any[]) => {
+            const obj: Record<string, any> = {};
+            for (let i = 0; i < cols.length; i++) {
+              obj[cols[i]] = row[i];
+            }
+            return obj;
+          });
+          return { values: rows };
+        }
+        const sanitized = params.map((p) => (p === undefined ? null : p));
+        const stmt = db.prepare(sql);
+        stmt.bind(sanitized);
+        const rows: any[] = [];
+        while (stmt.step()) {
+          rows.push(stmt.getAsObject());
+        }
+        stmt.free();
+        return { values: rows };
+      },
+    };
+  }
+
+  /**
+   * تهيئة قاعدة بيانات SQLite معزولة في الذاكرة
+   */
+  static async initInMemoryDatabase(): Promise<boolean> {
+    const adapter = await this.createSqlJsAdapter();
+    this.setTestingDatabase(adapter);
+    return await this.init();
+  }
+
   static enqueueWrite<T>(op: () => Promise<T>): Promise<T> {
     const run = async (): Promise<T> => {
       try {
@@ -69,6 +128,15 @@ export class SqliteService {
     }
 
     try {
+      if (this.db && (this.db as any).__isTestConnection) {
+        await this.db.open();
+        await this.createTables();
+        await this.runMigrations();
+        this.isInitialized = true;
+        console.log('✓ SQLite custom / in-memory connection initialized successfully');
+        return true;
+      }
+
       this.sqliteConnection = new SQLiteConnection(CapacitorSQLite);
 
       if (this.isNativeAndroid()) {
@@ -1025,16 +1093,18 @@ export class SqliteService {
 
   static async deleteCustomer(customerId: string): Promise<void> {
     if (!this.db || !this.isNativeAndroid()) return;
-    await this.db.execute('BEGIN TRANSACTION;');
-    try {
-      await this.db.run('DELETE FROM customer_payments WHERE customerId = ?;', [customerId]);
-      await this.db.run('DELETE FROM customer_credits WHERE customerId = ?;', [customerId]);
-      await this.db.run('DELETE FROM customers WHERE id = ?;', [customerId]);
-      await this.db.execute('COMMIT;');
-    } catch (e) {
-      await this.db.execute('ROLLBACK;');
-      throw e;
-    }
+    return this.enqueueWrite(async () => {
+      await this.db!.execute('BEGIN TRANSACTION;');
+      try {
+        await this.db!.run('DELETE FROM customer_payments WHERE customerId = ?;', [customerId]);
+        await this.db!.run('DELETE FROM customer_credits WHERE customerId = ?;', [customerId]);
+        await this.db!.run('DELETE FROM customers WHERE id = ?;', [customerId]);
+        await this.db!.execute('COMMIT;');
+      } catch (e) {
+        await this.db!.execute('ROLLBACK;');
+        throw e;
+      }
+    });
   }
 
   // Suppliers
