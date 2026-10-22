@@ -36,17 +36,15 @@ export default function App() {
   const currentTab = navStack[navStack.length - 1] || 'dashboard';
 
   // Core Data States
-  const [products, setProducts] = useState<Product[]>([]);
-  const [invoices, setInvoices] = useState<Invoice[]>([]);
-  const [purchaseInvoices, setPurchaseInvoices] = useState<PurchaseInvoice[]>([]);
-  const [customers, setCustomers] = useState<Customer[]>([]);
-  const [customerPayments, setCustomerPayments] = useState<CustomerPayment[]>([]);
-  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
-  const [supplierTransactions, setSupplierTransactions] = useState<
-    SupplierTransaction[]
-  >([]);
-  const [expenses, setExpenses] = useState<Expense[]>([]);
-  const [settings, setSettings] = useState<AppSettings>(LocalDatabase.getSettings());
+  const [products, setProducts] = useState<Product[]>(() => LocalDatabase.getProducts());
+  const [invoices, setInvoices] = useState<Invoice[]>(() => LocalDatabase.getInvoices());
+  const [purchaseInvoices, setPurchaseInvoices] = useState<PurchaseInvoice[]>(() => LocalDatabase.getPurchaseInvoices());
+  const [customers, setCustomers] = useState<Customer[]>(() => LocalDatabase.getCustomers());
+  const [customerPayments, setCustomerPayments] = useState<CustomerPayment[]>(() => LocalDatabase.getCustomerPayments());
+  const [suppliers, setSuppliers] = useState<Supplier[]>(() => LocalDatabase.getSuppliers());
+  const [supplierTransactions, setSupplierTransactions] = useState<SupplierTransaction[]>(() => LocalDatabase.getSupplierTransactions());
+  const [expenses, setExpenses] = useState<Expense[]>(() => LocalDatabase.getExpenses());
+  const [settings, setSettings] = useState<AppSettings>(() => LocalDatabase.getSettings());
 
   // Modal states
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);

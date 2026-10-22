@@ -21,6 +21,19 @@ import {
   OtherDebtPayment,
   CustomerCreditAllocation,
 } from '../types';
+import {
+  initialSettings,
+  initialProducts,
+  initialInventoryBatches,
+  initialCustomers,
+  initialSuppliers,
+  initialInvoices,
+  initialPurchaseInvoices,
+  initialCustomerPayments,
+  initialSupplierTransactions,
+  initialExpenses,
+  initialCashTransactions,
+} from './seedData';
 
 const DB_NAME = 'al_ataya_food_distribution';
 const DB_VERSION = 1;
@@ -53,6 +66,9 @@ export class SqliteService {
       async open(): Promise<void> {},
       async close(): Promise<void> {
         db.close();
+      },
+      async isDBOpen(): Promise<{ result: boolean }> {
+        return { result: true };
       },
       async execute(sql: string): Promise<{ changes: { changes: number } }> {
         db.exec(sql);
@@ -129,7 +145,12 @@ export class SqliteService {
 
     try {
       if (this.db && (this.db as any).__isTestConnection) {
-        await this.db.open();
+        if (typeof (this.db as any).isDBOpen === 'function') {
+          const isOpen = (await (this.db as any).isDBOpen()).result;
+          if (!isOpen) await this.db.open();
+        } else {
+          await this.db.open();
+        }
         await this.createTables();
         await this.runMigrations();
         this.isInitialized = true;
@@ -155,9 +176,13 @@ export class SqliteService {
           );
         }
 
-        await this.db.open();
+        const isDBOpen = (await this.db.isDBOpen()).result;
+        if (!isDBOpen) {
+          await this.db.open();
+        }
         await this.createTables();
         await this.runMigrations();
+        await this.ensureFoundationData();
         this.isInitialized = true;
         console.log('✓ SQLite database initialized successfully on Android');
         return true;
@@ -173,6 +198,50 @@ export class SqliteService {
         throw new Error('فشل فتح قاعدة بيانات SQLite المحلية على نظام أندرويد.');
       }
       return false;
+    }
+  }
+
+  /**
+   * تأكيد وجود البيانات التأسيسية لمركز العطايا في التثبيت الجديد على Android
+   * دون المساس أو الكتابة فوق أي بيانات مستخدم موجودة مسبقاً.
+   */
+  static async ensureFoundationData(): Promise<void> {
+    if (!this.db || !this.isNativeAndroid()) return;
+    if ((this.db as any).__isTestConnection) return;
+
+    try {
+      const prodRes = await this.db.query('SELECT count(*) as cnt FROM products;');
+      const prodCount = Number(prodRes.values?.[0]?.cnt || 0);
+
+      const custRes = await this.db.query('SELECT count(*) as cnt FROM customers;');
+      const custCount = Number(custRes.values?.[0]?.cnt || 0);
+
+      const invRes = await this.db.query('SELECT count(*) as cnt FROM invoices;');
+      const invCount = Number(invRes.values?.[0]?.cnt || 0);
+
+      const setRes = await this.db.query('SELECT count(*) as cnt FROM app_settings;');
+      const setCount = Number(setRes.values?.[0]?.cnt || 0);
+
+      // التثبيت الجديد فقط: الجداول الأربعة الرئيسية فارغة تماماً
+      if (prodCount === 0 && custCount === 0 && invCount === 0 && setCount === 0) {
+        console.log('🌱 تثبيت جديد على أندرويد: جاري تهيئة البيانات التأسيسية لمركز العطايا في SQLite...');
+
+        await this.saveSettings(initialSettings);
+        await this.saveProducts(initialProducts);
+        await this.saveInventoryBatches(initialInventoryBatches);
+        await this.saveCustomers(initialCustomers);
+        await this.saveSuppliers(initialSuppliers);
+        await this.saveInvoices(initialInvoices);
+        await this.savePurchases(initialPurchaseInvoices);
+        await this.saveCustomerPayments(initialCustomerPayments);
+        await this.saveSupplierTransactions(initialSupplierTransactions);
+        await this.saveExpenses(initialExpenses);
+        await this.saveCashTransactions(initialCashTransactions);
+
+        console.log('✓ اكتملت تهيئة البيانات التأسيسية في جداول SQLite بنجاح.');
+      }
+    } catch (err) {
+      console.error('Error in ensureFoundationData:', err);
     }
   }
 

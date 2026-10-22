@@ -146,7 +146,7 @@ async function runPhase2Tests() {
   const initialBatchCount = LocalDatabase.getInventoryBatches().length;
 
   // إنشاء دفعة مخزون أولاً
-  const batches = LocalDatabase.getInventoryBatches();
+  const batches = LocalDatabase.getInventoryBatches().filter((b) => b.productId !== product.id);
   batches.push({
     id: 'batch_test_p2_1',
     productId: product.id,
