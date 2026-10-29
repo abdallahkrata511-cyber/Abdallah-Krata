@@ -112,7 +112,6 @@ export const Navbar: React.FC<NavbarProps> = ({
                     inputMode="numeric"
                     value={tempRate}
                     onChange={(e) => setTempRate(e.target.value)}
-                    onFocus={(e) => e.currentTarget.select()}
                     onKeyDown={(e) => e.key === 'Enter' && handleSaveRate()}
                     autoFocus
                     className="w-20 px-1.5 py-0.5 text-xs font-mono font-bold bg-slate-900 text-white border border-[#FFAA47] rounded-lg text-center"
@@ -180,7 +179,6 @@ export const Navbar: React.FC<NavbarProps> = ({
                     inputMode="numeric"
                     value={tempRate}
                     onChange={(e) => setTempRate(e.target.value)}
-                    onFocus={(e) => e.currentTarget.select()}
                     onKeyDown={(e) => e.key === 'Enter' && handleSaveRate()}
                     autoFocus
                     className="w-20 px-1.5 py-0.5 text-xs font-mono font-bold bg-slate-900 text-white border border-[#FFAA47] rounded-lg text-center"

@@ -274,8 +274,10 @@ public class EscPosRasterHelper {
                 String unit = item.optString("unit", "طرد");
                 int ppc = item.optInt("piecesPerCarton", 1);
                 if (ppc <= 0) ppc = 1;
+                double unitPrice = item.optDouble("unitPrice", 0.0);
+                double itemTotal = item.optDouble("itemTotal", 0.0);
                 double piecePrice = item.optDouble("piecePrice", 0.0);
-                if (piecePrice <= 0.0) {
+                if (piecePrice <= 0.0 && ppc > 0) {
                     piecePrice = unitPrice / ppc;
                 }
 

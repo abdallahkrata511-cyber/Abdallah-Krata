@@ -42,7 +42,6 @@ export const NumberInput: React.FC<NumberInputProps> = ({
   );
   const [isFocused, setIsFocused] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
-  const justFocusedRef = useRef<boolean>(false);
 
   // Synchronize when value changes externally AND user is not actively typing/focused
   useEffect(() => {
@@ -56,25 +55,8 @@ export const NumberInput: React.FC<NumberInputProps> = ({
     }
   }, [value, isFocused]);
 
-  const handleFocus = (e: React.FocusEvent<HTMLInputElement>) => {
+  const handleFocus = () => {
     setIsFocused(true);
-    justFocusedRef.current = true;
-    // Auto select the entire text on focus for immediate replacement
-    e.currentTarget.select();
-    setTimeout(() => {
-      inputRef.current?.select();
-    }, 30);
-  };
-
-  const handleMouseUp = (e: React.MouseEvent<HTMLInputElement>) => {
-    if (justFocusedRef.current) {
-      e.preventDefault();
-      justFocusedRef.current = false;
-    }
-  };
-
-  const handleClick = (e: React.MouseEvent<HTMLInputElement>) => {
-    e.currentTarget.select();
   };
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -94,6 +76,12 @@ export const NumberInput: React.FC<NumberInputProps> = ({
       } else if (ch === '-' && i === 0 && (min === undefined || min < 0)) {
         filtered += '-';
       }
+    }
+
+    // If user starts typing a digit while the input was "0", seamlessly replace leading zero (e.g. "05" -> "5")
+    if (filtered.length > 1 && filtered.startsWith('0') && filtered[1] !== '.') {
+      filtered = filtered.replace(/^0+/, '');
+      if (filtered === '') filtered = '0';
     }
 
     setTextValue(filtered);
@@ -186,8 +174,6 @@ export const NumberInput: React.FC<NumberInputProps> = ({
         value={textValue}
         onChange={handleChange}
         onFocus={handleFocus}
-        onClick={handleClick}
-        onMouseUp={handleMouseUp}
         onBlur={handleBlur}
         placeholder={placeholder}
         disabled={disabled}
