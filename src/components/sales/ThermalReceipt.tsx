@@ -20,6 +20,7 @@ import {
 } from '../../services/pdfExport';
 import { BluetoothThermalPrinter } from '../../services/bluetoothPrinter';
 import { BluetoothPrinterModal } from '../settings/BluetoothPrinterModal';
+import { formatInvoiceItemPrice } from '../../utils/pricing';
 
 interface ThermalReceiptProps {
   invoice: Invoice;
@@ -152,11 +153,8 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, setting
     msg += `التاريخ: ${new Date(invoice.date).toLocaleDateString('ar-SY')}\n`;
     msg += `-------------------------\n`;
     invoice.items.forEach((item) => {
-      const qtyStr =
-        item.pieces > 0
-          ? `${item.cartons} ك و ${item.pieces} ق`
-          : `${item.cartons} ${item.unit}`;
-      msg += `• ${item.productName}: ${qtyStr} × ${formatAmount(item.unitPrice)} = ${formatAmount(item.itemTotal)} ${currSymbol}\n`;
+      const pInfo = formatInvoiceItemPrice(item);
+      msg += `• ${item.productName}: ${pInfo.detailedMathLabel} = ${formatAmount(item.itemTotal)} ${currSymbol}\n`;
     });
     msg += `-------------------------\n`;
     msg += `*المجموع:* ${formatAmount(invoice.finalTotal)} ${currSymbol}\n`;
@@ -369,18 +367,24 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, setting
             </thead>
             <tbody className="divide-y divide-slate-200">
               {invoice.items.map((item, idx) => {
-                const qtyText =
-                  item.pieces > 0
-                    ? `${item.cartons} ك + ${item.pieces} ق`
-                    : `${item.cartons} ${item.unit}`;
+                const pInfo = formatInvoiceItemPrice(item);
 
                 return (
                   <tr key={idx} className="py-1">
                     <td className="py-1.5 font-medium text-slate-900 max-w-[110px] break-words">
                       {item.productName}
                     </td>
-                    <td className="py-1.5 text-center font-bold text-slate-800">{qtyText}</td>
-                    <td className="py-1.5 text-center">{formatAmount(item.unitPrice)}</td>
+                    <td className="py-1.5 text-center font-bold text-slate-800">{pInfo.quantityLabel}</td>
+                    <td className="py-1.5 text-center font-mono text-[11px]">
+                      {pInfo.isMixed ? (
+                        <div className="flex flex-col text-[10px] leading-tight">
+                          <span>{formatAmount(pInfo.cartonPrice)}/ك</span>
+                          <span className="text-slate-600">{formatAmount(pInfo.piecePrice)}/ق</span>
+                        </div>
+                      ) : (
+                        formatAmount(pInfo.effectiveUnitPrice)
+                      )}
+                    </td>
                     <td className="py-1.5 text-left font-bold">{formatAmount(item.itemTotal)}</td>
                   </tr>
                 );

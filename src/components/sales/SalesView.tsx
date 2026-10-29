@@ -33,6 +33,7 @@ import { SmartPickerTrigger } from '../common/SmartPickerTrigger';
 import { ConfirmDeleteModal } from '../common/ConfirmDeleteModal';
 import { ViewHeader } from '../common/ViewHeader';
 import { ThermalReceipt } from './ThermalReceipt';
+import { formatInvoiceItemPrice } from '../../utils/pricing';
 import { shareInvoicePdf } from '../../services/pdfExport';
 import { LocalDatabase } from '../../services/db';
 
@@ -223,6 +224,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
       pieces: itemPieces,
       totalPieces,
       unitPrice: itemUnitPrice,
+      piecePrice: prod.pieceSellingPrice || (itemUnitPrice / ppc),
       priceType: 'carton',
       itemTotal: lineTotal,
       costPriceAtSale: costPerCarton,
@@ -889,11 +891,10 @@ export const SalesView: React.FC<SalesViewProps> = ({
                       <div className="font-bold text-slate-900 dark:text-slate-100 truncate">{it.productName}</div>
                       <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5">
                         <span>
-                          {it.cartons > 0 && `${it.cartons} ${it.unit}`}
-                          {it.cartons > 0 && it.pieces > 0 && ' و '}
-                          {it.pieces > 0 && `${it.pieces} قطع`}
-                          {' × '}
-                          {it.unitPrice.toLocaleString('en-US')} {invoiceCurrency}
+                          {(() => {
+                            const pInfo = formatInvoiceItemPrice(it);
+                            return `${pInfo.detailedMathLabel} ${invoiceCurrency}`;
+                          })()}
                         </span>
                         {(() => {
                           const prod = products.find((p) => p.id === it.productId);

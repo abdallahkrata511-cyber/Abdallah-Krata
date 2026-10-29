@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "lint": "tsc --noEmit",
-    "test": "tsx src/tests/accounting.test.ts && tsx src/tests/accounting_audit.ts && tsx src/tests/new_debts.test.ts && tsx src/tests/v10_bugfix.test.ts && tsx src/tests/system_audit_35.test.ts && tsx src/tests/smart_advisor.test.ts && tsx src/tests/phase2_atomic_sqlite.test.ts && tsx src/tests/phase4_fifo_inventory.test.ts && tsx src/tests/phase5_6_purchases_sales.test.ts && tsx src/tests/phase7_12_comprehensive_audit.test.ts && tsx src/tests/android_sqlite_isolated.test.ts"
+    "test": "tsx src/tests/accounting.test.ts && tsx src/tests/accounting_audit.ts && tsx src/tests/new_debts.test.ts && tsx src/tests/v10_bugfix.test.ts && tsx src/tests/system_audit_35.test.ts && tsx src/tests/smart_advisor.test.ts && tsx src/tests/phase2_atomic_sqlite.test.ts && tsx src/tests/phase4_fifo_inventory.test.ts && tsx src/tests/phase5_6_purchases_sales.test.ts && tsx src/tests/phase7_12_comprehensive_audit.test.ts && tsx src/tests/android_sqlite_isolated.test.ts && tsx src/tests/invoice_pricing_and_supplier_payment_edit.test.ts"
   },
   "dependencies": {
     "@capacitor-community/sqlite": "^8.1.1",

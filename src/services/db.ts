@@ -1930,10 +1930,41 @@ export class LocalDatabase {
     });
   }
 
+  static updateSupplierTransaction(updatedTx: SupplierTransaction): void {
+    this.atomic(() => {
+      const txs = this.getSupplierTransactions();
+      const index = txs.findIndex((t) => t.id === updatedTx.id);
+      if (index === -1) return;
+
+      txs[index] = {
+        ...updatedTx,
+      };
+      this.saveSupplierTransactions(txs);
+
+      // Synchronize linked cash transaction if exists
+      const cashTxs = this.getCashTransactions();
+      let cashChanged = false;
+      for (const ctx of cashTxs) {
+        if (ctx.relatedEntityId === updatedTx.id) {
+          ctx.amount = updatedTx.amount;
+          ctx.currency = updatedTx.currency;
+          ctx.date = updatedTx.date;
+          ctx.notes = updatedTx.notes;
+          cashChanged = true;
+        }
+      }
+      if (cashChanged) {
+        this.saveCashTransactions(cashTxs);
+      }
+    });
+  }
+
   static deleteSupplierTransaction(txId: string): void {
     this.atomic(() => {
       const txs = this.getSupplierTransactions().filter((t) => t.id !== txId);
       this.saveSupplierTransactions(txs);
+      const cashTxs = this.getCashTransactions().filter((c) => c.relatedEntityId !== txId);
+      this.saveCashTransactions(cashTxs);
     });
   }
 

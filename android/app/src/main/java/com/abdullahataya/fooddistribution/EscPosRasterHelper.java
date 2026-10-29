@@ -272,17 +272,30 @@ public class EscPosRasterHelper {
                 int cartons = item.optInt("cartons", 0);
                 int pieces = item.optInt("pieces", 0);
                 String unit = item.optString("unit", "طرد");
-                double unitPrice = item.optDouble("unitPrice", 0.0);
-                double itemTotal = item.optDouble("itemTotal", 0.0);
-
-                String qtyStr;
-                if (pieces > 0) {
-                    qtyStr = cartons + " ك + " + pieces + " ق";
-                } else {
-                    qtyStr = cartons + " " + unit;
+                int ppc = item.optInt("piecesPerCarton", 1);
+                if (ppc <= 0) ppc = 1;
+                double piecePrice = item.optDouble("piecePrice", 0.0);
+                if (piecePrice <= 0.0) {
+                    piecePrice = unitPrice / ppc;
                 }
 
-                String priceStr = formatNumber(unitPrice);
+                String qtyStr;
+                String priceStr;
+
+                if (cartons == 0 && pieces > 0) {
+                    qtyStr = pieces + " ق";
+                    priceStr = formatNumber(piecePrice);
+                } else if (cartons > 0 && pieces == 0) {
+                    qtyStr = cartons + " " + unit;
+                    priceStr = formatNumber(unitPrice);
+                } else if (cartons > 0 && pieces > 0) {
+                    qtyStr = cartons + " ك + " + pieces + " ق";
+                    priceStr = formatNumber(unitPrice) + "ك / " + formatNumber(piecePrice) + "ق";
+                } else {
+                    qtyStr = "0 " + unit;
+                    priceStr = formatNumber(unitPrice);
+                }
+
                 String totalStr = formatNumber(itemTotal);
 
                 drawTableRow(canvas, prodName, qtyStr, priceStr, totalStr, regularBodyPaint, width, y);

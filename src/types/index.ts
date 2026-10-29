@@ -28,6 +28,7 @@ export interface Product {
   sellingPriceCurrency?: Currency; // عملة سعر البيع المحدد
   defaultSellingPrice?: number; // سعر البيع المسبق الافتراضي
   defaultSellingPriceCurrency?: Currency; // عملة سعر البيع المسبق (SYP / USD)
+  pieceSellingPrice?: number; // سعر بيع القطعة المفردة المعتمد إن وجد
   totalPiecesInStock: number; // إجمالي القطع المتوفرة في المستودع
   barcode?: string;
   notes?: string;
@@ -59,6 +60,7 @@ export interface InvoiceItem {
   pieces: number; // عدد القطع الإضافية
   totalPieces: number; // cartons * piecesPerCarton + pieces
   unitPrice: number; // سعر بيع الكرتونة المحدد يدوياً
+  piecePrice?: number; // سعر بيع القطعة المفردة المحسوب أو المعتمد
   priceType: 'carton' | 'piece';
   itemTotal: number; // إجمالي البند
   // Historical cost at sale for exact profit calculations
@@ -259,6 +261,7 @@ export interface SupplierTransaction {
   creditUSD?: number; // رصيد دائن ناتج عن دفعة زائدة
   balanceAfterUSD?: number; // الرصيد بعد الحركة بالدولار
   relatedCapitalTransactionId?: string; // ربط مباشر بحركة رأس مال الشريك
+  paymentMethod?: string; // طريقة الدفع: نقدي / حوالة
   notes?: string;
   createdAt: string;
 }

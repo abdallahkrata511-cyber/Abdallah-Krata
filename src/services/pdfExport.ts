@@ -4,6 +4,7 @@ import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { Invoice, AppSettings } from '../types';
+import { formatInvoiceItemPrice } from '../utils/pricing';
 
 export type PdfPageSize = '80mm' | 'a4';
 
@@ -55,12 +56,20 @@ export const buildInvoiceHtml = (
 
   const rowsHtml = invoice.items
     .map((item, idx) => {
-      const qtyText =
-        item.pieces > 0
-          ? `${item.cartons} ك + ${item.pieces} ق`
-          : `${item.cartons} ${item.unit}`;
-      const priceSYP = toSYP(item.unitPrice);
+      const pInfo = formatInvoiceItemPrice(item);
       const totalSYP = toSYP(item.itemTotal);
+
+      let priceHtml = '';
+      if (pInfo.isMixed) {
+        priceHtml = `
+          <div style="font-size: 11px; line-height: 1.2;">
+            <div>${toSYP(pInfo.cartonPrice).toLocaleString('en-US')}/ك</div>
+            <div style="color: #64748b; font-size: 10px;">${toSYP(pInfo.piecePrice).toLocaleString('en-US')}/ق</div>
+          </div>
+        `;
+      } else {
+        priceHtml = `${toSYP(pInfo.effectiveUnitPrice).toLocaleString('en-US')}`;
+      }
 
       return `
         <tr style="border-bottom: 1px solid #e2e8f0;">
@@ -68,10 +77,10 @@ export const buildInvoiceHtml = (
             ${idx + 1}. ${item.productName}
           </td>
           <td style="padding: 7px 4px; text-align: center; font-weight: 700; color: #1e293b;">
-            ${qtyText}
+            ${pInfo.quantityLabel}
           </td>
           <td style="padding: 7px 4px; text-align: center; color: #334155; font-family: monospace;">
-            ${priceSYP.toLocaleString('en-US')}
+            ${priceHtml}
           </td>
           <td style="padding: 7px 4px; text-align: left; font-weight: 800; color: #0f172a; font-family: monospace;">
             ${totalSYP.toLocaleString('en-US')} ل.س

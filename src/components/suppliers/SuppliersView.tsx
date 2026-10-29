@@ -39,6 +39,7 @@ interface SuppliersViewProps {
   onUpdateSupplier: (supplier: Supplier) => void;
   onDeleteSupplier: (supplierId: string) => void;
   onAddTransaction: (tx: Omit<SupplierTransaction, 'id' | 'createdAt'>) => void;
+  onUpdateTransaction?: (tx: SupplierTransaction) => void;
   onDeleteTransaction: (txId: string) => void;
   getSupplierBalance: (supplierId: string) => number;
 }
@@ -52,6 +53,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
   onUpdateSupplier,
   onDeleteSupplier,
   onAddTransaction,
+  onUpdateTransaction,
   onDeleteTransaction,
   getSupplierBalance,
 }) => {
@@ -75,6 +77,18 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
   const [pdfExportMsg, setPdfExportMsg] = useState<string | null>(null);
   const [deleteSupplierTarget, setDeleteSupplierTarget] = useState<Supplier | null>(null);
   const [deleteTxTarget, setDeleteTxTarget] = useState<SupplierTransaction | null>(null);
+
+  // Sub Tab: suppliers list vs payments register
+  const [activeSubTab, setActiveSubTab] = useState<'suppliers' | 'payments'>('suppliers');
+
+  // Edit Supplier Payment Modal states
+  const [editingTx, setEditingTx] = useState<SupplierTransaction | null>(null);
+  const [editTxAmount, setEditTxAmount] = useState<number>(0);
+  const [editTxCurrency, setEditTxCurrency] = useState<Currency>('USD');
+  const [editTxDate, setEditTxDate] = useState<string>('');
+  const [editTxRate, setEditTxRate] = useState<number>(15000);
+  const [editTxMethod, setEditTxMethod] = useState<string>('cash');
+  const [editTxNotes, setEditTxNotes] = useState<string>('');
 
   // Form fields
   const [name, setName] = useState('');
@@ -158,6 +172,38 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
     });
 
     setIsTxModalOpen(false);
+  };
+
+  const handleOpenEditTx = (tx: SupplierTransaction) => {
+    setEditingTx(tx);
+    setEditTxAmount(tx.amount);
+    setEditTxCurrency(tx.currency);
+    setEditTxDate(tx.date || new Date().toISOString());
+    setEditTxRate(tx.exchangeRate || rate);
+    setEditTxMethod(tx.paymentMethod || 'cash');
+    setEditTxNotes(tx.notes || '');
+  };
+
+  const handleSaveEditTx = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingTx || editTxAmount <= 0) return;
+
+    const updatedTx: SupplierTransaction = {
+      ...editingTx,
+      amount: editTxAmount,
+      currency: editTxCurrency,
+      date: editTxDate,
+      exchangeRate: editTxRate,
+      paymentMethod: editTxMethod,
+      notes: editTxNotes.trim(),
+    };
+
+    if (onUpdateTransaction) {
+      onUpdateTransaction(updatedTx);
+    } else {
+      LocalDatabase.updateSupplierTransaction(updatedTx);
+    }
+    setEditingTx(null);
   };
 
   // Filter suppliers with Arabic normalization
@@ -254,8 +300,38 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
         </div>
       </div>
 
-      {/* Search Bar */}
-      <div className="relative">
+      {/* Sub Tabs: Suppliers vs Payments Ledger */}
+      <div className="flex border-b border-slate-200 dark:border-slate-800 gap-6 text-sm font-bold">
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('suppliers')}
+          className={`pb-2.5 transition border-b-2 cursor-pointer flex items-center gap-2 ${
+            activeSubTab === 'suppliers'
+              ? 'border-amber-500 text-amber-600 dark:text-amber-400'
+              : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'
+          }`}
+        >
+          <Truck className="w-4 h-4" />
+          <span>الموردين والديون ({suppliers.length})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('payments')}
+          className={`pb-2.5 transition border-b-2 cursor-pointer flex items-center gap-2 ${
+            activeSubTab === 'payments'
+              ? 'border-amber-500 text-amber-600 dark:text-amber-400'
+              : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'
+          }`}
+        >
+          <History className="w-4 h-4" />
+          <span>سجل الدفعات والحركات ({transactions.filter((t) => t.type === 'payment').length})</span>
+        </button>
+      </div>
+
+      {activeSubTab === 'suppliers' && (
+        <>
+          {/* Search Bar */}
+          <div className="relative">
         <div className="absolute inset-y-0 right-0 pr-3.5 flex items-center pointer-events-none text-slate-400">
           <Search className="w-5 h-5 stroke-[2.2]" />
         </div>
@@ -381,6 +457,106 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
           );
         })}
       </div>
+      </>
+      )}
+
+      {activeSubTab === 'payments' && (
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden font-display">
+          <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+            <div>
+              <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100">سجل دفعات وحركات الموردين</h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                عرض وتعديل كافة الدفعات المسجلة للموردين مع تصحيح رصيد المورد والصندوق تلقائياً.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleOpenTx(undefined, 'payment')}
+              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer font-sans"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>تسجيل دفعة جديدة</span>
+            </button>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-right text-xs">
+              <thead>
+                <tr className="bg-slate-50 dark:bg-slate-800/60 text-slate-700 dark:text-slate-300 font-bold border-b border-slate-200 dark:border-slate-800">
+                  <th className="p-3 text-center">#</th>
+                  <th className="p-3">التاريخ والوقت</th>
+                  <th className="p-3">اسم المورد</th>
+                  <th className="p-3 text-center">نوع الحركة</th>
+                  <th className="p-3 text-center">المبلغ والعملة</th>
+                  <th className="p-3 text-center">سعر الصرف</th>
+                  <th className="p-3">ملاحظات / السند</th>
+                  <th className="p-3 text-center">إجراءات</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+                {transactions.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="p-8 text-center text-slate-400 font-sans">
+                      لا توجد دفعات أو حركات مسجلة حالياً
+                    </td>
+                  </tr>
+                ) : (
+                  transactions.map((tx, idx) => (
+                    <tr key={tx.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition">
+                      <td className="p-3 text-center text-slate-400 font-sans">{idx + 1}</td>
+                      <td className="p-3 text-slate-600 dark:text-slate-400 font-sans whitespace-nowrap">
+                        {new Date(tx.date).toLocaleString('ar-SY', { dateStyle: 'short', timeStyle: 'short' })}
+                      </td>
+                      <td className="p-3 font-bold font-sans text-slate-900 dark:text-slate-100">
+                        {tx.supplierName}
+                      </td>
+                      <td className="p-3 text-center font-sans">
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                          tx.type === 'payment'
+                            ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                            : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                        }`}>
+                          {tx.type === 'payment' ? 'سداد دفعة' : 'مشتريات'}
+                        </span>
+                      </td>
+                      <td className="p-3 text-center font-bold text-slate-900 dark:text-slate-100">
+                        {tx.currency === 'USD' ? `$${tx.amount.toLocaleString('en-US')}` : `${tx.amount.toLocaleString('en-US')} ل.س`}
+                      </td>
+                      <td className="p-3 text-center text-slate-500 font-sans">
+                        1$ = {(tx.exchangeRate || rate).toLocaleString('en-US')}
+                      </td>
+                      <td className="p-3 text-slate-600 dark:text-slate-400 font-sans max-w-[200px] truncate">
+                        {tx.notes || '-'}
+                      </td>
+                      <td className="p-3 text-center whitespace-nowrap font-sans">
+                        <div className="flex items-center justify-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditTx(tx)}
+                            className="flex items-center gap-1 px-2.5 py-1 bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/50 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 font-bold rounded-lg transition text-xs cursor-pointer"
+                            title="تعديل الدفعة"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                            <span>تعديل</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTxTarget(tx)}
+                            className="p-1 text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-lg transition cursor-pointer"
+                            title="حذف الحركة"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Add / Edit Supplier Modal */}
       <Modal
@@ -880,12 +1056,13 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                         <th className="p-2 text-center">دين متبقي</th>
                         <th className="p-2 text-center">سعر الصرف</th>
                         <th className="p-2 text-left">الرصيد بعد الحركة ($)</th>
+                        <th className="p-2 text-center">إجراءات</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
                       {filteredEvents.length === 0 ? (
                         <tr>
-                          <td colSpan={10} className="p-6 text-center text-slate-400">
+                          <td colSpan={11} className="p-6 text-center text-slate-400">
                             لا توجد حركات مسجلة خلال هذه الفترة
                           </td>
                         </tr>
@@ -924,6 +1101,32 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                               ev.balanceAfterUSD > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'
                             }`}>
                               ${ev.balanceAfterUSD.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
+                            </td>
+                            <td className="p-2 text-center whitespace-nowrap font-sans">
+                              {(() => {
+                                const origTx = transactions.find((t) => t.id === ev.id);
+                                if (!origTx) return <span className="text-slate-300">-</span>;
+                                return (
+                                  <div className="flex items-center justify-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenEditTx(origTx)}
+                                      className="p-1 text-blue-600 hover:bg-blue-50 dark:hover:bg-slate-700 rounded transition cursor-pointer"
+                                      title="تعديل الدفعة"
+                                    >
+                                      <Edit2 className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setDeleteTxTarget(origTx)}
+                                      className="p-1 text-red-600 hover:bg-red-50 dark:hover:bg-slate-700 rounded transition cursor-pointer"
+                                      title="حذف الحركة"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                );
+                              })()}
                             </td>
                           </tr>
                         ))
@@ -989,6 +1192,144 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
         warningDetails="سيتم إلغاء هذه الحركة وتصحيح رصيد المورد والصندوق تلقائياً."
         confirmButtonText="نعم، حذف وتصحيح الحساب"
       />
+
+      {/* Edit Supplier Payment / Transaction Modal (Stage 5) */}
+      <Modal
+        isOpen={!!editingTx}
+        onClose={() => setEditingTx(null)}
+        title={editingTx?.type === 'payment' ? 'تعديل دفعة مورد' : 'تعديل حركة مورد'}
+        subtitle={`تعديل المبلغ أو التاريخ أو العملة للمورد: ${editingTx?.supplierName || ''}`}
+      >
+        {editingTx && (
+          <form onSubmit={handleSaveEditTx} className="space-y-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                اسم المورد
+              </label>
+              <input
+                type="text"
+                disabled
+                value={editingTx.supplierName}
+                className="w-full h-11 px-3 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm font-bold text-slate-600 dark:text-slate-400"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  المبلغ المعدل *
+                </label>
+                <NumberInput
+                  value={editTxAmount}
+                  onChange={(v) => setEditTxAmount(Math.max(0, v))}
+                  min={0.01}
+                  step={editTxCurrency === 'USD' ? 5 : 50000}
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  العملة
+                </label>
+                <div className="flex h-11 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => setEditTxCurrency('USD')}
+                    className={`flex-1 rounded text-xs font-bold transition ${
+                      editTxCurrency === 'USD' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    $ دولار
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditTxCurrency('SYP')}
+                    className={`flex-1 rounded text-xs font-bold transition ${
+                      editTxCurrency === 'SYP' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    ل.س
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  تاريخ ووقت الدفعة
+                </label>
+                <input
+                  type="datetime-local"
+                  value={editTxDate ? editTxDate.substring(0, 16) : ''}
+                  onChange={(e) => setEditTxDate(e.target.value ? new Date(e.target.value).toISOString() : new Date().toISOString())}
+                  className="w-full h-11 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-semibold"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  طريقة السداد
+                </label>
+                <select
+                  value={editTxMethod}
+                  onChange={(e) => setEditTxMethod(e.target.value)}
+                  className="w-full h-11 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-bold"
+                >
+                  <option value="cash">نقداً من الصندوق (كاش)</option>
+                  <option value="transfer">حوالة مكتب صرافة</option>
+                  <option value="direct">سداد مباشر</option>
+                </select>
+              </div>
+            </div>
+
+            {editTxCurrency === 'SYP' && (
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  سعر الصرف المعتمد للدفعة (1$ = X ل.س)
+                </label>
+                <NumberInput
+                  value={editTxRate}
+                  onChange={(v) => setEditTxRate(Math.max(1, v))}
+                  min={1}
+                  step={100}
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                ملاحظات أو رقم السند
+              </label>
+              <input
+                type="text"
+                value={editTxNotes}
+                onChange={(e) => setEditTxNotes(e.target.value)}
+                placeholder="ملاحظات حول التعديل أو سند القبض..."
+                className="w-full h-10 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs"
+              />
+            </div>
+
+            {/* Save and Cancel buttons */}
+            <div className="grid grid-cols-2 gap-3 pt-2">
+              <button
+                type="submit"
+                disabled={editTxAmount <= 0}
+                className="py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl transition text-sm disabled:opacity-50 cursor-pointer"
+              >
+                حفظ التعديلات
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditingTx(null)}
+                className="py-2.5 bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold rounded-xl transition text-sm cursor-pointer"
+              >
+                إلغاء
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
     </div>
   );
 };

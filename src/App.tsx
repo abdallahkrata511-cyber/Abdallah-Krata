@@ -281,6 +281,11 @@ export default function App() {
     reloadData();
   };
 
+  const handleUpdateSupplierTransaction = (tx: SupplierTransaction) => {
+    LocalDatabase.updateSupplierTransaction(tx);
+    reloadData();
+  };
+
   const getSupplierBalance = (supplierId: string) => {
     return LocalDatabase.getSupplierBalance(supplierId);
   };
@@ -439,6 +444,7 @@ export default function App() {
                 onUpdateSupplier={handleUpdateSupplier}
                 onDeleteSupplier={handleDeleteSupplier}
                 onAddTransaction={handleAddSupplierTransaction}
+                onUpdateTransaction={handleUpdateSupplierTransaction}
                 onDeleteTransaction={handleDeleteSupplierTransaction}
                 getSupplierBalance={getSupplierBalance}
               />
