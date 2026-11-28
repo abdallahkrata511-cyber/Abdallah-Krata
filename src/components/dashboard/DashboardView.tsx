@@ -56,6 +56,7 @@ export interface DashboardViewProps {
   onOpenNewPayment?: () => void;
   onOpenNewExpense?: () => void;
   onViewInvoice?: (invoice: Invoice) => void;
+  onDataReload?: () => void;
   getCustomerBalance?: (customerId: string) => number;
   getSupplierBalance?: (supplierId: string) => number;
 }
@@ -73,6 +74,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenNewCustomer,
   onOpenNewPayment,
   onOpenNewExpense,
+  onDataReload,
 }) => {
   // Navigation helper
   const navigateTo = (tab: ActiveTab, action?: string) => {
@@ -102,7 +104,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   // Compute CashBox Expected Balance
   const cashBoxSummary = useMemo(() => {
     return LocalDatabase.getCashBoxSummary();
-  }, [settings]);
+  }, [settings, invoices, products, customers, suppliers, expenses]);
 
   // Comprehensive 16-Point Financial Audit Summary for Dashboard (Requirement 14)
   const auditData = useMemo(() => {
@@ -1101,6 +1103,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         isOpen={isPhysicalAuditOpen}
         onClose={() => setIsPhysicalAuditOpen(false)}
         settings={settings}
+        onDataReload={onDataReload}
       />
     </div>
   );

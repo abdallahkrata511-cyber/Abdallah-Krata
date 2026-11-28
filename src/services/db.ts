@@ -34,7 +34,10 @@ import {
   PhysicalStockAuditItem,
   PhysicalCashAuditItem,
   PhysicalDebtAuditItem,
+  InventoryValuationBreakdown,
+  InventoryMigrationReport,
 } from '../types';
+import { reconcileOpeningBatchesSafely } from './inventoryReconciler';
 import {
   initialSettings,
   initialProducts,
@@ -288,6 +291,7 @@ const STORAGE_KEYS = {
   CUSTOMER_CREDIT_ALLOCATIONS: 'al_ataya_customer_credit_allocations_v1',
   PHYSICAL_AUDITS: 'al_ataya_physical_audits_v1',
   DAILY_AUDITS: 'al_ataya_daily_audits_v1',
+  V4_MIGRATION_REPORT: 'al_ataya_v4_migration_report_v1',
   AUTO_BACKUP_LATEST: 'al_ataya_auto_backup_latest',
   AUTO_BACKUP_PREVIOUS: 'al_ataya_auto_backup_previous',
   AUTO_BACKUP_SAFETY: 'al_ataya_safety_pre_restore_backup',
@@ -401,6 +405,9 @@ function dispatchSqliteSave(key: string, data: any): void {
       case STORAGE_KEYS.DAILY_AUDITS:
         await SqliteService.saveDailyAudits(data as any);
         break;
+      case STORAGE_KEYS.PHYSICAL_AUDITS:
+        await SqliteService.savePhysicalAuditSessions(data as any);
+        break;
     }
   }).catch((err: unknown) => console.warn(`SQLite queued save error (${key}):`, err));
 }
@@ -505,6 +512,9 @@ export class LocalDatabase {
           custCredits,
           allocations,
           dailyAudits,
+          physicalAudits,
+          v4Report,
+          preV4Backup,
         ] = await Promise.all([
           SqliteService.loadSettings(),
           SqliteService.loadProducts(),
@@ -526,6 +536,9 @@ export class LocalDatabase {
           SqliteService.loadCustomerCredits(),
           SqliteService.loadCustomerCreditAllocations(),
           SqliteService.loadDailyAudits(),
+          SqliteService.loadPhysicalAuditSessions(),
+          SqliteService.loadV4MigrationReport(),
+          SqliteService.loadPreV4SafetyBackup(),
         ]);
 
         if (settings) memoryStorage[STORAGE_KEYS.SETTINGS] = JSON.stringify(settings);
@@ -548,6 +561,15 @@ export class LocalDatabase {
         if (custCredits !== null) memoryStorage[STORAGE_KEYS.CUSTOMER_CREDITS] = JSON.stringify(custCredits);
         if (allocations !== null) memoryStorage[STORAGE_KEYS.CUSTOMER_CREDIT_ALLOCATIONS] = JSON.stringify(allocations);
         if (dailyAudits !== null) memoryStorage[STORAGE_KEYS.DAILY_AUDITS] = JSON.stringify(dailyAudits);
+        if (physicalAudits !== null) memoryStorage[STORAGE_KEYS.PHYSICAL_AUDITS] = JSON.stringify(physicalAudits);
+        if (v4Report !== null) memoryStorage[STORAGE_KEYS.V4_MIGRATION_REPORT] = JSON.stringify(v4Report);
+        if (preV4Backup !== null) memoryStorage[STORAGE_KEYS.AUTO_BACKUP_SAFETY] = preV4Backup;
+      } else {
+        // Web / LocalStorage mode: run safe idempotent v4 batch reconciliation once if needed
+        const existingReportRaw = getStorageItem(STORAGE_KEYS.V4_MIGRATION_REPORT);
+        if (!existingReportRaw) {
+          this.reconcileOpeningBatchesSafelyInStore(true);
+        }
       }
       this.isInitialized = true;
       console.log('✓ LocalDatabase & SQLite initialized and synced successfully');
@@ -557,6 +579,59 @@ export class LocalDatabase {
         throw e;
       }
     }
+  }
+
+  static getLastMigrationReport(): InventoryMigrationReport | null {
+    return loadItem<InventoryMigrationReport | null>(STORAGE_KEYS.V4_MIGRATION_REPORT, null);
+  }
+
+  static reconcileOpeningBatchesSafelyInStore(createSafetyBackupFirst: boolean = true): InventoryMigrationReport {
+    const products = this.getProducts();
+    const batches = this.getInventoryBatches();
+    const invoices = this.getInvoices();
+    const purchases = this.getPurchaseInvoices();
+    const goodsWithdrawals = this.getGoodsWithdrawals();
+    const settings = this.getSettings();
+
+    let backupCreated = false;
+    let backupVerified = false;
+    if (createSafetyBackupFirst && (products.length > 0 || batches.length > 0)) {
+      const snapshot = this.exportBackup();
+      setStorageItem(STORAGE_KEYS.AUTO_BACKUP_SAFETY, snapshot);
+      const readback = getStorageItem(STORAGE_KEYS.AUTO_BACKUP_SAFETY);
+      backupCreated = true;
+      if (readback) {
+        const parsed = JSON.parse(readback);
+        if (Array.isArray(parsed.products) && parsed.products.length === products.length) {
+          backupVerified = true;
+        }
+      }
+      if (!backupVerified) {
+        throw new Error('تعذر التحقق من سلامة النسخة الاحتياطية الآمنة قبل مزامنة دفعات المخزون.');
+      }
+    }
+
+    const result = reconcileOpeningBatchesSafely({
+      products,
+      batches,
+      invoices,
+      purchases,
+      goodsWithdrawals,
+      exchangeRate: settings.exchangeRate || 15000,
+      backupCreated,
+      backupVerified,
+    });
+
+    if (result.changed) {
+      this.saveInventoryBatches(result.batches);
+    }
+    setStorageItem(STORAGE_KEYS.V4_MIGRATION_REPORT, JSON.stringify(result.report));
+    if (SqliteService.isNativeAndroid()) {
+      SqliteService.enqueueWrite(async () => {
+        await SqliteService.saveMetadataValue('v4_migration_report', JSON.stringify(result.report));
+      }).catch((err: unknown) => console.warn('Could not persist migration report to SQLite:', err));
+    }
+    return result.report;
   }
 
   // Settings
@@ -615,12 +690,73 @@ export class LocalDatabase {
   }
 
   static updateProduct(product: Product): void {
-    const products = this.getProducts();
-    const index = products.findIndex((p) => p.id === product.id);
-    if (index !== -1) {
-      products[index] = { ...product, updatedAt: new Date().toISOString() };
+    this.atomic(() => {
+      const products = this.getProducts();
+      const index = products.findIndex((p) => p.id === product.id);
+      if (index === -1) return;
+
+      const oldProduct = products[index];
+      const sanitizedStock = Math.max(0, Number.isFinite(product.totalPiecesInStock) ? product.totalPiecesInStock : 0);
+      const nowIso = new Date().toISOString();
+
+      products[index] = {
+        ...product,
+        totalPiecesInStock: sanitizedStock,
+        updatedAt: nowIso,
+      };
       this.saveProducts(products);
-    }
+
+      // Keep inventory_batches synchronized cleanly without duplicating batches or mutating purchase history
+      const batches = this.getInventoryBatches();
+      let batchesChanged = false;
+
+      if (product.name !== oldProduct.name) {
+        for (const b of batches) {
+          if (b.productId === product.id && b.productName !== product.name) {
+            b.productName = product.name;
+            batchesChanged = true;
+          }
+        }
+      }
+
+      const prodBatches = batches.filter((b) => b.productId === product.id);
+      const currentBatchesSum = prodBatches.reduce((sum, b) => sum + (b.remainingPieces || 0), 0);
+
+      // Update unconsumed single opening batch cost/currency ONLY if this product has no sales/purchases/withdrawals yet
+      if (
+        prodBatches.length === 1 &&
+        prodBatches[0].supplierId === 'opening_stock' &&
+        prodBatches[0].remainingPieces === prodBatches[0].quantityTotalPieces
+      ) {
+        const hasSales = this.getInvoices().some((inv) =>
+          inv.items.some((it) => it.productId === product.id)
+        );
+        const hasPurchases = this.getPurchaseInvoices().some((pur) =>
+          pur.items.some((it) => it.productId === product.id)
+        );
+        const hasWithdrawals = this.getGoodsWithdrawals().some(
+          (gw) => gw.productId === product.id
+        );
+        if (!hasSales && !hasPurchases && !hasWithdrawals) {
+          if (
+            prodBatches[0].unitCost !== product.purchaseCost ||
+            prodBatches[0].currency !== product.costCurrency
+          ) {
+            prodBatches[0].unitCost = product.purchaseCost;
+            prodBatches[0].currency = product.costCurrency;
+            batchesChanged = true;
+          }
+        }
+      }
+
+      if (batchesChanged) {
+        this.saveInventoryBatches(batches);
+      }
+
+      if (currentBatchesSum !== sanitizedStock) {
+        this.syncProductBatchesToTarget(product.id, sanitizedStock);
+      }
+    });
   }
 
   static deleteProduct(productId: string): void {
@@ -632,15 +768,97 @@ export class LocalDatabase {
     });
   }
 
-  // Adjust product stock directly (e.g. manual inventory correction or receiving shipment)
-  static updateProductStock(productId: string, newTotalPieces: number): void {
+  private static syncProductBatchesToTarget(productId: string, targetPieces: number): void {
     const products = this.getProducts();
     const product = products.find((p) => p.id === productId);
-    if (product) {
-      product.totalPiecesInStock = Math.max(0, newTotalPieces);
+    if (!product) return;
+
+    const batches = this.getInventoryBatches();
+    const prodBatches = batches.filter((b) => b.productId === productId);
+    const currentBatchesSum = prodBatches.reduce((sum, b) => sum + (b.remainingPieces || 0), 0);
+
+    if (currentBatchesSum === targetPieces) {
+      return;
+    }
+
+    const settings = this.getSettings();
+    const rate = settings.exchangeRate || 15000;
+    const nowIso = new Date().toISOString();
+
+    if (prodBatches.length === 0) {
+      if (targetPieces > 0) {
+        batches.push({
+          id: 'batch_init_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+          productId: product.id,
+          productName: product.name,
+          supplierId: 'opening_stock',
+          supplierName: 'رصيد افتتاحي للمستودع',
+          date: product.createdAt || nowIso,
+          quantityTotalPieces: targetPieces,
+          remainingPieces: targetPieces,
+          unitCost: product.purchaseCost,
+          currency: product.costCurrency,
+          exchangeRate: rate,
+          notes: 'دفعة الرصيد الافتتاحي للصنف',
+          createdAt: nowIso,
+        });
+      }
+    } else if (
+      prodBatches.length === 1 &&
+      prodBatches[0].supplierId === 'opening_stock' &&
+      prodBatches[0].remainingPieces === prodBatches[0].quantityTotalPieces
+    ) {
+      // Unconsumed opening batch: align total & remaining cleanly in place without creating duplicates
+      prodBatches[0].quantityTotalPieces = targetPieces;
+      prodBatches[0].remainingPieces = targetPieces;
+      prodBatches[0].productName = product.name;
+    } else {
+      const diff = targetPieces - currentBatchesSum;
+      if (diff > 0) {
+        batches.push({
+          id: 'batch_adj_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+          productId: product.id,
+          productName: product.name,
+          supplierId: 'manual_adjustment',
+          supplierName: 'تعديل رصيد المخزون يدوياً',
+          date: nowIso,
+          quantityTotalPieces: diff,
+          remainingPieces: diff,
+          unitCost: product.purchaseCost,
+          currency: product.costCurrency,
+          exchangeRate: rate,
+          notes: 'تعديل يدوي بزيادة كمية الصنف في المخزون',
+          createdAt: nowIso,
+        });
+      } else {
+        let toDeduct = Math.abs(diff);
+        for (const b of batches) {
+          if (b.productId === productId && b.remainingPieces > 0) {
+            const deduct = Math.min(toDeduct, b.remainingPieces);
+            b.remainingPieces -= deduct;
+            toDeduct -= deduct;
+            if (toDeduct <= 0) break;
+          }
+        }
+      }
+    }
+
+    this.saveInventoryBatches(batches);
+  }
+
+  // Adjust product stock directly (e.g. manual inventory correction or receiving shipment)
+  static updateProductStock(productId: string, newTotalPieces: number): void {
+    this.atomic(() => {
+      const products = this.getProducts();
+      const product = products.find((p) => p.id === productId);
+      if (!product) return;
+
+      const sanitized = Math.max(0, Number.isFinite(newTotalPieces) ? newTotalPieces : 0);
+      product.totalPiecesInStock = sanitized;
       product.updatedAt = new Date().toISOString();
       this.saveProducts(products);
-    }
+      this.syncProductBatchesToTarget(productId, sanitized);
+    });
   }
 
   // Invoices
@@ -2466,41 +2684,82 @@ export class LocalDatabase {
   }
 
   static addGoodsWithdrawal(data: Omit<GoodsWithdrawal, 'id' | 'createdAt'>): GoodsWithdrawal {
-    const withdrawals = this.getGoodsWithdrawals();
-    const newWithdrawal: GoodsWithdrawal = {
-      ...data,
-      id: 'gw_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
-      createdAt: new Date().toISOString(),
-    };
+    return this.atomic(() => {
+      const withdrawals = this.getGoodsWithdrawals();
+      const batches = this.getInventoryBatches();
+      const consumedBatches: Array<{ batchId: string; pieces: number }> = [];
 
-    // Deduct stock from inventory
-    const products = this.getProducts();
-    const product = products.find((p) => p.id === data.productId);
-    if (product) {
-      product.totalPiecesInStock = Math.max(0, product.totalPiecesInStock - data.totalPieces);
-      product.updatedAt = new Date().toISOString();
-      this.saveProducts(products);
-    }
+      // Deduct FIFO from inventory batches to keep batches strictly synchronized with products
+      let piecesToDeduct = Math.max(0, data.totalPieces || 0);
+      for (const b of batches) {
+        if (b.productId === data.productId && b.remainingPieces > 0) {
+          const take = Math.min(piecesToDeduct, b.remainingPieces);
+          b.remainingPieces -= take;
+          piecesToDeduct -= take;
+          consumedBatches.push({ batchId: b.id, pieces: take });
+          if (piecesToDeduct <= 0) break;
+        }
+      }
+      if (consumedBatches.length > 0) {
+        this.saveInventoryBatches(batches);
+      }
 
-    withdrawals.unshift(newWithdrawal);
-    this.saveGoodsWithdrawals(withdrawals);
-    return newWithdrawal;
-  }
+      const newWithdrawal: GoodsWithdrawal = {
+        ...data,
+        id: 'gw_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+        consumedBatches,
+        createdAt: new Date().toISOString(),
+      };
 
-  static deleteGoodsWithdrawal(id: string): void {
-    const withdrawals = this.getGoodsWithdrawals();
-    const target = withdrawals.find((w) => w.id === id);
-    if (target) {
-      // Revert stock
+      // Deduct stock from inventory
       const products = this.getProducts();
-      const product = products.find((p) => p.id === target.productId);
+      const product = products.find((p) => p.id === data.productId);
       if (product) {
-        product.totalPiecesInStock += target.totalPieces;
+        product.totalPiecesInStock = Math.max(0, product.totalPiecesInStock - data.totalPieces);
         product.updatedAt = new Date().toISOString();
         this.saveProducts(products);
       }
-    }
-    this.saveGoodsWithdrawals(withdrawals.filter((w) => w.id !== id));
+
+      withdrawals.unshift(newWithdrawal);
+      this.saveGoodsWithdrawals(withdrawals);
+      return newWithdrawal;
+    });
+  }
+
+  static deleteGoodsWithdrawal(id: string): void {
+    this.atomic(() => {
+      const withdrawals = this.getGoodsWithdrawals();
+      const target = withdrawals.find((w) => w.id === id);
+      if (target) {
+        // Restore batches
+        const batches = this.getInventoryBatches();
+        if (target.consumedBatches && target.consumedBatches.length > 0) {
+          for (const cb of target.consumedBatches) {
+            const b = batches.find((batch) => batch.id === cb.batchId);
+            if (b) {
+              b.remainingPieces += cb.pieces;
+            }
+          }
+          this.saveInventoryBatches(batches);
+        } else if (target.totalPieces > 0) {
+          const prodBatch = batches.find((b) => b.productId === target.productId);
+          if (prodBatch) {
+            prodBatch.remainingPieces += target.totalPieces;
+            this.saveInventoryBatches(batches);
+          }
+        }
+
+        // Revert stock
+        const products = this.getProducts();
+        const product = products.find((p) => p.id === target.productId);
+        if (product) {
+          product.totalPiecesInStock += target.totalPieces;
+          product.updatedAt = new Date().toISOString();
+          this.saveProducts(products);
+        }
+      }
+      this.saveGoodsWithdrawals(withdrawals.filter((w) => w.id !== id));
+    });
   }
 
   // ================= Partner Capital Transactions (حركات رأس مال الشريك) =================
@@ -3492,6 +3751,74 @@ export class LocalDatabase {
     };
   }
 
+  // تقييم المخزون الحالي بالتكلفة وبسعر البيع المحدد (مع عدم اختراع أي سعر مفقود)
+  static getInventoryValuationBreakdown(customRate?: number): InventoryValuationBreakdown {
+    const settings = this.getSettings();
+    const rate = (customRate && customRate > 0) ? customRate : (settings.exchangeRate || 15000);
+    const activeProducts = this.getProducts().filter((p) => !p.isArchived);
+    const histInv = this.getHistoricalInventoryValuation(undefined, rate);
+
+    let sellingValuePricedUSD = 0;
+    let sellingValuePricedSYP = 0;
+    let costOfPricedStockInUSD = 0;
+    let pricedProductsCount = 0;
+    let unpricedProductsCount = 0;
+
+    for (const prod of activeProducts) {
+      const bd = histInv.productBreakdowns.find((b) => b.productId === prod.id);
+      const pieces = bd ? bd.pieces : prod.totalPiecesInStock;
+      if (pieces <= 0) continue;
+
+      const ppc = prod.piecesPerCarton || 1;
+      const sellPrice = prod.defaultSellingPrice || prod.sellingPrice || 0;
+      const sellCurrency: Currency =
+        prod.defaultSellingPriceCurrency ||
+        prod.sellingPriceCurrency ||
+        prod.costCurrency ||
+        'SYP';
+
+      if (sellPrice > 0) {
+        const cartonsEq = pieces / ppc;
+        const sellTotal = cartonsEq * sellPrice;
+        if (sellCurrency === 'USD') sellingValuePricedUSD += sellTotal;
+        else sellingValuePricedSYP += sellTotal;
+
+        const prodCostUSD = bd
+          ? bd.costUSD + (rate > 0 ? bd.costSYP / rate : 0)
+          : (() => {
+              const c = cartonsEq * (prod.purchaseCost || 0);
+              return prod.costCurrency === 'USD' ? c : (rate > 0 ? c / rate : 0);
+            })();
+        costOfPricedStockInUSD += prodCostUSD;
+        pricedProductsCount++;
+      } else {
+        unpricedProductsCount++;
+      }
+    }
+
+    const totalSellingValuePricedInUSD = Number(
+      (sellingValuePricedUSD + (rate > 0 ? sellingValuePricedSYP / rate : 0)).toFixed(2)
+    );
+    const expectedProfitFromPricedStockUSD = Number(
+      (totalSellingValuePricedInUSD - costOfPricedStockInUSD).toFixed(2)
+    );
+
+    return {
+      totalActiveProducts: activeProducts.length,
+      totalPiecesInStock: histInv.totalPiecesCount,
+      costValueUSD: Number(histInv.inventoryCostUSD.toFixed(2)),
+      costValueSYP: Math.round(histInv.inventoryCostSYP),
+      totalCostInUSD: Number(histInv.inventoryInUSD.toFixed(2)),
+      sellingValuePricedUSD: Number(sellingValuePricedUSD.toFixed(2)),
+      sellingValuePricedSYP: Math.round(sellingValuePricedSYP),
+      totalSellingValuePricedInUSD,
+      costOfPricedStockInUSD: Number(costOfPricedStockInUSD.toFixed(2)),
+      expectedProfitFromPricedStockUSD,
+      pricedProductsCount,
+      unpricedProductsCount,
+    };
+  }
+
   // ================= Capital & Business Reconciliation Engine (PART 4 & PART 6) =================
   static getCapitalReconciliation(asOfDate?: string, customRate?: number): CapitalReconciliation {
     const settings = this.getSettings();
@@ -3726,14 +4053,15 @@ export class LocalDatabase {
       let invCostUSD = 0;
       for (const item of inv.items) {
         if (item.totalCostAtSale !== undefined) {
-          if (item.costCurrencyAtSale === 'USD') invCostUSD += item.totalCostAtSale;
-          else invCostUSD += (item.totalCostAtSale / invRate);
+          // totalCostAtSale is always stored in the invoice's own currency (inv.currency)
+          if (inv.currency === 'USD') invCostUSD += item.totalCostAtSale;
+          else invCostUSD += (invRate > 0 ? item.totalCostAtSale / invRate : 0);
         } else {
           const prod = products.find((p) => p.id === item.productId);
           const ppc = prod?.piecesPerCarton || 1;
           const lineCost = (item.totalPieces / ppc) * (prod?.purchaseCost || 0);
           if (prod?.costCurrency === 'USD') invCostUSD += lineCost;
-          else invCostUSD += (lineCost / invRate);
+          else invCostUSD += (invRate > 0 ? lineCost / invRate : 0);
         }
       }
       totalCostOfGoodsSoldUSD += invCostUSD;
@@ -4121,6 +4449,8 @@ export class LocalDatabase {
       fxValuationGainLossUSD: capReconciliation.fxValuationGainLossUSD,
       reconciliation,
       capitalReconciliation: capReconciliation,
+      inventoryValuation: this.getInventoryValuationBreakdown(rate),
+      migrationReport: this.getLastMigrationReport(),
     };
   }
 
@@ -4451,6 +4781,9 @@ export class LocalDatabase {
           }
           this.savePartnerCapitalTransactions(migrated);
         }
+
+        // Safely reconcile opening inventory batches if restoring an older un-migrated backup
+        this.reconcileOpeningBatchesSafelyInStore(false);
       });
 
       // Trigger auto backup to preserve newly restored state

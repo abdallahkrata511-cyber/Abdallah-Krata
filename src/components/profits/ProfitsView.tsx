@@ -16,12 +16,14 @@ import {
   Layers,
   PieChart,
 } from 'lucide-react';
-import { Invoice, Expense, AppSettings, Currency } from '../../types';
+import { Invoice, Expense, AppSettings, Product } from '../../types';
+import { LocalDatabase } from '../../services/db';
 
 interface ProfitsViewProps {
   invoices: Invoice[];
   expenses: Expense[];
   settings: AppSettings;
+  products?: Product[];
 }
 
 type PeriodFilter = 'today' | 'week' | 'month' | 'all' | 'custom';
@@ -30,6 +32,7 @@ export const ProfitsView: React.FC<ProfitsViewProps> = ({
   invoices,
   expenses,
   settings,
+  products,
 }) => {
   const [period, setPeriod] = useState<PeriodFilter>('month');
   const [currencyFilter, setCurrencyFilter] = useState<'all' | 'SYP' | 'USD'>('all');
@@ -176,6 +179,13 @@ export const ProfitsView: React.FC<ProfitsViewProps> = ({
     };
   }, [filteredInvoices, filteredExpenses, rate]);
 
+  // Inventory valuation (At-Cost vs Selling Value vs Unrealized Expected Profit) + Cumulative Reconciliation
+  const inventoryAndCumulative = useMemo(() => {
+    const invVal = LocalDatabase.getInventoryValuationBreakdown(rate);
+    const capRec = LocalDatabase.getCapitalReconciliation(undefined, rate);
+    return { invVal, capRec };
+  }, [invoices, expenses, products, rate]);
+
   // Search filtered invoices
   const displayedInvoices = useMemo(() => {
     let list = filteredInvoices;
@@ -314,10 +324,10 @@ export const ProfitsView: React.FC<ProfitsViewProps> = ({
           </div>
         </div>
 
-        {/* Gross Expected Profit */}
+        {/* Realized Gross Profit (Sales Revenue - COGS) */}
         <div className="p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs space-y-1">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span className="font-bold">الربح المتوقع (التشغيلي)</span>
+            <span className="font-bold">مجمل الربح المحقق (المبيعات − التكلفة)</span>
             <ArrowUpRight className="w-4 h-4 text-emerald-600" />
           </div>
           <div className="font-black text-xl text-emerald-600 dark:text-emerald-400 font-mono">
@@ -329,10 +339,10 @@ export const ProfitsView: React.FC<ProfitsViewProps> = ({
           </div>
         </div>
 
-        {/* Net Profit After Expenses */}
+        {/* Realized Net Profit After Operating Expenses */}
         <div className="p-4 bg-gradient-to-br from-emerald-50 to-teal-50 dark:from-emerald-950/40 dark:to-teal-950/40 rounded-2xl border border-emerald-200 dark:border-emerald-800 shadow-xs space-y-1">
           <div className="flex items-center justify-between text-xs text-emerald-800 dark:text-emerald-300">
-            <span className="font-black">صافي الربح بعد المصاريف</span>
+            <span className="font-black">صافي الربح المحقق (بعد المصاريف)</span>
             <DollarSign className="w-4 h-4 text-emerald-600" />
           </div>
           <div className="font-black text-2xl text-emerald-700 dark:text-emerald-300 font-mono">
@@ -342,6 +352,60 @@ export const ProfitsView: React.FC<ProfitsViewProps> = ({
             <span>صافي SYP: {Math.round(metrics.netProfitSYP).toLocaleString('en-US')}</span>
             <span>صافي USD: ${metrics.netProfitUSD.toLocaleString('en-US')}</span>
           </div>
+        </div>
+      </div>
+
+      {/* Inventory Valuation (Unrealized) vs Cumulative Realized Profit & FX Effect */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="p-3.5 bg-amber-50/70 dark:bg-amber-950/20 rounded-2xl border border-amber-200 dark:border-amber-900/50 space-y-1">
+          <span className="text-[11px] font-bold text-amber-800 dark:text-amber-300 block">
+            قيمة المخزون الحالي (بسعر التكلفة)
+          </span>
+          <div className="text-lg font-black font-mono text-amber-900 dark:text-amber-100">
+            ${inventoryAndCumulative.invVal.totalCostInUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          </div>
+          <span className="text-[10px] text-amber-700 dark:text-amber-400 block">
+            {inventoryAndCumulative.invVal.totalActiveProducts} أصناف • {inventoryAndCumulative.invVal.totalPiecesInStock.toLocaleString('en-US')} قطعة
+          </span>
+        </div>
+
+        <div className="p-3.5 bg-sky-50/70 dark:bg-sky-950/20 rounded-2xl border border-sky-200 dark:border-sky-900/50 space-y-1">
+          <span className="text-[11px] font-bold text-sky-800 dark:text-sky-300 block">
+            القيمة النظرية للمخزون (بسعر البيع)
+          </span>
+          <div className="text-lg font-black font-mono text-sky-900 dark:text-sky-100">
+            ${inventoryAndCumulative.invVal.totalSellingValuePricedInUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          </div>
+          <span className="text-[10px] text-sky-700 dark:text-sky-400 block">
+            {inventoryAndCumulative.invVal.pricedProductsCount} صنف مسعّر
+            {inventoryAndCumulative.invVal.unpricedProductsCount > 0
+              ? ` • ${inventoryAndCumulative.invVal.unpricedProductsCount} بدون سعر بيع`
+              : ''}
+          </span>
+        </div>
+
+        <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-1">
+          <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block">
+            الربح المتوقع عند بيع المخزون (غير محقق)
+          </span>
+          <div className="text-lg font-black font-mono text-slate-900 dark:text-white">
+            ${inventoryAndCumulative.invVal.expectedProfitFromPricedStockUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          </div>
+          <span className="text-[10px] text-slate-500 dark:text-slate-400 block">
+            لا يُحتسب ربحاً محققاً إلا بعد الفوترة والبيع الفعلي
+          </span>
+        </div>
+
+        <div className="p-3.5 bg-indigo-50/70 dark:bg-indigo-950/20 rounded-2xl border border-indigo-200 dark:border-indigo-900/50 space-y-1">
+          <span className="text-[11px] font-bold text-indigo-800 dark:text-indigo-300 block">
+            التراكمي التشغيلي وفروقات العملة (FX)
+          </span>
+          <div className="text-base font-black font-mono text-indigo-900 dark:text-indigo-100">
+            تشغيلي: ${inventoryAndCumulative.capRec.operatingProfitUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          </div>
+          <span className="text-[10px] text-indigo-700 dark:text-indigo-400 block font-mono">
+            أثر الصرف (معزول): {inventoryAndCumulative.capRec.fxValuationGainLossUSD >= 0 ? '+' : ''}${inventoryAndCumulative.capRec.fxValuationGainLossUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          </span>
         </div>
       </div>
 

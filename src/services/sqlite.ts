@@ -20,7 +20,10 @@ import {
   CustomerCredit,
   OtherDebtPayment,
   CustomerCreditAllocation,
+  PhysicalAuditSession,
+  InventoryMigrationReport,
 } from '../types';
+import { reconcileOpeningBatchesSafely } from './inventoryReconciler';
 import {
   initialSettings,
   initialProducts,
@@ -612,6 +615,9 @@ export class SqliteService {
       if (!executed.has(3)) {
         await this.runMigrationV3();
       }
+      if (!executed.has(4)) {
+        await this.runMigrationV4();
+      }
     } catch (err) {
       console.error('Error running SQLite migrations:', err);
       throw err;
@@ -906,6 +912,189 @@ export class SqliteService {
       [3, new Date().toISOString(), 'Migration v3 completed and verified']
     );
     console.log('✓ Migration v3 verified and recorded.');
+  }
+
+  private static async runMigrationV4(): Promise<void> {
+    if (!this.db) return;
+    console.log('🔄 Running Migration v4: Safe inventory batch reconciliation with pre-migration backup...');
+
+    const [
+      settings,
+      products,
+      batches,
+      invoices,
+      purchases,
+      customers,
+      suppliers,
+      customerPayments,
+      supplierTransactions,
+      expenses,
+      cashTransactions,
+      usdPurchases,
+      goodsWithdrawals,
+      partnerCapitalTransactions,
+      otherDebts,
+      otherDebtPayments,
+      personalDebts,
+      customerCredits,
+      customerCreditAllocations,
+      physicalAuditSessions,
+    ] = await Promise.all([
+      this.loadSettings(),
+      this.loadProducts(),
+      this.loadInventoryBatches(),
+      this.loadInvoices(),
+      this.loadPurchases(),
+      this.loadCustomers(),
+      this.loadSuppliers(),
+      this.loadCustomerPayments(),
+      this.loadSupplierTransactions(),
+      this.loadExpenses(),
+      this.loadCashTransactions(),
+      this.loadUsdPurchases(),
+      this.loadGoodsWithdrawals(),
+      this.loadPartnerCapitalTransactions(),
+      this.loadOtherDebts(),
+      this.loadOtherDebtPayments(),
+      this.loadPersonalDebts(),
+      this.loadCustomerCredits(),
+      this.loadCustomerCreditAllocations(),
+      this.loadPhysicalAuditSessions(),
+    ]);
+
+    const productList = products || [];
+    const batchList = batches || [];
+    const invoiceList = invoices || [];
+    const purchaseList = purchases || [];
+    const withdrawalList = goodsWithdrawals || [];
+    const exchangeRate = settings?.exchangeRate || 15000;
+
+    // 1. Create & verify pre-migration safety backup BEFORE any data modification
+    let backupCreated = false;
+    let backupVerified = false;
+    if (productList.length > 0 || batchList.length > 0 || invoiceList.length > 0 || purchaseList.length > 0) {
+      const preMigrationBackup = JSON.stringify({
+        appName: 'مركز العطايا لتوزيع المواد الغذائية',
+        backupVersion: '2.4.0',
+        databaseVersion: 3,
+        preMigrationBackupForVersion: 4,
+        createdAt: new Date().toISOString(),
+        recordCounts: {
+          products: productList.length,
+          inventoryBatches: batchList.length,
+          invoices: invoiceList.length,
+          purchaseInvoices: purchaseList.length,
+          customers: (customers || []).length,
+          suppliers: (suppliers || []).length,
+        },
+        settings: settings || initialSettings,
+        products: productList,
+        inventoryBatches: batchList,
+        invoices: invoiceList,
+        purchaseInvoices: purchaseList,
+        customers: customers || [],
+        suppliers: suppliers || [],
+        customerPayments: customerPayments || [],
+        supplierTransactions: supplierTransactions || [],
+        expenses: expenses || [],
+        cashTransactions: cashTransactions || [],
+        usdPurchases: usdPurchases || [],
+        goodsWithdrawals: withdrawalList,
+        partnerCapitalTransactions: partnerCapitalTransactions || [],
+        otherDebts: otherDebts || [],
+        otherDebtPayments: otherDebtPayments || [],
+        personalDebts: personalDebts || [],
+        customerCredits: customerCredits || [],
+        customerCreditAllocations: customerCreditAllocations || [],
+        physicalAuditSessions: physicalAuditSessions || [],
+      });
+
+      await this.db.run(
+        'INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?);',
+        ['pre_v4_safety_backup', preMigrationBackup]
+      );
+      backupCreated = true;
+
+      // Verify readability and integrity of the saved safety backup
+      const verifyRes = await this.db.query(
+        'SELECT value FROM app_settings WHERE key = ?;',
+        ['pre_v4_safety_backup']
+      );
+      const rawReadback = verifyRes.values?.[0]?.value;
+      if (!rawReadback || typeof rawReadback !== 'string') {
+        throw new Error('فشل التحقق من قراءة النسخة الاحتياطية الآمنة قبل ترحيل المخزون (v4).');
+      }
+      const parsedReadback = JSON.parse(rawReadback);
+      if (
+        !Array.isArray(parsedReadback.products) ||
+        parsedReadback.products.length !== productList.length
+      ) {
+        throw new Error('فشل التحقق من سلامة النسخة الاحتياطية الآمنة قبل الترحيل (v4).');
+      }
+      backupVerified = true;
+    }
+
+    // 2. Compute safe batch reconciliation
+    const result = reconcileOpeningBatchesSafely({
+      products: productList,
+      batches: batchList,
+      invoices: invoiceList,
+      purchases: purchaseList,
+      goodsWithdrawals: withdrawalList,
+      exchangeRate,
+      backupCreated,
+      backupVerified,
+    });
+
+    // 3. Apply atomically inside a single SQLite transaction
+    await this.db.execute('BEGIN TRANSACTION;');
+    try {
+      if (result.changed) {
+        await this.db.run('DELETE FROM inventory_batches;');
+        for (const b of result.batches) {
+          await this.db.run(
+            `INSERT INTO inventory_batches (id, productId, productName, supplierId, supplierName, purchaseInvoiceId, date, quantityTotalPieces, remainingPieces, unitCost, currency, exchangeRate, notes, createdAt, raw_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+            [
+              b.id,
+              b.productId,
+              b.productName,
+              b.supplierId || '',
+              b.supplierName || '',
+              b.purchaseInvoiceId || '',
+              b.date,
+              b.quantityTotalPieces,
+              b.remainingPieces,
+              b.unitCost,
+              b.currency,
+              b.exchangeRate,
+              b.notes || '',
+              b.createdAt,
+              JSON.stringify(b),
+            ]
+          );
+        }
+      }
+
+      await this.db.run(
+        'INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?);',
+        ['v4_migration_report', JSON.stringify(result.report)]
+      );
+
+      await this.db.run(
+        'INSERT OR REPLACE INTO schema_migrations (version, migratedAt, details) VALUES (?, ?, ?);',
+        [
+          4,
+          new Date().toISOString(),
+          `Migration v4 completed: checked=${result.report.totalProductsChecked}, reconciled=${result.report.reconciledCount}, created=${result.report.createdBatchesCount}, unfixable=${result.report.unfixableItems.length}`,
+        ]
+      );
+      await this.db.execute('COMMIT;');
+      console.log('✓ Migration v4 verified and recorded.');
+    } catch (e) {
+      await this.db.execute('ROLLBACK;');
+      throw e;
+    }
   }
 
   // ================= Specific Normalized Persistence Methods =================
@@ -1741,5 +1930,76 @@ export class SqliteService {
       return res.values.map((row: any) => JSON.parse(row.raw_json));
     }
     return [];
+  }
+
+  // Physical Audit Sessions
+  static async savePhysicalAuditSessions(sessions: PhysicalAuditSession[]): Promise<void> {
+    if (!this.db || !this.isNativeAndroid()) return;
+    await this.db.execute('BEGIN TRANSACTION;');
+    try {
+      await this.db.run('DELETE FROM physical_audit_sessions;');
+      for (const s of sessions) {
+        await this.db.run(
+          `INSERT INTO physical_audit_sessions (id, date, type, exchangeRate, totalStockDiscrepancyUSD, totalCashDiscrepancyUSD, unexplainedDifferenceUSD, notes, createdAt, raw_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+          [
+            s.id,
+            s.date,
+            s.type,
+            s.exchangeRate || 15000,
+            s.totalStockDiscrepancyUSD || 0,
+            s.totalCashDiscrepancyUSD || 0,
+            s.unexplainedDifferenceUSD || 0,
+            s.notes || '',
+            s.createdAt,
+            JSON.stringify(s),
+          ]
+        );
+      }
+      await this.db.execute('COMMIT;');
+    } catch (e) {
+      await this.db.execute('ROLLBACK;');
+      throw e;
+    }
+  }
+
+  static async loadPhysicalAuditSessions(): Promise<PhysicalAuditSession[] | null> {
+    if (!this.db || !this.isNativeAndroid()) return null;
+    const res = await this.db.query('SELECT raw_json FROM physical_audit_sessions;');
+    if (res.values) {
+      return res.values.map((row: any) => JSON.parse(row.raw_json));
+    }
+    return [];
+  }
+
+  static async loadMetadataValue(key: string): Promise<string | null> {
+    if (!this.db || !this.isNativeAndroid()) return null;
+    const res = await this.db.query('SELECT value FROM app_settings WHERE key = ?;', [key]);
+    if (res.values && res.values.length > 0 && res.values[0].value) {
+      return String(res.values[0].value);
+    }
+    return null;
+  }
+
+  static async saveMetadataValue(key: string, value: string): Promise<void> {
+    if (!this.db || !this.isNativeAndroid()) return;
+    await this.db.run(
+      'INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?);',
+      [key, value]
+    );
+  }
+
+  static async loadV4MigrationReport(): Promise<InventoryMigrationReport | null> {
+    const raw = await this.loadMetadataValue('v4_migration_report');
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as InventoryMigrationReport;
+    } catch {
+      return null;
+    }
+  }
+
+  static async loadPreV4SafetyBackup(): Promise<string | null> {
+    return await this.loadMetadataValue('pre_v4_safety_backup');
   }
 }

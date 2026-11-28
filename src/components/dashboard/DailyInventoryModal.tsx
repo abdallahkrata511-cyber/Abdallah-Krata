@@ -379,8 +379,29 @@ export const DailyInventoryModal: React.FC<DailyInventoryModalProps> = ({
                   <div className="text-[11px] text-amber-600 dark:text-amber-400 mt-1">
                     {audit.totalProductsCount} أصناف ({audit.totalPiecesCount.toLocaleString()} قطعة)
                   </div>
+                  {audit.inventoryValuation && audit.inventoryValuation.pricedProductsCount > 0 && (
+                    <div className="text-[10px] text-amber-700 dark:text-amber-300 mt-1 pt-1 border-t border-amber-200/70 dark:border-amber-800/40">
+                      بسعر البيع النظري: ~${Math.round(audit.inventoryValuation.totalSellingValuePricedInUSD).toLocaleString('en-US')} • ربح متوقع غير محقق: ~${Math.round(audit.inventoryValuation.expectedProfitFromPricedStockUSD).toLocaleString('en-US')}
+                    </div>
+                  )}
                 </div>
               </div>
+
+              {audit.migrationReport && audit.migrationReport.unfixableItems.length > 0 && (
+                <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 text-xs space-y-1">
+                  <div className="font-black text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                    <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>تنبيه مطابقة الدفعات ({audit.migrationReport.unfixableItems.length} صنف لم يُعدّل تلقائياً حفاظاً على التاريخ):</span>
+                  </div>
+                  <ul className="list-disc pr-5 text-[11px] text-amber-800 dark:text-amber-300 space-y-0.5">
+                    {audit.migrationReport.unfixableItems.slice(0, 5).map((item) => (
+                      <li key={item.productId}>
+                        <span className="font-bold">{item.productName}:</span> رصيد الصنف {item.previousProductStock} مقابل الدفعات {item.previousBatchesRemaining} — {item.reason}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               {/* Requirement 16: Debts Summary Card: Customer Debts, Supplier Debts, Other Debts, Personal Debts */}
               <div className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 space-y-3">
@@ -612,8 +633,12 @@ export const DailyInventoryModal: React.FC<DailyInventoryModalProps> = ({
 
                   {/* 15. Exchange-rate Effect */}
                   <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60 flex items-center justify-between">
-                    <span className="text-slate-600 dark:text-slate-400">15. أثر تغير سعر الصرف:</span>
-                    <span className="font-mono font-bold text-indigo-600">{audit.reconciliation.unexplainedDifferenceUSD !== 0 ? `فارق: ${audit.reconciliation.unexplainedDifferenceUSD > 0 ? '+' : ''}${audit.reconciliation.unexplainedDifferenceUSD} $` : 'متطابق محاسبياً'}</span>
+                    <span className="text-slate-600 dark:text-slate-400">15. أثر تغير سعر الصرف (معزول):</span>
+                    <span className="font-mono font-bold text-indigo-600">
+                      {(audit.fxValuationGainLossUSD || 0) >= 0 ? '+' : ''}
+                      ${(audit.fxValuationGainLossUSD || 0).toFixed(2)}
+                      {audit.reconciliation.isBalanced ? ' • متطابق' : ''}
+                    </span>
                   </div>
 
                   {/* 16. Current Project Net Value in USD */}

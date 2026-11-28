@@ -336,6 +336,7 @@ export default function App() {
                 expenses={expenses}
                 settings={settings}
                 onNavigate={handleNavigate}
+                onDataReload={reloadData}
                 getCustomerBalance={getCustomerBalance}
                 getSupplierBalance={getSupplierBalance}
               />
@@ -346,6 +347,7 @@ export default function App() {
                 invoices={invoices}
                 expenses={expenses}
                 settings={settings}
+                products={products}
               />
             )}
 

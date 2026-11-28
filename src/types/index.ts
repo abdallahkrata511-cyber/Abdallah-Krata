@@ -322,6 +322,7 @@ export interface GoodsWithdrawal {
   totalCost: number; // القيمة الإجمالية المسجلة على الحساب الجاري
   date: string;
   notes?: string;
+  consumedBatches?: Array<{ batchId: string; pieces: number }>;
   createdAt: string;
 }
 
@@ -525,6 +526,47 @@ export interface DailyInventoryAudit {
   // Strict Project Reconciliation
   reconciliation: ProjectReconciliation;
   capitalReconciliation?: CapitalReconciliation;
+  inventoryValuation?: InventoryValuationBreakdown;
+  migrationReport?: InventoryMigrationReport | null;
+}
+
+export interface InventoryValuationBreakdown {
+  totalActiveProducts: number;
+  totalPiecesInStock: number;
+  costValueUSD: number;
+  costValueSYP: number;
+  totalCostInUSD: number;
+  sellingValuePricedUSD: number;
+  sellingValuePricedSYP: number;
+  totalSellingValuePricedInUSD: number;
+  costOfPricedStockInUSD: number;
+  expectedProfitFromPricedStockUSD: number; // الربح المتوقع عند بيع المخزون الحالي (غير محقق)
+  pricedProductsCount: number;
+  unpricedProductsCount: number;
+}
+
+export interface InventoryMigrationItemReport {
+  productId: string;
+  productName: string;
+  previousProductStock: number;
+  previousBatchesRemaining: number;
+  finalProductStock: number;
+  finalBatchesRemaining: number;
+  action: 'matched' | 'updated_opening_batch' | 'created_opening_batch' | 'unfixable_skipped';
+  reason?: string;
+}
+
+export interface InventoryMigrationReport {
+  version: number;
+  executedAt: string;
+  backupCreated: boolean;
+  backupVerified: boolean;
+  totalProductsChecked: number;
+  matchedCount: number;
+  reconciledCount: number;
+  createdBatchesCount: number;
+  unfixableItems: InventoryMigrationItemReport[];
+  notes: string[];
 }
 
 // ----------------------------------------------------

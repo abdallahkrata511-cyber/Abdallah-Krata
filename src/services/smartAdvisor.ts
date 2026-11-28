@@ -133,7 +133,7 @@ export class SmartAdvisorService {
               // تكلفة البضاعة المباعة للبند
               let lineCostUSD = 0;
               if (item.totalCostAtSale !== undefined) {
-                lineCostUSD = item.costCurrencyAtSale === 'USD' ? item.totalCostAtSale : (item.totalCostAtSale / invRate);
+                lineCostUSD = inv.currency === 'USD' ? item.totalCostAtSale : (invRate > 0 ? item.totalCostAtSale / invRate : 0);
               } else {
                 const c = (pieces / ppc) * (product.purchaseCost || 0);
                 lineCostUSD = product.costCurrency === 'USD' ? c : (c / invRate);
