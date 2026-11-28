@@ -727,20 +727,30 @@ export const buildSupplierStatementHtml = (
   supplier: any,
   statementItems: Array<{
     date: string;
+    title?: string;
     invoiceNumber: string;
     purchaseText: string;
+    sypMovement?: number;
+    usdMovement?: number;
     paidSYP: number;
     paidUSD: number;
     creditUSD: number;
     debtUSD: number;
     exchangeRate: number;
+    balanceAfterSYP?: number;
     balanceAfterUSD: number;
     notes?: string;
   }>,
   currentBalanceUSD: number,
   settings: AppSettings,
   startDate?: string,
-  endDate?: string
+  endDate?: string,
+  currentBalanceSYP?: number,
+  totals?: {
+    totalInvoicesCount?: number;
+    totalPaymentsSYP?: number;
+    totalPaymentsUSD?: number;
+  }
 ): string => {
   const dateFormatted = new Date().toLocaleDateString('ar-SY');
   const periodText = startDate && endDate
@@ -751,39 +761,55 @@ export const buildSupplierStatementHtml = (
     ? `حتى ${endDate}`
     : 'جميع الحركات المسجلة';
 
+  const finalSYP = currentBalanceSYP ?? 0;
+
   const rows = statementItems
-    .map(
-      (item, idx) => `
+    .map((item, idx) => {
+      const sypVal = item.sypMovement ?? (item.paidSYP > 0 ? -item.paidSYP : 0);
+      const usdVal = item.usdMovement ?? (item.paidUSD > 0 ? -item.paidUSD : item.debtUSD);
+      const sypText =
+        sypVal !== 0
+          ? `${sypVal < 0 ? '-' : ''}${Math.abs(sypVal).toLocaleString('en-US')} ل.س`
+          : '-';
+      const usdText =
+        usdVal !== 0
+          ? `${usdVal < 0 ? '-' : ''}$${Math.abs(usdVal).toLocaleString('en-US')}`
+          : '-';
+      const balSYP = item.balanceAfterSYP ?? 0;
+
+      return `
       <tr style="border-bottom: 1px solid #e2e8f0; font-size: 11px;">
         <td style="padding: 6px 4px; text-align: center; color: #64748b;">${idx + 1}</td>
         <td style="padding: 6px 4px; font-family: monospace; white-space: nowrap;">
           ${new Date(item.date).toLocaleDateString('ar-SY')}
         </td>
-        <td style="padding: 6px 4px; font-weight: 700; font-family: monospace;">${item.invoiceNumber}</td>
-        <td style="padding: 6px 4px; text-align: center; font-weight: 600;">${item.purchaseText || '-'}</td>
-        <td style="padding: 6px 4px; text-align: center; color: #047857; font-family: monospace;">
-          ${item.paidSYP > 0 ? item.paidSYP.toLocaleString('en-US') + ' ل.س' : '-'}
+        <td style="padding: 6px 4px; font-weight: 700;">${item.title || item.invoiceNumber}</td>
+        <td style="padding: 6px 4px; text-align: center; font-family: monospace; font-weight: 700; color: ${
+          sypVal < 0 ? '#047857' : sypVal > 0 ? '#0f172a' : '#94a3b8'
+        };">
+          ${sypText}
         </td>
-        <td style="padding: 6px 4px; text-align: center; color: #047857; font-family: monospace; font-weight: 700;">
-          ${item.paidUSD > 0 ? '$' + item.paidUSD.toLocaleString('en-US') : '-'}
+        <td style="padding: 6px 4px; text-align: center; font-family: monospace; font-weight: 700; color: ${
+          usdVal < 0 ? '#047857' : usdVal > 0 ? '#1d4ed8' : '#94a3b8'
+        };">
+          ${usdText}
         </td>
-        <td style="padding: 6px 4px; text-align: center; color: #059669; font-weight: 700;">
-          ${item.creditUSD > 0 ? '+$' + item.creditUSD.toLocaleString('en-US') : '-'}
-        </td>
-        <td style="padding: 6px 4px; text-align: center; color: #d97706; font-weight: 700;">
-          ${item.debtUSD > 0 ? '$' + item.debtUSD.toLocaleString('en-US') : '-'}
-        </td>
-        <td style="padding: 6px 4px; text-align: center; font-family: monospace; color: #475569;">
-          1$ = ${item.exchangeRate.toLocaleString('en-US')}
+        <td style="padding: 6px 4px; text-align: center; font-family: monospace; font-weight: 800; color: ${
+          balSYP > 0 ? '#b91c1c' : '#047857'
+        };">
+          ${balSYP.toLocaleString('en-US')} ل.س
         </td>
         <td style="padding: 6px 4px; text-align: left; font-weight: 800; font-family: monospace; color: ${
           item.balanceAfterUSD > 0 ? '#b91c1c' : '#047857'
         };">
           $${item.balanceAfterUSD.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
         </td>
+        <td style="padding: 6px 4px; color: #64748b; font-size: 10px;">
+          ${item.notes || '-'}
+        </td>
       </tr>
-    `
-    )
+    `;
+    })
     .join('');
 
   return `
@@ -800,19 +826,39 @@ export const buildSupplierStatementHtml = (
         </div>
       </div>
 
-      <!-- Supplier Info & Period -->
-      <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center;">
+      <!-- Supplier Info & Dual Independent Balances -->
+      <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 16px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center;">
         <div>
-          <div style="font-size: 13px; font-weight: 800; color: #0f172a;">المورد: ${supplier.name} ${supplier.company ? `(${supplier.company})` : ''}</div>
-          <div style="font-size: 11px; color: #475569; margin-top: 2px;">الهاتف: ${supplier.phone || 'غير مسجل'} • الفترة: ${periodText}</div>
+          <div style="font-size: 14px; font-weight: 800; color: #0f172a;">المورد: ${supplier.name} ${supplier.company ? `(${supplier.company})` : ''}</div>
+          <div style="font-size: 11px; color: #475569; margin-top: 2px;">الهاتف: ${supplier.phone || 'غير مسجل'} ${supplier.address ? `• العنوان: ${supplier.address}` : ''} • الفترة: ${periodText}</div>
         </div>
         <div style="text-align: left;">
-          <span style="font-size: 11px; color: #64748b; display: block;">الرصيد النهائي المستحق:</span>
-          <span style="font-size: 18px; font-weight: 900; font-family: monospace; color: ${currentBalanceUSD > 0 ? '#b91c1c' : '#047857'};">
+          <span style="font-size: 11px; color: #64748b; display: block;">الرصيد المستحق:</span>
+          <div style="font-size: 15px; font-weight: 900; font-family: monospace; color: ${finalSYP > 0 ? '#b91c1c' : '#047857'};">
+            ${finalSYP.toLocaleString('en-US')} ل.س
+          </div>
+          <div style="font-size: 15px; font-weight: 900; font-family: monospace; color: ${currentBalanceUSD > 0 ? '#b91c1c' : '#047857'};">
             $${currentBalanceUSD.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} USD
-          </span>
+          </div>
         </div>
       </div>
+
+      ${totals ? `
+      <div style="display: flex; gap: 8px; margin-bottom: 14px;">
+        <div style="flex: 1; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px; text-align: center;">
+          <span style="font-size: 10px; color: #64748b; display: block;">إجمالي الفواتير</span>
+          <span style="font-size: 13px; font-weight: 800; font-family: monospace;">${totals.totalInvoicesCount ?? 0}</span>
+        </div>
+        <div style="flex: 1; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 6px; padding: 8px; text-align: center;">
+          <span style="font-size: 10px; color: #15803d; display: block;">إجمالي المدفوعات بالليرة</span>
+          <span style="font-size: 13px; font-weight: 800; font-family: monospace; color: #15803d;">${(totals.totalPaymentsSYP ?? 0).toLocaleString('en-US')} ل.س</span>
+        </div>
+        <div style="flex: 1; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 6px; padding: 8px; text-align: center;">
+          <span style="font-size: 10px; color: #15803d; display: block;">إجمالي المدفوعات بالدولار</span>
+          <span style="font-size: 13px; font-weight: 800; font-family: monospace; color: #15803d;">$${(totals.totalPaymentsUSD ?? 0).toLocaleString('en-US')}</span>
+        </div>
+      </div>
+      ` : ''}
 
       <!-- Table -->
       <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px;">
@@ -820,19 +866,25 @@ export const buildSupplierStatementHtml = (
           <tr style="background: #0f172a; color: #ffffff; font-size: 10px; font-weight: 700;">
             <th style="padding: 7px 4px; text-align: center; width: 25px;">#</th>
             <th style="padding: 7px 4px; text-align: right;">التاريخ</th>
-            <th style="padding: 7px 4px; text-align: right;">المرجع</th>
-            <th style="padding: 7px 4px; text-align: center;">المشتريات</th>
-            <th style="padding: 7px 4px; text-align: center;">سداد ل.س</th>
-            <th style="padding: 7px 4px; text-align: center;">سداد دولار</th>
-            <th style="padding: 7px 4px; text-align: center;">دفعة زائدة</th>
-            <th style="padding: 7px 4px; text-align: center;">دين متبقي</th>
-            <th style="padding: 7px 4px; text-align: center;">سعر الصرف</th>
-            <th style="padding: 7px 4px; text-align: left;">الرصيد ($)</th>
+            <th style="padding: 7px 4px; text-align: right;">الحركة</th>
+            <th style="padding: 7px 4px; text-align: center;">ليرة سورية</th>
+            <th style="padding: 7px 4px; text-align: center;">دولار</th>
+            <th style="padding: 7px 4px; text-align: center;">المتبقي ل.س</th>
+            <th style="padding: 7px 4px; text-align: left;">المتبقي دولار</th>
+            <th style="padding: 7px 4px; text-align: right;">ملاحظات</th>
           </tr>
         </thead>
         <tbody>
-          ${rows.length > 0 ? rows : `<tr><td colspan="10" style="padding: 16px; text-align: center; color: #94a3b8; font-size: 12px;">لا توجد حركات مسجلة خلال الفترة المحددة</td></tr>`}
+          ${rows.length > 0 ? rows : `<tr><td colspan="8" style="padding: 16px; text-align: center; color: #94a3b8; font-size: 12px;">لا توجد حركات مسجلة خلال الفترة المحددة</td></tr>`}
         </tbody>
+        <tfoot>
+          <tr style="background: #f1f5f9; font-weight: 900; font-size: 11px; border-top: 2px solid #0f172a;">
+            <td colspan="5" style="padding: 7px 6px; text-align: right;">الرصيد المتبقي النهائي:</td>
+            <td style="padding: 7px 4px; text-align: center; font-family: monospace; color: ${finalSYP > 0 ? '#b91c1c' : '#047857'};">${finalSYP.toLocaleString('en-US')} ل.س</td>
+            <td style="padding: 7px 4px; text-align: left; font-family: monospace; color: ${currentBalanceUSD > 0 ? '#b91c1c' : '#047857'};">$${currentBalanceUSD.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</td>
+            <td></td>
+          </tr>
+        </tfoot>
       </table>
 
       <!-- Summary & Signatures -->
@@ -857,7 +909,13 @@ export const exportSupplierStatementPdf = async (
   currentBalanceUSD: number,
   settings: AppSettings,
   startDate?: string,
-  endDate?: string
+  endDate?: string,
+  currentBalanceSYP?: number,
+  totals?: {
+    totalInvoicesCount?: number;
+    totalPaymentsSYP?: number;
+    totalPaymentsUSD?: number;
+  }
 ): Promise<InvoicePdfResult> => {
   const filename = `statement-${supplier.name.replace(/\s+/g, '_')}-${new Date().toISOString().slice(0, 10)}.pdf`;
   const htmlString = buildSupplierStatementHtml(
@@ -866,7 +924,9 @@ export const exportSupplierStatementPdf = async (
     currentBalanceUSD,
     settings,
     startDate,
-    endDate
+    endDate,
+    currentBalanceSYP,
+    totals
   );
 
   const container = document.createElement('div');

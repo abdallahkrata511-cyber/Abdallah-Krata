@@ -276,8 +276,40 @@ export default function App() {
     reloadData();
   };
 
+  const handleAddSupplierDualPayment = (params: {
+    supplierId: string;
+    supplierName: string;
+    amountSYP: number;
+    amountUSD: number;
+    date?: string;
+    paymentMethod?: string;
+    exchangeRate?: number;
+    notes?: string;
+  }) => {
+    LocalDatabase.addSupplierDualPayment(params);
+    reloadData();
+  };
+
+  const handleAddSupplierCurrencySettlement = (params: {
+    supplierId: string;
+    supplierName: string;
+    fromCurrency: 'SYP' | 'USD';
+    fromAmount: number;
+    exchangeRate: number;
+    date?: string;
+    notes?: string;
+  }) => {
+    LocalDatabase.addSupplierCurrencySettlement(params);
+    reloadData();
+  };
+
   const handleDeleteSupplierTransaction = (txId: string) => {
     LocalDatabase.deleteSupplierTransaction(txId);
+    reloadData();
+  };
+
+  const handleDeleteSupplierTransactions = (txIds: string[]) => {
+    LocalDatabase.deleteSupplierTransactionsByIds(txIds);
     reloadData();
   };
 
@@ -446,8 +478,11 @@ export default function App() {
                 onUpdateSupplier={handleUpdateSupplier}
                 onDeleteSupplier={handleDeleteSupplier}
                 onAddTransaction={handleAddSupplierTransaction}
+                onAddDualPayment={handleAddSupplierDualPayment}
+                onAddCurrencySettlement={handleAddSupplierCurrencySettlement}
                 onUpdateTransaction={handleUpdateSupplierTransaction}
                 onDeleteTransaction={handleDeleteSupplierTransaction}
+                onDeleteTransactions={handleDeleteSupplierTransactions}
                 getSupplierBalance={getSupplierBalance}
               />
             )}

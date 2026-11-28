@@ -235,21 +235,34 @@ export interface CustomerCredit {
 export interface Supplier {
   id: string;
   name: string;
-  company: string; // الشركة أو المعمل
-  phone: string;
-  initialDebt: number; // بالليرة السورية
-  initialDebtSYP?: number; // بالليرة السورية
-  initialDebtUSD?: number; // بالدولار
+  company?: string; // الشركة أو المعمل (للتوافق مع الموردين الحاليين)
+  phone?: string; // رقم الهاتف (اختياري)
+  address?: string; // العنوان (اختياري)
+  initialDebt: number; // للتوافقية الخلفية
+  initialDebtSYP?: number; // بالليرة السورية (للتوافقية الخلفية)
+  initialDebtUSD?: number; // بالدولار (للتوافقية الخلفية)
+  openingBalanceSYP?: number; // الرصيد الافتتاحي المستحق للمورد بالليرة السورية (مستقل)
+  openingBalanceUSD?: number; // الرصيد الافتتاحي المستحق للمورد بالدولار الأمريكي (مستقل)
   currency: Currency;
   notes?: string;
   createdAt: string;
+}
+
+export type SupplierTransactionType = 'purchase' | 'payment' | 'currency_settlement';
+
+export interface SupplierCurrencySettlementDetails {
+  fromCurrency: Currency;
+  toCurrency: Currency;
+  fromAmount: number;
+  toAmount: number;
+  exchangeRate: number;
 }
 
 export interface SupplierTransaction {
   id: string;
   supplierId: string;
   supplierName: string;
-  type: 'purchase' | 'payment'; // مشتريات (زيادة دين) أو دفعة (سداد)
+  type: SupplierTransactionType; // مشتريات أو دفعة أو تسوية بين العملتين
   amount: number;
   currency: Currency;
   date: string;
@@ -261,9 +274,49 @@ export interface SupplierTransaction {
   creditUSD?: number; // رصيد دائن ناتج عن دفعة زائدة
   balanceAfterUSD?: number; // الرصيد بعد الحركة بالدولار
   relatedCapitalTransactionId?: string; // ربط مباشر بحركة رأس مال الشريك
+  paymentGroupId?: string; // يربط دفعة الليرة والدولار المسجلة في نفس العملية
+  settlementDetails?: SupplierCurrencySettlementDetails; // تفاصيل عملية تسوية مستقلة بين العملتين
   paymentMethod?: string; // طريقة الدفع: نقدي / حوالة
   notes?: string;
   createdAt: string;
+}
+
+export interface SupplierStatementRow {
+  id: string;
+  txIds?: string[];
+  date: string;
+  movementType: 'opening' | 'purchase_invoice' | 'purchase' | 'payment' | 'currency_settlement';
+  title: string;
+  invoiceNumber: string;
+  purchaseText: string;
+  sypMovement: number;
+  usdMovement: number;
+  sypDisplay: number;
+  usdDisplay: number;
+  paidSYP: number;
+  paidUSD: number;
+  creditUSD: number;
+  debtUSD: number;
+  exchangeRate: number;
+  balanceAfterSYP: number;
+  balanceAfterUSD: number;
+  notes?: string;
+  settlementDetails?: SupplierCurrencySettlementDetails;
+}
+
+export interface SupplierStatementSummary {
+  supplier: Supplier;
+  openingSYP: number;
+  openingUSD: number;
+  totalInvoicesCount: number;
+  totalInvoicesSYP: number;
+  totalInvoicesUSD: number;
+  totalInvoicesEquivalentUSD: number;
+  totalPaymentsSYP: number;
+  totalPaymentsUSD: number;
+  currentBalanceSYP: number;
+  currentBalanceUSD: number;
+  rows: SupplierStatementRow[];
 }
 
 // تخصيص استهلاك رصيد العميل الدائن لكل فاتورة مبيعات

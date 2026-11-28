@@ -24,6 +24,7 @@ import {
   InventoryMigrationReport,
 } from '../types';
 import { reconcileOpeningBatchesSafely } from './inventoryReconciler';
+import { normalizeSupplierRecord } from './supplierHelpers';
 import {
   initialSettings,
   initialProducts,
@@ -59,13 +60,16 @@ export class SqliteService {
   /**
    * إنشاء محول SQLite في الذاكرة باستخدام sql.js للبيئات المعزولة والاختبارات
    */
-  static async createSqlJsAdapter(): Promise<any> {
+  static async createSqlJsAdapter(initialBytes?: Uint8Array): Promise<any> {
     const initSqlJs = (await import('sql.js')).default;
     const SQL = await initSqlJs();
-    const db = new SQL.Database();
+    const db = initialBytes ? new SQL.Database(initialBytes) : new SQL.Database();
 
     return {
       __isTestConnection: true,
+      exportBytes(): Uint8Array {
+        return db.export();
+      },
       async open(): Promise<void> {},
       async close(): Promise<void> {
         db.close();
@@ -382,8 +386,12 @@ export class SqliteService {
         name TEXT,
         company TEXT,
         phone TEXT,
+        address TEXT,
         initialDebt REAL,
+        initialDebtSYP REAL,
         initialDebtUSD REAL,
+        openingBalanceSYP REAL,
+        openingBalanceUSD REAL,
         currency TEXT,
         notes TEXT,
         createdAt TEXT,
@@ -418,6 +426,7 @@ export class SqliteService {
         exchangeRate REAL,
         creditUSD REAL,
         relatedCapitalTransactionId TEXT,
+        paymentGroupId TEXT,
         notes TEXT,
         createdAt TEXT,
         raw_json TEXT
@@ -617,6 +626,9 @@ export class SqliteService {
       }
       if (!executed.has(4)) {
         await this.runMigrationV4();
+      }
+      if (!executed.has(5)) {
+        await this.runMigrationV5();
       }
     } catch (err) {
       console.error('Error running SQLite migrations:', err);
@@ -1097,6 +1109,115 @@ export class SqliteService {
     }
   }
 
+  private static async runMigrationV5(): Promise<void> {
+    if (!this.db) return;
+    console.log('🔄 Running Migration v5: Independent multi-currency supplier opening balances & address...');
+
+    const existingSuppliers = (await this.loadSuppliers()) || [];
+    const existingSupplierTxs = (await this.loadSupplierTransactions()) || [];
+
+    // 1. Pre-migration safety backup for suppliers & transactions before schema/record enrichment
+    if (existingSuppliers.length > 0 || existingSupplierTxs.length > 0) {
+      const safetyPayload = JSON.stringify({
+        appName: 'مركز العطايا لتوزيع المواد الغذائية',
+        preMigrationBackupForVersion: 5,
+        createdAt: new Date().toISOString(),
+        suppliers: existingSuppliers,
+        supplierTransactions: existingSupplierTxs,
+      });
+      await this.db.run(
+        'INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?);',
+        ['pre_v5_safety_backup', safetyPayload]
+      );
+
+      const verifyRes = await this.db.query(
+        'SELECT value FROM app_settings WHERE key = ?;',
+        ['pre_v5_safety_backup']
+      );
+      const rawReadback = verifyRes.values?.[0]?.value;
+      if (!rawReadback || typeof rawReadback !== 'string') {
+        throw new Error('فشل التحقق من قراءة النسخة الاحتياطية الآمنة قبل ترحيل الموردين (v5).');
+      }
+      const parsed = JSON.parse(rawReadback);
+      if (!Array.isArray(parsed.suppliers) || parsed.suppliers.length !== existingSuppliers.length) {
+        throw new Error('فشل التحقق من سلامة النسخة الاحتياطية الآمنة قبل ترحيل الموردين (v5).');
+      }
+    }
+
+    // 2. Safely add new columns to existing Android SQLite tables
+    const alterStatements = [
+      'ALTER TABLE suppliers ADD COLUMN address TEXT;',
+      'ALTER TABLE suppliers ADD COLUMN initialDebtSYP REAL;',
+      'ALTER TABLE suppliers ADD COLUMN openingBalanceSYP REAL;',
+      'ALTER TABLE suppliers ADD COLUMN openingBalanceUSD REAL;',
+      'ALTER TABLE supplier_transactions ADD COLUMN paymentGroupId TEXT;',
+    ];
+    for (const stmt of alterStatements) {
+      try {
+        await this.db.execute(stmt);
+      } catch {
+        // Column may already exist on fresh installs or re-runs
+      }
+    }
+
+    // 3. Non-destructively enrich existing suppliers with independent openingBalanceSYP / openingBalanceUSD
+    let updatedCount = 0;
+    const normalizedSuppliers = existingSuppliers.map((s) => {
+      const normalized = normalizeSupplierRecord(s);
+      if (
+        s.openingBalanceSYP === undefined ||
+        s.openingBalanceUSD === undefined ||
+        s.address === undefined
+      ) {
+        updatedCount++;
+      }
+      return normalized;
+    });
+
+    await this.db.execute('BEGIN TRANSACTION;');
+    try {
+      if (updatedCount > 0) {
+        await this.db.run('DELETE FROM suppliers;');
+        for (const s of normalizedSuppliers) {
+          await this.db.run(
+            `INSERT INTO suppliers (id, name, company, phone, address, initialDebt, initialDebtSYP, initialDebtUSD, openingBalanceSYP, openingBalanceUSD, currency, notes, createdAt, raw_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+            [
+              s.id,
+              s.name,
+              s.company || '',
+              s.phone || '',
+              s.address || '',
+              s.initialDebt || 0,
+              s.initialDebtSYP || 0,
+              s.initialDebtUSD || 0,
+              s.openingBalanceSYP || 0,
+              s.openingBalanceUSD || 0,
+              s.currency || 'USD',
+              s.notes || '',
+              s.createdAt,
+              JSON.stringify(s),
+            ]
+          );
+        }
+      }
+
+      await this.db.run(
+        'INSERT OR REPLACE INTO schema_migrations (version, migratedAt, details) VALUES (?, ?, ?);',
+        [
+          5,
+          new Date().toISOString(),
+          `Migration v5 completed: suppliers=${normalizedSuppliers.length}, enriched=${updatedCount}`,
+        ]
+      );
+      await this.db.execute('COMMIT;');
+      console.log('✓ Migration v5 verified and recorded.');
+    } catch (e) {
+      await this.db.execute('ROLLBACK;');
+      throw e;
+    }
+  }
+
   // ================= Specific Normalized Persistence Methods =================
 
   // Settings
@@ -1371,17 +1492,22 @@ export class SqliteService {
     await this.db.execute('BEGIN TRANSACTION;');
     try {
       await this.db.run('DELETE FROM suppliers;');
-      for (const s of suppliers) {
+      for (const rawSupp of suppliers) {
+        const s = normalizeSupplierRecord(rawSupp);
         await this.db.run(
-          `INSERT INTO suppliers (id, name, company, phone, initialDebt, initialDebtUSD, currency, notes, createdAt, raw_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+          `INSERT INTO suppliers (id, name, company, phone, address, initialDebt, initialDebtSYP, initialDebtUSD, openingBalanceSYP, openingBalanceUSD, currency, notes, createdAt, raw_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
           [
             s.id,
             s.name,
             s.company || '',
             s.phone || '',
+            s.address || '',
             s.initialDebt || 0,
+            s.initialDebtSYP || 0,
             s.initialDebtUSD || 0,
+            s.openingBalanceSYP || 0,
+            s.openingBalanceUSD || 0,
             s.currency || 'USD',
             s.notes || '',
             s.createdAt,
@@ -1453,8 +1579,8 @@ export class SqliteService {
       await this.db.run('DELETE FROM supplier_transactions;');
       for (const st of txs) {
         await this.db.run(
-          `INSERT INTO supplier_transactions (id, supplierId, supplierName, type, amount, currency, date, invoiceId, invoiceNumber, amountUSD, amountSYP, exchangeRate, creditUSD, relatedCapitalTransactionId, notes, createdAt, raw_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+          `INSERT INTO supplier_transactions (id, supplierId, supplierName, type, amount, currency, date, invoiceId, invoiceNumber, amountUSD, amountSYP, exchangeRate, creditUSD, relatedCapitalTransactionId, paymentGroupId, notes, createdAt, raw_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
           [
             st.id,
             st.supplierId,
@@ -1470,6 +1596,7 @@ export class SqliteService {
             st.exchangeRate || 15000,
             st.creditUSD || 0,
             st.relatedCapitalTransactionId || '',
+            st.paymentGroupId || '',
             st.notes || '',
             st.createdAt,
             JSON.stringify(st),

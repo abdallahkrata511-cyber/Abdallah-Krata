@@ -4,10 +4,10 @@ import {
   Plus,
   Search,
   Phone,
-  Building2,
-  Calendar,
+  MapPin,
   ArrowUpRight,
   ArrowDownLeft,
+  ArrowLeftRight,
   Trash2,
   Edit2,
   History,
@@ -23,8 +23,8 @@ import {
   Currency,
 } from '../../types';
 import { LocalDatabase } from '../../services/db';
+import { resolveSupplierOpeningBalances } from '../../services/supplierHelpers';
 import { exportSupplierStatementPdf } from '../../services/pdfExport';
-import { CurrencyBadge } from '../common/CurrencyBadge';
 import { NumberInput } from '../common/NumberInput';
 import { Modal } from '../common/Modal';
 import { ConfirmDeleteModal } from '../common/ConfirmDeleteModal';
@@ -39,8 +39,28 @@ interface SuppliersViewProps {
   onUpdateSupplier: (supplier: Supplier) => void;
   onDeleteSupplier: (supplierId: string) => void;
   onAddTransaction: (tx: Omit<SupplierTransaction, 'id' | 'createdAt'>) => void;
+  onAddDualPayment?: (params: {
+    supplierId: string;
+    supplierName: string;
+    amountSYP: number;
+    amountUSD: number;
+    date?: string;
+    paymentMethod?: string;
+    exchangeRate?: number;
+    notes?: string;
+  }) => void;
+  onAddCurrencySettlement?: (params: {
+    supplierId: string;
+    supplierName: string;
+    fromCurrency: Currency;
+    fromAmount: number;
+    exchangeRate: number;
+    date?: string;
+    notes?: string;
+  }) => void;
   onUpdateTransaction?: (tx: SupplierTransaction) => void;
   onDeleteTransaction: (txId: string) => void;
+  onDeleteTransactions?: (txIds: string[]) => void;
   getSupplierBalance: (supplierId: string) => number;
 }
 
@@ -53,21 +73,34 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
   onUpdateSupplier,
   onDeleteSupplier,
   onAddTransaction,
+  onAddDualPayment,
+  onAddCurrencySettlement,
   onUpdateTransaction,
   onDeleteTransaction,
-  getSupplierBalance,
+  onDeleteTransactions,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [isAddSupplierOpen, setIsAddSupplierOpen] = useState(false);
   const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
 
-  // Transaction modal (Purchase or Payment)
+  // Transaction modal (Dual-currency Payment or Purchase)
   const [isTxModalOpen, setIsTxModalOpen] = useState(false);
   const [txSupplierId, setTxSupplierId] = useState<string>(suppliers[0]?.id || '');
   const [txType, setTxType] = useState<'purchase' | 'payment'>('payment');
-  const [txAmount, setTxAmount] = useState<number>(100);
+  const [txPaidSYP, setTxPaidSYP] = useState<number>(0);
+  const [txPaidUSD, setTxPaidUSD] = useState<number>(0);
+  const [txPaymentMethod, setTxPaymentMethod] = useState<'cash' | 'transfer'>('cash');
+  const [txAmount, setTxAmount] = useState<number>(0);
   const [txCurrency, setTxCurrency] = useState<Currency>(settings.baseCurrency);
   const [txNotes, setTxNotes] = useState<string>('');
+
+  // Independent Currency Settlement Modal
+  const [isSettlementModalOpen, setIsSettlementModalOpen] = useState(false);
+  const [settlementSupplierId, setSettlementSupplierId] = useState<string>(suppliers[0]?.id || '');
+  const [settlementFromCurrency, setSettlementFromCurrency] = useState<Currency>('SYP');
+  const [settlementFromAmount, setSettlementFromAmount] = useState<number>(0);
+  const [settlementRate, setSettlementRate] = useState<number>(settings.exchangeRate || 15000);
+  const [settlementNotes, setSettlementNotes] = useState<string>('');
 
   // Selected supplier statement modal
   const [statementSupplier, setStatementSupplier] = useState<Supplier | null>(null);
@@ -77,6 +110,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
   const [pdfExportMsg, setPdfExportMsg] = useState<string | null>(null);
   const [deleteSupplierTarget, setDeleteSupplierTarget] = useState<Supplier | null>(null);
   const [deleteTxTarget, setDeleteTxTarget] = useState<SupplierTransaction | null>(null);
+  const [deleteTxIdsTarget, setDeleteTxIdsTarget] = useState<{ ids: string[]; label: string } | null>(null);
 
   // Sub Tab: suppliers list vs payments register
   const [activeSubTab, setActiveSubTab] = useState<'suppliers' | 'payments'>('suppliers');
@@ -90,32 +124,36 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
   const [editTxMethod, setEditTxMethod] = useState<string>('cash');
   const [editTxNotes, setEditTxNotes] = useState<string>('');
 
-  // Form fields
+  // Supplier Add / Edit Form fields
   const [name, setName] = useState('');
-  const [company, setCompany] = useState('');
   const [phone, setPhone] = useState('');
-  const [initialDebt, setInitialDebt] = useState(0);
-  const [currency, setCurrency] = useState<Currency>(settings.baseCurrency);
+  const [address, setAddress] = useState('');
+  const [notes, setNotes] = useState('');
+  const [openingBalanceSYP, setOpeningBalanceSYP] = useState(0);
+  const [openingBalanceUSD, setOpeningBalanceUSD] = useState(0);
 
   const rate = settings.exchangeRate || 15000;
 
   const handleOpenAdd = () => {
     setEditingSupplier(null);
     setName('');
-    setCompany('');
     setPhone('');
-    setInitialDebt(0);
-    setCurrency(settings.baseCurrency);
+    setAddress('');
+    setNotes('');
+    setOpeningBalanceSYP(0);
+    setOpeningBalanceUSD(0);
     setIsAddSupplierOpen(true);
   };
 
   const handleOpenEdit = (s: Supplier) => {
+    const opening = resolveSupplierOpeningBalances(s);
     setEditingSupplier(s);
     setName(s.name);
-    setCompany(s.company || '');
     setPhone(s.phone || '');
-    setInitialDebt(s.initialDebt || 0);
-    setCurrency(s.currency || 'USD');
+    setAddress(s.address || '');
+    setNotes(s.notes || '');
+    setOpeningBalanceSYP(opening.syp);
+    setOpeningBalanceUSD(opening.usd);
     setIsAddSupplierOpen(true);
   };
 
@@ -123,22 +161,36 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
     e.preventDefault();
     if (!name.trim()) return;
 
+    const cleanSYP = Math.max(0, Number(openingBalanceSYP || 0));
+    const cleanUSD = Math.max(0, Number(openingBalanceUSD || 0));
+
     if (editingSupplier) {
       onUpdateSupplier({
         ...editingSupplier,
         name: name.trim(),
-        company: company.trim(),
         phone: phone.trim(),
-        initialDebt,
-        currency,
+        address: address.trim(),
+        notes: notes.trim(),
+        openingBalanceSYP: cleanSYP,
+        openingBalanceUSD: cleanUSD,
+        initialDebtSYP: cleanSYP,
+        initialDebtUSD: cleanUSD,
+        initialDebt: cleanUSD > 0 && cleanSYP === 0 ? cleanUSD : cleanSYP,
+        currency: cleanUSD > 0 && cleanSYP === 0 ? 'USD' : 'SYP',
       });
     } else {
       onAddSupplier({
         name: name.trim(),
-        company: company.trim(),
+        company: '',
         phone: phone.trim(),
-        initialDebt,
-        currency,
+        address: address.trim(),
+        notes: notes.trim(),
+        openingBalanceSYP: cleanSYP,
+        openingBalanceUSD: cleanUSD,
+        initialDebtSYP: cleanSYP,
+        initialDebtUSD: cleanUSD,
+        initialDebt: cleanUSD > 0 && cleanSYP === 0 ? cleanUSD : cleanSYP,
+        currency: cleanUSD > 0 && cleanSYP === 0 ? 'USD' : 'SYP',
       });
     }
 
@@ -146,32 +198,103 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
   };
 
   const handleOpenTx = (supplierId?: string, type: 'purchase' | 'payment' = 'payment') => {
-    if (supplierId) setTxSupplierId(supplierId);
+    const targetId = supplierId || txSupplierId || suppliers[0]?.id || '';
+    setTxSupplierId(targetId);
     setTxType(type);
+    setTxPaidSYP(0);
+    setTxPaidUSD(0);
+    setTxPaymentMethod('cash');
     setTxAmount(0);
     setTxCurrency(settings.baseCurrency);
     setTxNotes('');
     setIsTxModalOpen(true);
   };
 
+  const handleOpenSettlement = (supplierId?: string) => {
+    const targetId = supplierId || suppliers[0]?.id || '';
+    setSettlementSupplierId(targetId);
+    setSettlementFromCurrency('SYP');
+    setSettlementFromAmount(0);
+    setSettlementRate(rate);
+    setSettlementNotes('');
+    setIsSettlementModalOpen(true);
+  };
+
   const handleSaveTx = (e: React.FormEvent) => {
     e.preventDefault();
-    if (txAmount <= 0) return;
-
     const supp = suppliers.find((s) => s.id === txSupplierId);
     if (!supp) return;
+
+    if (txType === 'payment') {
+      const syp = Math.max(0, Number(txPaidSYP || 0));
+      const usd = Math.max(0, Number(txPaidUSD || 0));
+      if (syp <= 0 && usd <= 0) return;
+
+      if (onAddDualPayment) {
+        onAddDualPayment({
+          supplierId: supp.id,
+          supplierName: supp.name,
+          amountSYP: syp,
+          amountUSD: usd,
+          date: new Date().toISOString(),
+          paymentMethod: txPaymentMethod,
+          exchangeRate: rate,
+          notes: txNotes.trim(),
+        });
+      } else {
+        LocalDatabase.addSupplierDualPayment({
+          supplierId: supp.id,
+          supplierName: supp.name,
+          amountSYP: syp,
+          amountUSD: usd,
+          date: new Date().toISOString(),
+          paymentMethod: txPaymentMethod,
+          exchangeRate: rate,
+          notes: txNotes.trim(),
+        });
+      }
+      setIsTxModalOpen(false);
+      return;
+    }
+
+    if (txAmount <= 0) return;
 
     onAddTransaction({
       supplierId: supp.id,
       supplierName: supp.name,
-      type: txType,
+      type: 'purchase',
       amount: txAmount,
       currency: txCurrency,
       date: new Date().toISOString(),
+      exchangeRate: rate,
       notes: txNotes.trim(),
     });
 
     setIsTxModalOpen(false);
+  };
+
+  const handleSaveSettlement = (e: React.FormEvent) => {
+    e.preventDefault();
+    const supp = suppliers.find((s) => s.id === settlementSupplierId);
+    if (!supp || settlementFromAmount <= 0 || settlementRate <= 0) return;
+
+    const payload = {
+      supplierId: supp.id,
+      supplierName: supp.name,
+      fromCurrency: settlementFromCurrency,
+      fromAmount: settlementFromAmount,
+      exchangeRate: settlementRate,
+      date: new Date().toISOString(),
+      notes: settlementNotes.trim(),
+    };
+
+    if (onAddCurrencySettlement) {
+      onAddCurrencySettlement(payload);
+    } else {
+      LocalDatabase.addSupplierCurrencySettlement(payload);
+    }
+
+    setIsSettlementModalOpen(false);
   };
 
   const handleOpenEditTx = (tx: SupplierTransaction) => {
@@ -227,11 +350,17 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
         .replace(/[أإآ]/g, 'ا')
         .replace(/ة/g, 'ه')
         .replace(/ى/g, 'ي');
-      return sName.includes(clean) || sComp.includes(clean);
+      const sAddr = (s.address || '')
+        .toLowerCase()
+        .replace(/[أإآ]/g, 'ا')
+        .replace(/ة/g, 'ه')
+        .replace(/ى/g, 'ي');
+      const sPhone = (s.phone || '').toLowerCase();
+      return sName.includes(clean) || sComp.includes(clean) || sAddr.includes(clean) || sPhone.includes(clean);
     });
   }, [suppliers, searchQuery]);
 
-  // Total Supplier Debt across all suppliers in USD and original currencies (Requirement 2 & 7)
+  // Total Supplier Debt across all suppliers in independent SYP & USD (and informational valuation)
   const { totalDebtUSD, totalDebtSYP, totalEquivalentUSD } = useMemo(() => {
     let usdSum = 0;
     let sypSum = 0;
@@ -246,14 +375,14 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
       totalDebtSYP: sypSum,
       totalEquivalentUSD: Number(equivUSD.toFixed(2)),
     };
-  }, [suppliers, rate]);
+  }, [suppliers, transactions, purchaseInvoices, rate]);
 
   return (
     <div className="space-y-4 pb-20">
       {/* Top Banner & Header */}
       <ViewHeader
         title="الموردون والشركات الغذائية"
-        subtitle="تسجيل مستحقات الموردين، سداد الدفعات، ومتابعة المدفوع والمتبقي مع التاريخ والوقت."
+        subtitle="إدارة حسابات الموردين بالليرة السورية والدولار بشكل مستقل، سداد الدفعات، وكشوفات الحساب التفصيلية."
         icon={Truck}
         actionButton={{
           label: 'إضافة مورد',
@@ -272,26 +401,30 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
         }
       />
 
-      {/* Total Debts Card - Clearly Presented in USD (Requirement 2) */}
+      {/* Total Debts Card - Both Currencies Independent */}
       <div className="bg-amber-50/80 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/40 p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs font-display">
         <div>
           <span className="text-xs font-bold text-amber-900 dark:text-amber-300 block">
-            إجمالي ديون الموردين (المستحقة علينا بالدولار والليرة):
+            إجمالي الديون المستحقة للموردين (كل عملة مستقلة):
           </span>
-          <div className="flex flex-wrap items-baseline gap-2 mt-1">
-            <span className="text-2xl font-black font-mono text-red-600 dark:text-red-400">
-              ${totalEquivalentUSD.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} USD
-            </span>
-            <span className="text-xs text-slate-500 font-normal">
-              (يعادل: {Math.round(totalEquivalentUSD * rate).toLocaleString('en-US')} ل.س)
-            </span>
-          </div>
-          {(totalDebtUSD !== 0 || totalDebtSYP !== 0) && (
-            <div className="text-xs text-slate-600 dark:text-slate-400 mt-1 font-mono">
-              أصل الحركات: {totalDebtUSD !== 0 ? `$${totalDebtUSD.toLocaleString('en-US')} دولار ` : ''}
-              {totalDebtSYP !== 0 ? `+ ${totalDebtSYP.toLocaleString('en-US')} ل.س` : ''}
+          <div className="flex flex-wrap items-center gap-4 mt-1.5">
+            <div>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 block">بالليرة السورية:</span>
+              <span className={`text-lg font-black font-mono ${totalDebtSYP > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                {totalDebtSYP.toLocaleString('en-US')} ل.س
+              </span>
             </div>
-          )}
+            <div className="h-8 w-px bg-amber-200 dark:bg-amber-800 hidden sm:block" />
+            <div>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 block">بالدولار الأمريكي:</span>
+              <span className={`text-lg font-black font-mono ${totalDebtUSD > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                ${totalDebtUSD.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
+              </span>
+            </div>
+          </div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-mono">
+            المعادل التقييمي بسعر اليوم (${totalEquivalentUSD.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} USD) — دون دمج أو تحويل أصل الدين
+          </div>
         </div>
         <div className="flex items-center gap-2 self-start sm:self-auto">
           <span className="text-xs text-amber-800 dark:text-amber-400 font-bold bg-white/80 dark:bg-slate-900/80 px-3 py-1.5 rounded-xl border border-amber-200/50 dark:border-amber-900/30">
@@ -339,7 +472,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
           type="text"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="البحث باسم المورد أو الشركة..."
+          placeholder="البحث باسم المورد أو الهاتف أو العنوان..."
           className="w-full h-12 pr-11 pl-4 rounded-2xl bg-white dark:bg-[#153243]/50 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-[#FFAA47] focus:border-[#FFAA47] shadow-xs font-display transition"
         />
       </div>
@@ -348,7 +481,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {filteredSuppliers.map((supp) => {
           const dualBalance = LocalDatabase.getSupplierDualBalance(supp.id);
-          const hasDebt = dualBalance.syp > 0 || dualBalance.usd > 0;
+          const isZeroBoth = Math.abs(dualBalance.syp) < 0.01 && Math.abs(dualBalance.usd) < 0.01;
 
           return (
             <div
@@ -395,47 +528,47 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                       <span dir="ltr">{supp.phone}</span>
                     </div>
                   )}
+                  {supp.address && (
+                    <div className="flex items-center gap-1.5">
+                      <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                      <span>{supp.address}</span>
+                    </div>
+                  )}
                   {supp.notes && (
                     <p className="text-[11px] text-slate-400 italic">ملاحظة: {supp.notes}</p>
                   )}
                 </div>
               </div>
 
-              {/* Balance & Actions */}
-              <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                {(() => {
-                  const balanceUSD = Number((dualBalance.usd + (rate > 0 ? dualBalance.syp / rate : 0)).toFixed(2));
-                  return (
-                    <div>
-                      <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 block mb-0.5">
-                        رصيد المورد الحالي بالدولار:
-                      </span>
-                      <div className="space-y-0.5">
-                        {balanceUSD > 0 ? (
-                          <div className="text-sm font-black font-mono text-red-600 dark:text-red-400">
-                            ${balanceUSD.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} USD
-                          </div>
-                        ) : balanceUSD < 0 ? (
-                          <div className="text-xs font-black font-mono text-emerald-600 dark:text-emerald-400">
-                            رصيد دائن لصالحنا: ${Math.abs(balanceUSD).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} USD
-                          </div>
-                        ) : (
-                          <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
-                            حسابه خالص مسدد ✓
-                          </span>
-                        )}
-                        {(dualBalance.syp !== 0 || dualBalance.usd !== 0) && (
-                          <div className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">
-                            أصل الحركات: {dualBalance.usd !== 0 ? `$${dualBalance.usd.toLocaleString('en-US')} ` : ''}
-                            {dualBalance.syp !== 0 ? `${dualBalance.syp.toLocaleString('en-US')} ل.س` : ''}
-                          </div>
-                        )}
+              {/* Independent Dual-Currency Balance & Actions */}
+              <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 block mb-1">
+                    الرصيد المستحق للمورد:
+                  </span>
+                  {isZeroBoth ? (
+                    <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                      حسابه خالص مسدد ✓
+                    </span>
+                  ) : (
+                    <div className="space-y-0.5 font-mono">
+                      <div className={`text-sm font-black ${
+                        dualBalance.syp > 0 ? 'text-red-600 dark:text-red-400' : dualBalance.syp < 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500'
+                      }`}>
+                        {dualBalance.syp < 0 ? 'رصيد دائن: ' : ''}
+                        {Math.abs(dualBalance.syp).toLocaleString('en-US')} ل.س
+                      </div>
+                      <div className={`text-sm font-black ${
+                        dualBalance.usd > 0 ? 'text-red-600 dark:text-red-400' : dualBalance.usd < 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500'
+                      }`}>
+                        {dualBalance.usd < 0 ? 'رصيد دائن: ' : ''}
+                        ${Math.abs(dualBalance.usd).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
                       </div>
                     </div>
-                  );
-                })()}
+                  )}
+                </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => handleOpenTx(supp.id, 'payment')}
@@ -449,7 +582,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                     className="px-2.5 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 font-bold rounded-lg text-xs transition flex items-center gap-1 cursor-pointer"
                   >
                     <History className="w-3.5 h-3.5" />
-                    <span>كشف الحساب</span>
+                    <span>حساب المورد</span>
                   </button>
                 </div>
               </div>
@@ -514,13 +647,23 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                         <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold ${
                           tx.type === 'payment'
                             ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                            : tx.type === 'currency_settlement'
+                            ? 'bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300'
                             : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
                         }`}>
-                          {tx.type === 'payment' ? 'سداد دفعة' : 'مشتريات'}
+                          {tx.type === 'payment'
+                            ? 'سداد دفعة'
+                            : tx.type === 'currency_settlement'
+                            ? 'تسوية بين العملتين'
+                            : 'مشتريات'}
                         </span>
                       </td>
                       <td className="p-3 text-center font-bold text-slate-900 dark:text-slate-100">
-                        {tx.currency === 'USD' ? `$${tx.amount.toLocaleString('en-US')}` : `${tx.amount.toLocaleString('en-US')} ل.س`}
+                        {tx.type === 'currency_settlement' && tx.settlementDetails
+                          ? `${tx.settlementDetails.fromAmount.toLocaleString('en-US')} ${tx.settlementDetails.fromCurrency} ← ${tx.settlementDetails.toAmount.toLocaleString('en-US')} ${tx.settlementDetails.toCurrency}`
+                          : tx.currency === 'USD'
+                          ? `$${tx.amount.toLocaleString('en-US')}`
+                          : `${tx.amount.toLocaleString('en-US')} ل.س`}
                       </td>
                       <td className="p-3 text-center text-slate-500 font-sans">
                         1$ = {(tx.exchangeRate || rate).toLocaleString('en-US')}
@@ -530,15 +673,17 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                       </td>
                       <td className="p-3 text-center whitespace-nowrap font-sans">
                         <div className="flex items-center justify-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenEditTx(tx)}
-                            className="flex items-center gap-1 px-2.5 py-1 bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/50 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 font-bold rounded-lg transition text-xs cursor-pointer"
-                            title="تعديل الدفعة"
-                          >
-                            <Edit2 className="w-3.5 h-3.5" />
-                            <span>تعديل</span>
-                          </button>
+                          {tx.type !== 'currency_settlement' && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditTx(tx)}
+                              className="flex items-center gap-1 px-2.5 py-1 bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/50 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 font-bold rounded-lg transition text-xs cursor-pointer"
+                              title="تعديل الدفعة"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                              <span>تعديل</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => setDeleteTxTarget(tx)}
@@ -558,90 +703,112 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
         </div>
       )}
 
-      {/* Add / Edit Supplier Modal */}
+      {/* Add / Edit Supplier Modal (Requirements 1, 2, 3) */}
       <Modal
         isOpen={isAddSupplierOpen}
         onClose={() => setIsAddSupplierOpen(false)}
         title={editingSupplier ? 'تعديل بيانات المورد' : 'إضافة مورد جديد'}
-        subtitle="تسجيل اسم المورد، الشركة، ورصيد الدين الأولي"
+        subtitle="بيانات المورد والرصيد الافتتاحي المستحق بالليرة السورية والدولار"
       >
         <form onSubmit={handleSaveSupplier} className="space-y-4">
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
-              اسم المورد / المسؤول *
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              اسم المورد *
             </label>
             <input
               type="text"
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="مثال: مؤسسة الفيحاء للتجارة، شركة الخير..."
-              className="w-full h-11 px-3 bg-white border border-slate-300 rounded-lg text-sm font-semibold text-slate-900"
+              placeholder="مثال: حورية، مؤسسة الفيحاء للتجارة..."
+              className="w-full h-11 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-sm font-semibold text-slate-900 dark:text-white"
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
-              اسم الشركة أو المعمل
-            </label>
-            <input
-              type="text"
-              value={company}
-              onChange={(e) => setCompany(e.target.value)}
-              placeholder="مثال: شركة الزيوت والسمون..."
-              className="w-full h-11 px-3 bg-white border border-slate-300 rounded-lg text-sm font-semibold text-slate-900"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
-              رقم الهاتف
-            </label>
-            <input
-              type="tel"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="09..."
-              className="w-full h-11 px-3 bg-white border border-slate-300 rounded-lg text-sm"
-              dir="ltr"
-            />
-          </div>
-
-          <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
-            <div className="flex justify-between items-center">
-              <label className="text-xs font-bold text-slate-700">
-                المبلغ المستحق الأولي للمورد:
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                رقم الهاتف (اختياري)
               </label>
-              <div className="flex bg-slate-200 p-0.5 rounded text-xs font-bold">
-                <button
-                  type="button"
-                  onClick={() => setCurrency('USD')}
-                  className={`px-2 py-0.5 rounded ${currency === 'USD' ? 'bg-emerald-600 text-white' : ''}`}
-                >
-                  $ دولار
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCurrency('SYP')}
-                  className={`px-2 py-0.5 rounded ${currency === 'SYP' ? 'bg-blue-600 text-white' : ''}`}
-                >
-                  ل.س
-                </button>
-              </div>
+              <input
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="09..."
+                className="w-full h-11 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-white"
+                dir="ltr"
+              />
             </div>
 
-            <NumberInput
-              value={initialDebt}
-              onChange={(v) => setInitialDebt(Math.max(0, v))}
-              min={0}
-              step={currency === 'USD' ? 5 : 50000}
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                العنوان (اختياري)
+              </label>
+              <input
+                type="text"
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                placeholder="المدينة، المنطقة، السوق..."
+                className="w-full h-11 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-white"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              ملاحظات (اختياري)
+            </label>
+            <textarea
+              rows={2}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="أي ملاحظات إضافية عن المورد أو شروط التعامل..."
+              className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-white"
             />
+          </div>
+
+          {/* Dual Independent Opening Balance Section */}
+          <div className="p-3.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl space-y-3">
+            <div>
+              <span className="text-xs font-black text-slate-800 dark:text-slate-100 block">
+                الرصيد الافتتاحي المستحق للمورد
+              </span>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-0.5">
+                يمكن إدخال الدين بالليرة السورية أو بالدولار أو بالعملتين معاً أو صفر — يُحفظ كل رصيد بشكل مستقل دون تحويل.
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  الدين بالليرة السورية (ل.س)
+                </label>
+                <NumberInput
+                  value={openingBalanceSYP}
+                  onChange={(v) => setOpeningBalanceSYP(Math.max(0, v))}
+                  min={0}
+                  step={50000}
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  الدين بالدولار الأمريكي ($)
+                </label>
+                <NumberInput
+                  value={openingBalanceUSD}
+                  onChange={(v) => setOpeningBalanceUSD(Math.max(0, v))}
+                  min={0}
+                  step={5}
+                />
+              </div>
+            </div>
           </div>
 
           <div className="pt-2">
             <button
               type="submit"
-              className="w-full py-3 bg-amber-600 hover:bg-amber-700 text-white font-black rounded-xl shadow-md transition active:scale-95 text-base"
+              className="w-full py-3 bg-amber-600 hover:bg-amber-700 text-white font-black rounded-xl shadow-md transition active:scale-95 text-base cursor-pointer"
             >
               {editingSupplier ? 'حفظ التعديلات' : 'إضافة المورد'}
             </button>
@@ -649,49 +816,69 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
         </form>
       </Modal>
 
-      {/* Supplier Transaction Modal (Payment or Purchase) */}
+      {/* Supplier Transaction Modal (Dual-Currency Payment or Manual Purchase) */}
       <Modal
         isOpen={isTxModalOpen}
         onClose={() => setIsTxModalOpen(false)}
-        title="حركة حساب مورد"
-        subtitle="تسجيل دفعة سداد أو فاتورة مشتريات من المورد"
+        title="تسديد دفعة أو حركة مورد"
+        subtitle="الدفع بالليرة السورية أو الدولار أو بالعملتين معاً بدون تحويل تلقائي"
       >
         <form onSubmit={handleSaveTx} className="space-y-4">
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
               اختر المورد *
             </label>
             <select
               value={txSupplierId}
               onChange={(e) => setTxSupplierId(e.target.value)}
               required
-              className="w-full h-11 px-3 bg-white border border-slate-300 rounded-lg text-sm font-bold text-slate-900"
+              className="w-full h-11 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-sm font-bold text-slate-900 dark:text-white"
             >
               {suppliers.map((s) => {
-                const valUSD = LocalDatabase.getSupplierUSDValuation(s.id, rate);
-                const abs = Math.abs(valUSD).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-                const label = valUSD > 0.009 ? `مطلوب له: ${abs} $` : valUSD < -0.009 ? `رصيد دائن لنا: ${abs} $` : `مسدد: 0.00 $`;
+                const dual = LocalDatabase.getSupplierDualBalance(s.id);
                 return (
                   <option key={s.id} value={s.id}>
-                    {s.name} ({s.company || 'بدون شركة'}) - {label}
+                    {s.name} — {dual.syp.toLocaleString('en-US')} ل.س | ${dual.usd.toLocaleString('en-US')}
                   </option>
                 );
               })}
             </select>
           </div>
 
+          {(() => {
+            const selectedDual = txSupplierId
+              ? LocalDatabase.getSupplierDualBalance(txSupplierId)
+              : { syp: 0, usd: 0 };
+            return (
+              <div className="grid grid-cols-2 gap-2 p-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl text-center">
+                <div>
+                  <span className="text-[10px] text-slate-500 block">الرصيد المستحق بالليرة</span>
+                  <span className="text-sm font-black font-mono text-red-600 dark:text-red-400">
+                    {selectedDual.syp.toLocaleString('en-US')} ل.س
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 block">الرصيد المستحق بالدولار</span>
+                  <span className="text-sm font-black font-mono text-red-600 dark:text-red-400">
+                    ${selectedDual.usd.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
+
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
               نوع الحركة *
             </label>
-            <div className="grid grid-cols-2 gap-2 h-11 bg-slate-100 p-1 rounded-lg">
+            <div className="grid grid-cols-2 gap-2 h-11 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg">
               <button
                 type="button"
                 onClick={() => setTxType('payment')}
-                className={`rounded-md text-xs font-bold transition flex items-center justify-center gap-1 ${
+                className={`rounded-md text-xs font-bold transition flex items-center justify-center gap-1 cursor-pointer ${
                   txType === 'payment'
                     ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
                 }`}
               >
                 <ArrowUpRight className="w-4 h-4" />
@@ -700,60 +887,123 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
               <button
                 type="button"
                 onClick={() => setTxType('purchase')}
-                className={`rounded-md text-xs font-bold transition flex items-center justify-center gap-1 ${
+                className={`rounded-md text-xs font-bold transition flex items-center justify-center gap-1 cursor-pointer ${
                   txType === 'purchase'
                     ? 'bg-amber-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
                 }`}
               >
                 <ArrowDownLeft className="w-4 h-4" />
-                <span>مشتريات بضاعة (زيادة دين)</span>
+                <span>مشتريات يدوية (زيادة دين)</span>
               </button>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                المبلغ *
-              </label>
-              <NumberInput
-                value={txAmount}
-                onChange={(v) => setTxAmount(Math.max(0, v))}
-                min={0}
-                step={txCurrency === 'USD' ? 5 : 50000}
-              />
-            </div>
+          {txType === 'payment' ? (
+            <div className="space-y-3">
+              <div className="p-3 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/50 rounded-xl space-y-3">
+                <span className="text-xs font-bold text-emerald-900 dark:text-emerald-200 block">
+                  إدخال مبالغ الدفع (بالليرة أو الدولار أو العملتين معاً):
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      المدفوع بالليرة السورية (ل.س)
+                    </label>
+                    <NumberInput
+                      value={txPaidSYP}
+                      onChange={(v) => setTxPaidSYP(Math.max(0, v))}
+                      min={0}
+                      step={50000}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      المدفوع بالدولار الأمريكي ($)
+                    </label>
+                    <NumberInput
+                      value={txPaidUSD}
+                      onChange={(v) => setTxPaidUSD(Math.max(0, v))}
+                      min={0}
+                      step={5}
+                    />
+                  </div>
+                </div>
+                <p className="text-[10px] text-emerald-800 dark:text-emerald-300">
+                  تُخصم دفعة الليرة من دين الليرة فقط ودفعة الدولار من دين الدولار فقط بدون تحويل تلقائي.
+                </p>
+              </div>
 
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                العملة
-              </label>
-              <div className="flex h-11 bg-slate-100 p-1 rounded-lg">
-                <button
-                  type="button"
-                  onClick={() => setTxCurrency('USD')}
-                  className={`flex-1 rounded text-xs font-bold ${
-                    txCurrency === 'USD' ? 'bg-emerald-600 text-white' : 'text-slate-600'
-                  }`}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  طريقة السداد
+                </label>
+                <select
+                  value={txPaymentMethod}
+                  onChange={(e) => setTxPaymentMethod(e.target.value as 'cash' | 'transfer')}
+                  className="w-full h-10 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-900 dark:text-white"
                 >
-                  $ دولار
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTxCurrency('SYP')}
-                  className={`flex-1 rounded text-xs font-bold ${
-                    txCurrency === 'SYP' ? 'bg-blue-600 text-white' : 'text-slate-600'
-                  }`}
-                >
-                  ل.س
-                </button>
+                  <option value="cash">نقداً من الصندوق (كاش)</option>
+                  <option value="transfer">حوالة / صرافة</option>
+                </select>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsTxModalOpen(false);
+                  handleOpenSettlement(txSupplierId);
+                }}
+                className="w-full py-2 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5" />
+                <span>تسوية / تحويل دين بين العملتين (عملية مستقلة)</span>
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  المبلغ *
+                </label>
+                <NumberInput
+                  value={txAmount}
+                  onChange={(v) => setTxAmount(Math.max(0, v))}
+                  min={0}
+                  step={txCurrency === 'USD' ? 5 : 50000}
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  العملة
+                </label>
+                <div className="flex h-11 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => setTxCurrency('USD')}
+                    className={`flex-1 rounded text-xs font-bold cursor-pointer ${
+                      txCurrency === 'USD' ? 'bg-emerald-600 text-white' : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    $ دولار
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTxCurrency('SYP')}
+                    className={`flex-1 rounded text-xs font-bold cursor-pointer ${
+                      txCurrency === 'SYP' ? 'bg-blue-600 text-white' : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    ل.س
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
+          )}
 
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
               ملاحظات أو رقم السند
             </label>
             <input
@@ -761,152 +1011,172 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
               value={txNotes}
               onChange={(e) => setTxNotes(e.target.value)}
               placeholder="مثال: تسليم كاش للمندوب، حوالة صرافة..."
-              className="w-full h-10 px-3 bg-white border border-slate-300 rounded-lg text-xs"
+              className="w-full h-10 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white"
             />
           </div>
 
           <div className="pt-2">
             <button
               type="submit"
-              disabled={txAmount <= 0}
-              className="w-full py-3 bg-amber-600 hover:bg-amber-700 text-white font-black rounded-xl shadow-md transition active:scale-95 text-base disabled:opacity-50"
+              disabled={txType === 'payment' ? txPaidSYP <= 0 && txPaidUSD <= 0 : txAmount <= 0}
+              className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl shadow-md transition active:scale-95 text-base disabled:opacity-50 cursor-pointer"
             >
-              تثبيت العملية
+              {txType === 'payment' ? 'تثبيت الدفعة' : 'تثبيت العملية'}
             </button>
           </div>
         </form>
       </Modal>
 
-      {/* Supplier Statement Ledger Modal (Requirements 7 & 8) */}
+      {/* Independent Currency Settlement Modal (Requirement 5) */}
+      <Modal
+        isOpen={isSettlementModalOpen}
+        onClose={() => setIsSettlementModalOpen(false)}
+        title="تسوية مستقلة بين العملتين"
+        subtitle="تحويل دين المورد بين الليرة السورية والدولار بسعر صرف واضح وتفاصيل مسجلة"
+      >
+        <form onSubmit={handleSaveSettlement} className="space-y-4">
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              اختر المورد *
+            </label>
+            <select
+              value={settlementSupplierId}
+              onChange={(e) => setSettlementSupplierId(e.target.value)}
+              required
+              className="w-full h-11 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-sm font-bold text-slate-900 dark:text-white"
+            >
+              {suppliers.map((s) => {
+                const dual = LocalDatabase.getSupplierDualBalance(s.id);
+                return (
+                  <option key={s.id} value={s.id}>
+                    {s.name} — {dual.syp.toLocaleString('en-US')} ل.س | ${dual.usd.toLocaleString('en-US')}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              اتجاه التسوية
+            </label>
+            <div className="grid grid-cols-2 gap-2 h-11 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg">
+              <button
+                type="button"
+                onClick={() => setSettlementFromCurrency('SYP')}
+                className={`rounded-md text-xs font-bold transition cursor-pointer ${
+                  settlementFromCurrency === 'SYP'
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                من ل.س إلى $ دولار
+              </button>
+              <button
+                type="button"
+                onClick={() => setSettlementFromCurrency('USD')}
+                className={`rounded-md text-xs font-bold transition cursor-pointer ${
+                  settlementFromCurrency === 'USD'
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                من $ دولار إلى ل.س
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                المبلغ المحوّل ({settlementFromCurrency === 'SYP' ? 'ل.س' : 'USD'}) *
+              </label>
+              <NumberInput
+                value={settlementFromAmount}
+                onChange={(v) => setSettlementFromAmount(Math.max(0, v))}
+                min={0}
+                step={settlementFromCurrency === 'SYP' ? 50000 : 10}
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                سعر الصرف المعتمد (1$ = ل.س) *
+              </label>
+              <NumberInput
+                value={settlementRate}
+                onChange={(v) => setSettlementRate(Math.max(1, v))}
+                min={1}
+                step={100}
+              />
+            </div>
+          </div>
+
+          {settlementFromAmount > 0 && settlementRate > 0 && (
+            <div className="p-3 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-xl text-xs space-y-1">
+              <span className="font-bold text-indigo-900 dark:text-indigo-200 block">
+                معاينة أثر التسوية:
+              </span>
+              <div className="font-mono text-indigo-700 dark:text-indigo-300 font-bold">
+                {settlementFromCurrency === 'SYP'
+                  ? `خصم ${settlementFromAmount.toLocaleString('en-US')} ل.س ← إضافة $${(settlementFromAmount / settlementRate).toFixed(2)} إلى دين الدولار`
+                  : `خصم $${settlementFromAmount.toLocaleString('en-US')} ← إضافة ${Math.round(settlementFromAmount * settlementRate).toLocaleString('en-US')} ل.س إلى دين الليرة`}
+              </div>
+              <span className="text-[10px] text-slate-500 dark:text-slate-400 block">
+                لا تؤثر هذه التسوية على رصيد الصندوق النقدي بل تنقل الرصيد بين عملتَي دين المورد فقط.
+              </span>
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              ملاحظات الاتفاق والتسوية
+            </label>
+            <input
+              type="text"
+              value={settlementNotes}
+              onChange={(e) => setSettlementNotes(e.target.value)}
+              placeholder="مثال: تسوية بالاتفاق مع المورد..."
+              className="w-full h-10 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={settlementFromAmount <= 0 || settlementRate <= 0}
+            className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-xl shadow-md transition active:scale-95 text-sm disabled:opacity-50 cursor-pointer"
+          >
+            تثبيت عملية التسوية
+          </button>
+        </form>
+      </Modal>
+
+      {/* Supplier Account & Statement Modal (Requirements 4 & 6) */}
       {statementSupplier && (() => {
-        const suppInvoices = purchaseInvoices.filter((p) => p.supplierId === statementSupplier.id);
-        const suppTxs = transactions.filter((t) => t.supplierId === statementSupplier.id);
-
-        // Initial debt in USD
-        const initialUSD = statementSupplier.initialDebtUSD ?? (statementSupplier.currency === 'USD' ? statementSupplier.initialDebt || 0 : (statementSupplier.initialDebt || 0) / rate);
-
-        // Build all historical events
-        interface StatementEvent {
-          id: string;
-          date: string;
-          invoiceNumber: string;
-          purchaseText: string;
-          paidSYP: number;
-          paidUSD: number;
-          creditUSD: number;
-          debtUSD: number;
-          exchangeRate: number;
-          impactUSD: number;
-          balanceAfterUSD: number;
-          notes?: string;
-        }
-
-        const events: StatementEvent[] = [];
-
-        // 1. Initial balance event
-        if (initialUSD !== 0) {
-          events.push({
-            id: 'init_bal',
-            date: statementSupplier.createdAt || '2026-01-01T00:00:00',
-            invoiceNumber: 'رصيد افتتاحي أولي',
-            purchaseText: statementSupplier.currency === 'USD' ? `$${statementSupplier.initialDebt || 0}` : `${(statementSupplier.initialDebt || 0).toLocaleString('en-US')} ل.س`,
-            paidSYP: 0,
-            paidUSD: 0,
-            creditUSD: 0,
-            debtUSD: initialUSD,
-            exchangeRate: rate,
-            impactUSD: initialUSD,
-            balanceAfterUSD: 0,
-            notes: 'الرصيد المسجل عند إنشاء بطاقة المورد',
-          });
-        }
-
-        // 2. Purchase Invoices
-        for (const inv of suppInvoices) {
-          const invRate = inv.invoiceExchangeRate || rate;
-          const purchaseUSD = inv.totalUSD || 0;
-          const purchaseSYP = inv.totalSYP || (inv.currency === 'SYP' ? inv.finalTotal : 0);
-          const pText = purchaseUSD > 0 && purchaseSYP > 0
-            ? `$${purchaseUSD.toLocaleString('en-US')} + ${purchaseSYP.toLocaleString('en-US')} ل.س`
-            : purchaseUSD > 0
-            ? `$${purchaseUSD.toLocaleString('en-US')}`
-            : purchaseSYP > 0
-            ? `${purchaseSYP.toLocaleString('en-US')} ل.س`
-            : `$${(inv.finalTotal || 0).toLocaleString('en-US')}`;
-
-          const dUSD = inv.remainingDebtUSD !== undefined ? inv.remainingDebtUSD : (inv.remainingDebt ?? 0);
-          const cUSD = inv.supplierCreditUSD ?? 0;
-          const netImpact = dUSD - cUSD;
-
-          events.push({
-            id: inv.id,
-            date: inv.date,
-            invoiceNumber: inv.invoiceNumber,
-            purchaseText: pText,
-            paidSYP: inv.paidSYP || 0,
-            paidUSD: inv.paidUSD || 0,
-            creditUSD: cUSD,
-            debtUSD: dUSD,
-            exchangeRate: invRate,
-            impactUSD: netImpact,
-            balanceAfterUSD: 0,
-            notes: inv.notes,
-          });
-        }
-
-        // 3. Manual ledger transactions
-        for (const tx of suppTxs) {
-          const txRate = tx.exchangeRate || rate;
-          const isPayment = tx.type === 'payment';
-          const amtUSD = tx.currency === 'USD' ? tx.amount : tx.amount / txRate;
-          const netImpact = isPayment ? -amtUSD : amtUSD;
-
-          events.push({
-            id: tx.id,
-            date: tx.date,
-            invoiceNumber: isPayment ? 'سداد دفعة نقدية' : 'مشتريات يدوية',
-            purchaseText: !isPayment ? `${tx.amount.toLocaleString('en-US')} ${tx.currency}` : '-',
-            paidSYP: isPayment && tx.currency === 'SYP' ? tx.amount : 0,
-            paidUSD: isPayment && tx.currency === 'USD' ? tx.amount : 0,
-            creditUSD: 0,
-            debtUSD: !isPayment ? amtUSD : 0,
-            exchangeRate: txRate,
-            impactUSD: netImpact,
-            balanceAfterUSD: 0,
-            notes: tx.notes,
-          });
-        }
-
-        // Sort events chronologically
-        events.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
-
-        // Calculate running balance after each transaction (Requirement 7 & 8)
-        let runningBal = 0;
-        for (const ev of events) {
-          runningBal = Number((runningBal + ev.impactUSD).toFixed(2));
-          ev.balanceAfterUSD = runningBal;
-        }
-
-        // Apply date range filter
-        const filteredEvents = events.filter((ev) => {
-          if (statementStartDate && ev.date < statementStartDate) return false;
-          if (statementEndDate && ev.date > statementEndDate + 'T23:59:59') return false;
-          return true;
-        });
-
-        const currentFinalBalanceUSD = runningBal;
+        const statement = LocalDatabase.getSupplierStatement(
+          statementSupplier.id,
+          statementStartDate || undefined,
+          statementEndDate || undefined
+        );
+        if (!statement) return null;
 
         const handleExportPdf = async () => {
           setIsExportingPdf(true);
           setPdfExportMsg(null);
           try {
             const res = await exportSupplierStatementPdf(
-              statementSupplier,
-              filteredEvents,
-              currentFinalBalanceUSD,
+              statement.supplier,
+              statement.rows,
+              statement.currentBalanceUSD,
               settings,
               statementStartDate || undefined,
-              statementEndDate || undefined
+              statementEndDate || undefined,
+              statement.currentBalanceSYP,
+              {
+                totalInvoicesCount: statement.totalInvoicesCount,
+                totalPaymentsSYP: statement.totalPaymentsSYP,
+                totalPaymentsUSD: statement.totalPaymentsUSD,
+              }
             );
             if (res.success) {
               setPdfExportMsg('تم تصدير كشف الحساب إلى PDF بنجاح ✓');
@@ -915,7 +1185,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
               setPdfExportMsg(res.error || 'حدث خطأ أثناء التصدير');
               setTimeout(() => setPdfExportMsg(null), 4000);
             }
-          } catch (e: any) {
+          } catch (e: unknown) {
             console.error(e);
             setPdfExportMsg('تعذر تصدير كشف الحساب');
             setTimeout(() => setPdfExportMsg(null), 4000);
@@ -928,12 +1198,11 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
           <Modal
             isOpen={!!statementSupplier}
             onClose={() => setStatementSupplier(null)}
-            title={`كشف حساب المورد: ${statementSupplier.name}`}
-            subtitle={`الرصيد النهائي المستحق: $${currentFinalBalanceUSD.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} USD`}
+            title={`حساب المورد: ${statement.supplier.name}`}
+            subtitle={`${statement.supplier.phone ? `هاتف: ${statement.supplier.phone}` : ''}${statement.supplier.address ? ` • ${statement.supplier.address}` : ''}`}
             maxWidth="2xl"
           >
             <div className="space-y-4">
-              {/* Top Alert */}
               {pdfExportMsg && (
                 <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs text-emerald-800 dark:text-emerald-300 font-bold flex items-center justify-center gap-1.5">
                   <CheckCircle2 className="w-4 h-4 text-emerald-500" />
@@ -941,8 +1210,73 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                 </div>
               )}
 
-              {/* Date Filter & PDF Export Bar (Requirement 8) */}
-              <div className="p-3.5 bg-slate-50 dark:bg-slate-800/80 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3 text-xs">
+              {/* Prominent Dual-Currency Balance Header (Requirement 4 Example) */}
+              <div className="p-4 bg-slate-900 text-white rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="text-lg font-black">{statement.supplier.name}</div>
+                  {statement.supplier.notes && (
+                    <div className="text-xs text-slate-300 mt-0.5">{statement.supplier.notes}</div>
+                  )}
+                </div>
+                <div className="sm:text-left">
+                  <span className="text-[11px] text-slate-300 block">الرصيد المستحق:</span>
+                  <div className="flex flex-wrap sm:flex-col gap-3 sm:gap-0.5 font-mono font-black">
+                    <span className={`text-lg ${statement.currentBalanceSYP > 0 ? 'text-amber-300' : 'text-emerald-300'}`}>
+                      {statement.currentBalanceSYP.toLocaleString('en-US')} ل.س
+                    </span>
+                    <span className={`text-lg ${statement.currentBalanceUSD > 0 ? 'text-amber-300' : 'text-emerald-300'}`}>
+                      ${statement.currentBalanceUSD.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* 5 Summary KPI Cards (Requirement 4) */}
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center text-xs">
+                <div className="p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
+                  <span className="text-[10px] text-slate-500 block mb-0.5">الرصيد المستحق (ل.س):</span>
+                  <span className={`text-sm font-black font-mono ${statement.currentBalanceSYP > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                    {statement.currentBalanceSYP.toLocaleString('en-US')} ل.س
+                  </span>
+                </div>
+
+                <div className="p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
+                  <span className="text-[10px] text-slate-500 block mb-0.5">الرصيد المستحق ($):</span>
+                  <span className={`text-sm font-black font-mono ${statement.currentBalanceUSD > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                    ${statement.currentBalanceUSD.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
+                  </span>
+                </div>
+
+                <div className="p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
+                  <span className="text-[10px] text-slate-500 block mb-0.5">إجمالي الفواتير:</span>
+                  <span className="text-sm font-black font-mono text-slate-800 dark:text-slate-200">
+                    {statement.totalInvoicesCount}
+                  </span>
+                  {(statement.totalInvoicesSYP > 0 || statement.totalInvoicesUSD > 0) && (
+                    <span className="text-[9px] text-slate-400 block font-mono">
+                      {statement.totalInvoicesUSD > 0 ? `$${statement.totalInvoicesUSD.toLocaleString('en-US')} ` : ''}
+                      {statement.totalInvoicesSYP > 0 ? `${statement.totalInvoicesSYP.toLocaleString('en-US')} ل.س` : ''}
+                    </span>
+                  )}
+                </div>
+
+                <div className="p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
+                  <span className="text-[10px] text-slate-500 block mb-0.5">إجمالي المدفوعات بالليرة:</span>
+                  <span className="text-sm font-black font-mono text-emerald-600 dark:text-emerald-400">
+                    {statement.totalPaymentsSYP.toLocaleString('en-US')} ل.س
+                  </span>
+                </div>
+
+                <div className="p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 col-span-2 sm:col-span-1">
+                  <span className="text-[10px] text-slate-500 block mb-0.5">إجمالي المدفوعات بالدولار:</span>
+                  <span className="text-sm font-black font-mono text-emerald-600 dark:text-emerald-400">
+                    ${statement.totalPaymentsUSD.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
+                  </span>
+                </div>
+              </div>
+
+              {/* Date Filter & PDF Export Bar */}
+              <div className="p-3 bg-slate-50 dark:bg-slate-800/80 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3 text-xs">
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="flex items-center gap-1.5">
                     <span className="font-bold text-slate-600 dark:text-slate-400">من تاريخ:</span>
@@ -969,7 +1303,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                         setStatementStartDate('');
                         setStatementEndDate('');
                       }}
-                      className="px-2 py-1 text-[11px] text-slate-500 hover:text-red-600 underline"
+                      className="px-2 py-1 text-[11px] text-slate-500 hover:text-red-600 underline cursor-pointer"
                     >
                       إلغاء الفلترة
                     </button>
@@ -984,7 +1318,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                     className="flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-xs transition active:scale-95 disabled:opacity-50 cursor-pointer"
                   >
                     <FileText className="w-3.5 h-3.5" />
-                    <span>{isExportingPdf ? 'جاري إنشاء PDF...' : 'تصدير كشف حساب PDF'}</span>
+                    <span>{isExportingPdf ? 'جاري إنشاء PDF...' : 'تصدير PDF'}</span>
                   </button>
                   <button
                     type="button"
@@ -998,48 +1332,11 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                 </div>
               </div>
 
-              {/* Balance Summary Header Cards (Requirement 7) */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
-                <div className="p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
-                  <span className="text-[10px] text-slate-400 block mb-0.5">رصيد المورد بالدولار:</span>
-                  <span className={`text-base font-black font-mono ${currentFinalBalanceUSD > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                    ${currentFinalBalanceUSD.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
-                  </span>
-                  <span className="text-[9px] text-slate-400 block mt-0.5">
-                    {currentFinalBalanceUSD > 0 ? 'مستحق للمورد' : currentFinalBalanceUSD < 0 ? 'رصيد دائن لصالحنا' : 'خالص'}
-                  </span>
-                </div>
-
-                <div className="p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
-                  <span className="text-[10px] text-slate-400 block mb-0.5">عدد فواتير الشراء:</span>
-                  <span className="text-base font-black font-mono text-slate-800 dark:text-slate-200">
-                    {suppInvoices.length}
-                  </span>
-                  <span className="text-[9px] text-indigo-500 block mt-0.5">فواتير مسجلة</span>
-                </div>
-
-                <div className="p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
-                  <span className="text-[10px] text-slate-400 block mb-0.5">دفعات مسددة بالدولار:</span>
-                  <span className="text-base font-black font-mono text-emerald-600 dark:text-emerald-400">
-                    ${(suppInvoices.reduce((s, i) => s + (i.paidUSD || 0), 0) + suppTxs.filter((t) => t.type === 'payment' && t.currency === 'USD').reduce((s, t) => s + t.amount, 0)).toLocaleString('en-US')}
-                  </span>
-                  <span className="text-[9px] text-emerald-500 block mt-0.5">نقداً كاش</span>
-                </div>
-
-                <div className="p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
-                  <span className="text-[10px] text-slate-400 block mb-0.5">دفعات مسددة بالليرة:</span>
-                  <span className="text-base font-black font-mono text-emerald-600 dark:text-emerald-400">
-                    {(suppInvoices.reduce((s, i) => s + (i.paidSYP || 0), 0) + suppTxs.filter((t) => t.type === 'payment' && t.currency === 'SYP').reduce((s, t) => s + t.amount, 0)).toLocaleString('en-US')}
-                  </span>
-                  <span className="text-[9px] text-slate-400 block mt-0.5">ليرة سورية</span>
-                </div>
-              </div>
-
-              {/* Detailed 9-Column Supplier Statement Ledger (Requirement 8) */}
+              {/* Detailed Dual-Currency Statement Table (Requirement 6) */}
               <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
                 <div className="bg-slate-900 text-white px-3 py-2 text-xs font-bold flex justify-between items-center">
-                  <span>جدول كشف الحساب التفصيلي ({filteredEvents.length} حركة)</span>
-                  <span className="text-[11px] text-slate-400">مرتبة تصاعدياً مع الرصيد التراكمي بعد كل حركة</span>
+                  <span>كشف الحساب المفصل ({statement.rows.length} حركة)</span>
+                  <span className="text-[11px] text-slate-400">كل حركة بعملتها الأصلية مع رصيد متبقٍ مستقل لكل عملة</span>
                 </div>
 
                 <div className="overflow-x-auto max-h-80 overflow-y-auto">
@@ -1048,106 +1345,162 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                       <tr className="bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700">
                         <th className="p-2 text-center">#</th>
                         <th className="p-2">التاريخ</th>
-                        <th className="p-2">رقم الفاتورة / المرجع</th>
-                        <th className="p-2 text-center">المشتريات</th>
-                        <th className="p-2 text-center">سداد ل.س</th>
-                        <th className="p-2 text-center">سداد دولار</th>
-                        <th className="p-2 text-center">دفعة زائدة</th>
-                        <th className="p-2 text-center">دين متبقي</th>
-                        <th className="p-2 text-center">سعر الصرف</th>
-                        <th className="p-2 text-left">الرصيد بعد الحركة ($)</th>
+                        <th className="p-2">الحركة</th>
+                        <th className="p-2 text-center">ليرة سورية</th>
+                        <th className="p-2 text-center">دولار</th>
+                        <th className="p-2 text-center">المتبقي (ل.س)</th>
+                        <th className="p-2 text-center">المتبقي ($)</th>
+                        <th className="p-2">ملاحظات</th>
                         <th className="p-2 text-center">إجراءات</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
-                      {filteredEvents.length === 0 ? (
+                      {statement.rows.length === 0 ? (
                         <tr>
-                          <td colSpan={11} className="p-6 text-center text-slate-400">
+                          <td colSpan={9} className="p-6 text-center text-slate-400 font-sans">
                             لا توجد حركات مسجلة خلال هذه الفترة
                           </td>
                         </tr>
                       ) : (
-                        filteredEvents.map((ev, idx) => (
-                          <tr
-                            key={ev.id}
-                            className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition"
-                          >
-                            <td className="p-2 text-center text-slate-400 font-sans text-[11px]">{idx + 1}</td>
-                            <td className="p-2 text-slate-600 dark:text-slate-400 whitespace-nowrap text-[11px]">
-                              {new Date(ev.date).toLocaleDateString('ar-SY')}
-                            </td>
-                            <td className="p-2 font-bold font-sans text-slate-900 dark:text-slate-100">
-                              {ev.invoiceNumber}
-                            </td>
-                            <td className="p-2 text-center font-bold text-slate-800 dark:text-slate-200">
-                              {ev.purchaseText || '-'}
-                            </td>
-                            <td className="p-2 text-center text-emerald-600 dark:text-emerald-400">
-                              {ev.paidSYP > 0 ? `${ev.paidSYP.toLocaleString('en-US')} ل.س` : '-'}
-                            </td>
-                            <td className="p-2 text-center text-emerald-600 dark:text-emerald-400 font-bold">
-                              {ev.paidUSD > 0 ? `$${ev.paidUSD.toLocaleString('en-US')}` : '-'}
-                            </td>
-                            <td className="p-2 text-center text-emerald-600 font-bold">
-                              {ev.creditUSD > 0 ? `+$${ev.creditUSD.toLocaleString('en-US')}` : '-'}
-                            </td>
-                            <td className="p-2 text-center text-amber-600 dark:text-amber-400 font-bold">
-                              {ev.debtUSD > 0 ? `$${ev.debtUSD.toLocaleString('en-US')}` : '-'}
-                            </td>
-                            <td className="p-2 text-center text-slate-500 text-[11px]">
-                              1$ = {ev.exchangeRate.toLocaleString('en-US')}
-                            </td>
-                            <td className={`p-2 text-left font-black ${
-                              ev.balanceAfterUSD > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'
-                            }`}>
-                              ${ev.balanceAfterUSD.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
-                            </td>
-                            <td className="p-2 text-center whitespace-nowrap font-sans">
-                              {(() => {
-                                const origTx = transactions.find((t) => t.id === ev.id);
-                                if (!origTx) return <span className="text-slate-300">-</span>;
-                                return (
+                        statement.rows.map((ev, idx) => {
+                          const linkedTxs = ev.txIds
+                            ? transactions.filter((t) => ev.txIds?.includes(t.id))
+                            : [];
+                          const singleEditableTx =
+                            linkedTxs.length === 1 && linkedTxs[0].type !== 'currency_settlement'
+                              ? linkedTxs[0]
+                              : null;
+
+                          return (
+                            <tr
+                              key={ev.id}
+                              className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition"
+                            >
+                              <td className="p-2 text-center text-slate-400 font-sans text-[11px]">{idx + 1}</td>
+                              <td className="p-2 text-slate-600 dark:text-slate-400 whitespace-nowrap text-[11px]">
+                                {new Date(ev.date).toLocaleDateString('ar-SY')}
+                              </td>
+                              <td className="p-2 font-bold font-sans text-slate-900 dark:text-slate-100">
+                                {ev.title}
+                                {ev.movementType === 'currency_settlement' && (
+                                  <span className="block text-[10px] font-mono text-indigo-600 dark:text-indigo-400">
+                                    1$ = {ev.exchangeRate.toLocaleString('en-US')} ل.س
+                                  </span>
+                                )}
+                              </td>
+                              <td className={`p-2 text-center font-bold ${
+                                ev.sypMovement < 0 ? 'text-emerald-600 dark:text-emerald-400' : ev.sypMovement > 0 ? 'text-slate-900 dark:text-slate-100' : 'text-slate-400'
+                              }`}>
+                                {ev.sypMovement !== 0
+                                  ? `${ev.sypMovement < 0 ? '-' : ''}${Math.abs(ev.sypMovement).toLocaleString('en-US')} ل.س`
+                                  : '-'}
+                              </td>
+                              <td className={`p-2 text-center font-bold ${
+                                ev.usdMovement < 0 ? 'text-emerald-600 dark:text-emerald-400' : ev.usdMovement > 0 ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400'
+                              }`}>
+                                {ev.usdMovement !== 0
+                                  ? `${ev.usdMovement < 0 ? '-' : ''}$${Math.abs(ev.usdMovement).toLocaleString('en-US')}`
+                                  : '-'}
+                              </td>
+                              <td className={`p-2 text-center font-black ${
+                                ev.balanceAfterSYP > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'
+                              }`}>
+                                {ev.balanceAfterSYP.toLocaleString('en-US')} ل.س
+                              </td>
+                              <td className={`p-2 text-center font-black ${
+                                ev.balanceAfterUSD > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'
+                              }`}>
+                                ${ev.balanceAfterUSD.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
+                              </td>
+                              <td className="p-2 text-slate-500 font-sans text-[11px] max-w-[160px] truncate">
+                                {ev.notes || '-'}
+                              </td>
+                              <td className="p-2 text-center whitespace-nowrap font-sans">
+                                {linkedTxs.length === 0 ? (
+                                  <span className="text-slate-300">-</span>
+                                ) : (
                                   <div className="flex items-center justify-center gap-1">
+                                    {singleEditableTx && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenEditTx(singleEditableTx)}
+                                        className="p-1 text-blue-600 hover:bg-blue-50 dark:hover:bg-slate-700 rounded transition cursor-pointer"
+                                        title="تعديل الدفعة"
+                                      >
+                                        <Edit2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
-                                      onClick={() => handleOpenEditTx(origTx)}
-                                      className="p-1 text-blue-600 hover:bg-blue-50 dark:hover:bg-slate-700 rounded transition cursor-pointer"
-                                      title="تعديل الدفعة"
-                                    >
-                                      <Edit2 className="w-3.5 h-3.5" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setDeleteTxTarget(origTx)}
+                                      onClick={() => {
+                                        if (linkedTxs.length === 1) {
+                                          setDeleteTxTarget(linkedTxs[0]);
+                                        } else {
+                                          setDeleteTxIdsTarget({
+                                            ids: linkedTxs.map((t) => t.id),
+                                            label: `${ev.title} (${ev.paidSYP.toLocaleString('en-US')} ل.س + $${ev.paidUSD.toLocaleString('en-US')})`,
+                                          });
+                                        }
+                                      }}
                                       className="p-1 text-red-600 hover:bg-red-50 dark:hover:bg-slate-700 rounded transition cursor-pointer"
                                       title="حذف الحركة"
                                     >
                                       <Trash2 className="w-3.5 h-3.5" />
                                     </button>
                                   </div>
-                                );
-                              })()}
-                            </td>
-                          </tr>
-                        ))
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })
                       )}
                     </tbody>
+                    <tfoot>
+                      <tr className="bg-slate-100 dark:bg-slate-800/90 font-black border-t-2 border-slate-300 dark:border-slate-600 font-mono">
+                        <td colSpan={3} className="p-2.5 text-right font-sans text-slate-900 dark:text-white">
+                          المتبقي المستحق للمورد:
+                        </td>
+                        <td colSpan={2} className="p-2.5 text-center text-slate-500 font-sans text-[11px]">
+                          رصيد مستقل لكل عملة
+                        </td>
+                        <td className={`p-2.5 text-center ${statement.currentBalanceSYP > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                          {statement.currentBalanceSYP.toLocaleString('en-US')} ل.س
+                        </td>
+                        <td className={`p-2.5 text-center ${statement.currentBalanceUSD > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                          ${statement.currentBalanceUSD.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
+                        </td>
+                        <td colSpan={2}></td>
+                      </tr>
+                    </tfoot>
                   </table>
                 </div>
               </div>
 
-              {/* Action Button */}
-              <div className="pt-2">
+              {/* Action Buttons */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => {
+                    const suppId = statement.supplier.id;
                     setStatementSupplier(null);
-                    handleOpenTx(statementSupplier.id, 'payment');
+                    handleOpenTx(suppId, 'payment');
                   }}
-                  className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl transition text-xs flex items-center justify-center gap-1.5"
+                  className="py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl transition text-xs flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <ArrowUpRight className="w-4 h-4" />
-                  <span>تسجيل دفعة سداد لهذا المورد</span>
+                  <span>تسديد دفعة (ليرة / دولار / العملتين)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const suppId = statement.supplier.id;
+                    setStatementSupplier(null);
+                    handleOpenSettlement(suppId);
+                  }}
+                  className="py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <ArrowLeftRight className="w-4 h-4" />
+                  <span>تسوية مستقلة بين العملتين</span>
                 </button>
               </div>
             </div>
@@ -1184,12 +1537,36 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
         title="تأكيد حذف حركة المورد"
         itemName={
           deleteTxTarget
-            ? `${deleteTxTarget.type === 'payment' ? 'سداد دفعة' : 'فاتورة'} بقيمة ${deleteTxTarget.amount.toLocaleString(
-                'en-US'
-              )} ${deleteTxTarget.currency}`
+            ? `${
+                deleteTxTarget.type === 'payment'
+                  ? 'سداد دفعة'
+                  : deleteTxTarget.type === 'currency_settlement'
+                  ? 'تسوية عملة'
+                  : 'فاتورة'
+              } بقيمة ${deleteTxTarget.amount.toLocaleString('en-US')} ${deleteTxTarget.currency}`
             : undefined
         }
         warningDetails="سيتم إلغاء هذه الحركة وتصحيح رصيد المورد والصندوق تلقائياً."
+        confirmButtonText="نعم، حذف وتصحيح الحساب"
+      />
+
+      {/* Confirm Delete Grouped Dual Payment Modal */}
+      <ConfirmDeleteModal
+        isOpen={!!deleteTxIdsTarget}
+        onClose={() => setDeleteTxIdsTarget(null)}
+        onConfirm={() => {
+          if (deleteTxIdsTarget) {
+            if (onDeleteTransactions) {
+              onDeleteTransactions(deleteTxIdsTarget.ids);
+            } else {
+              LocalDatabase.deleteSupplierTransactionsByIds(deleteTxIdsTarget.ids);
+            }
+            setDeleteTxIdsTarget(null);
+          }
+        }}
+        title="تأكيد حذف دفعة المورد متعددة العملات"
+        itemName={deleteTxIdsTarget?.label}
+        warningDetails="سيتم إلغاء هذه الدفعة بعملتيها وتصحيح رصيد المورد والصندوق تلقائياً."
         confirmButtonText="نعم، حذف وتصحيح الحساب"
       />
 

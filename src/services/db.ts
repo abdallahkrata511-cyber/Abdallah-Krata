@@ -10,6 +10,8 @@ import {
   Supplier,
   SupplierTransaction,
   SupplierPaymentAllocation,
+  SupplierStatementRow,
+  SupplierStatementSummary,
   Expense,
   CashTransaction,
   UsdPurchase,
@@ -38,6 +40,11 @@ import {
   InventoryMigrationReport,
 } from '../types';
 import { reconcileOpeningBatchesSafely } from './inventoryReconciler';
+import {
+  resolveSupplierOpeningBalances,
+  normalizeSupplierRecord,
+  calculateSupplierDualBalances,
+} from './supplierHelpers';
 import {
   initialSettings,
   initialProducts,
@@ -486,7 +493,13 @@ export class LocalDatabase {
   }
 
   // Initialize SQLite and migrate if on Android
-  static async init(): Promise<void> {
+  static async init(forceReload: boolean = false): Promise<void> {
+    if (forceReload) {
+      this.isInitialized = false;
+      for (const k of Object.keys(memoryStorage)) {
+        delete memoryStorage[k];
+      }
+    }
     if (this.isInitialized) return;
     try {
       await SqliteService.init();
@@ -2034,20 +2047,52 @@ export class LocalDatabase {
 
   // Suppliers
   static getSuppliers(): Supplier[] {
-    return loadItem<Supplier[]>(STORAGE_KEYS.SUPPLIERS, initialSuppliers);
+    const list = loadItem<Supplier[]>(STORAGE_KEYS.SUPPLIERS, initialSuppliers);
+    let changed = false;
+    const normalized = list.map((s) => {
+      if (
+        s.openingBalanceSYP === undefined ||
+        s.openingBalanceUSD === undefined ||
+        s.address === undefined
+      ) {
+        changed = true;
+        return normalizeSupplierRecord(s);
+      }
+      return s;
+    });
+    if (changed) {
+      saveItem(STORAGE_KEYS.SUPPLIERS, normalized);
+    }
+    return normalized;
   }
 
   static saveSuppliers(suppliers: Supplier[]): void {
-    saveItem(STORAGE_KEYS.SUPPLIERS, suppliers);
+    saveItem(STORAGE_KEYS.SUPPLIERS, suppliers.map(normalizeSupplierRecord));
   }
 
   static addSupplier(supplier: Omit<Supplier, 'id' | 'createdAt'>): Supplier {
     const suppliers = this.getSuppliers();
-    const newSupplier: Supplier = {
+    const { syp, usd } = resolveSupplierOpeningBalances(supplier as Supplier);
+    const hasExplicitDual =
+      supplier.openingBalanceSYP !== undefined ||
+      supplier.openingBalanceUSD !== undefined ||
+      supplier.initialDebtSYP !== undefined ||
+      supplier.initialDebtUSD !== undefined;
+
+    const newSupplier: Supplier = normalizeSupplierRecord({
       ...supplier,
+      company: supplier.company ?? '',
+      phone: supplier.phone ?? '',
+      address: supplier.address ?? '',
+      openingBalanceSYP: syp,
+      openingBalanceUSD: usd,
+      initialDebtSYP: syp,
+      initialDebtUSD: usd,
+      initialDebt: hasExplicitDual ? (supplier.initialDebt ?? (usd > 0 && syp === 0 ? usd : syp)) : (supplier.initialDebt || 0),
+      currency: supplier.currency || (usd > 0 && syp === 0 ? 'USD' : 'SYP'),
       id: 'supp_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
       createdAt: new Date().toISOString(),
-    };
+    });
     suppliers.push(newSupplier);
     this.saveSuppliers(suppliers);
     return newSupplier;
@@ -2057,7 +2102,17 @@ export class LocalDatabase {
     const suppliers = this.getSuppliers();
     const index = suppliers.findIndex((s) => s.id === supplier.id);
     if (index !== -1) {
-      suppliers[index] = supplier;
+      const { syp, usd } = resolveSupplierOpeningBalances(supplier);
+      suppliers[index] = normalizeSupplierRecord({
+        ...supplier,
+        company: supplier.company ?? '',
+        phone: supplier.phone ?? '',
+        address: supplier.address ?? '',
+        openingBalanceSYP: syp,
+        openingBalanceUSD: usd,
+        initialDebtSYP: syp,
+        initialDebtUSD: usd,
+      });
       this.saveSuppliers(suppliers);
     }
   }
@@ -2067,44 +2122,17 @@ export class LocalDatabase {
     this.saveSuppliers(suppliers);
   }
 
-  // Supplier balance: Initial Debt + Purchase Invoices Total - Purchase Invoices Cash Paid + Manual Purchases - Manual Payments
+  // Supplier balance: Independent SYP & USD Opening Balances + Purchase Invoices + Ledger Movements
   static getSupplierDualBalance(supplierId: string): { syp: number; usd: number } {
     const suppliers = this.getSuppliers();
     const supplier = suppliers.find((s) => s.id === supplierId);
     if (!supplier) return { syp: 0, usd: 0 };
 
-    let syp = supplier.currency === 'USD' ? 0 : (supplier.initialDebt || 0);
-    let usd = supplier.currency === 'USD' ? (supplier.initialDebt || 0) : (supplier.initialDebtUSD || 0);
-
-    // 1. Purchase Invoices
-    const purchaseInvoices = this.getPurchaseInvoices().filter((p) => p.supplierId === supplierId);
-    for (const pur of purchaseInvoices) {
-      if (pur.remainingDebtUSD !== undefined || pur.supplierCreditUSD !== undefined) {
-        // Multi-currency invoice balance in USD
-        usd += (pur.remainingDebtUSD || 0);
-        usd -= (pur.supplierCreditUSD || 0); // Credit in favor of business reduces debt
-      } else {
-        const remaining = pur.remainingDebt !== undefined ? pur.remainingDebt : Math.max(0, (pur.finalTotal || 0) - (pur.paidAmount || 0));
-        if (pur.currency === 'USD') {
-          usd += remaining;
-        } else {
-          syp += remaining;
-        }
-      }
-    }
-
-    // 2. Supplier manual ledger transactions
-    const txs = this.getSupplierTransactions().filter((t) => t.supplierId === supplierId);
-    for (const t of txs) {
-      const sign = t.type === 'purchase' ? 1 : -1;
-      if (t.currency === 'USD') {
-        usd += sign * t.amount;
-      } else {
-        syp += sign * t.amount;
-      }
-    }
-
-    return { syp, usd };
+    return calculateSupplierDualBalances(
+      supplier,
+      this.getPurchaseInvoices(),
+      this.getSupplierTransactions()
+    );
   }
 
   static getSupplierBalance(supplierId: string): number {
@@ -2148,6 +2176,141 @@ export class LocalDatabase {
     });
   }
 
+  /**
+   * Records a supplier payment in SYP, USD, or BOTH currencies simultaneously.
+   * Each currency is strictly deducted from its own independent debt balance (no auto-conversion).
+   */
+  static addSupplierDualPayment(params: {
+    supplierId: string;
+    supplierName: string;
+    amountSYP: number;
+    amountUSD: number;
+    date?: string;
+    paymentMethod?: string;
+    exchangeRate?: number;
+    notes?: string;
+  }): SupplierTransaction[] {
+    const syp = Math.max(0, Number(params.amountSYP || 0));
+    const usd = Math.max(0, Number(params.amountUSD || 0));
+    if (syp <= 0 && usd <= 0) {
+      throw new Error('يرجى إدخال مبلغ دفع أكبر من صفر بالليرة أو بالدولار.');
+    }
+
+    return this.atomic(() => {
+      const txs = this.getSupplierTransactions();
+      const txDate = params.date || new Date().toISOString();
+      const txRate = params.exchangeRate || this.getSettings().exchangeRate || 15000;
+      const nowIso = new Date().toISOString();
+      const groupId =
+        syp > 0 && usd > 0
+          ? 'spg_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6)
+          : undefined;
+      const created: SupplierTransaction[] = [];
+
+      if (syp > 0) {
+        const sypTx: SupplierTransaction = {
+          id: 'st_' + Date.now() + '_syp_' + Math.random().toString(36).substring(2, 5),
+          supplierId: params.supplierId,
+          supplierName: params.supplierName,
+          type: 'payment',
+          amount: syp,
+          currency: 'SYP',
+          amountSYP: syp,
+          date: txDate,
+          exchangeRate: txRate,
+          paymentMethod: params.paymentMethod || 'cash',
+          paymentGroupId: groupId,
+          notes: params.notes?.trim() || '',
+          createdAt: nowIso,
+        };
+        txs.unshift(sypTx);
+        created.push(sypTx);
+      }
+
+      if (usd > 0) {
+        const usdTx: SupplierTransaction = {
+          id: 'st_' + Date.now() + '_usd_' + Math.random().toString(36).substring(2, 5),
+          supplierId: params.supplierId,
+          supplierName: params.supplierName,
+          type: 'payment',
+          amount: usd,
+          currency: 'USD',
+          amountUSD: usd,
+          date: txDate,
+          exchangeRate: txRate,
+          paymentMethod: params.paymentMethod || 'cash',
+          paymentGroupId: groupId,
+          notes: params.notes?.trim() || '',
+          createdAt: nowIso,
+        };
+        txs.unshift(usdTx);
+        created.push(usdTx);
+      }
+
+      this.saveSupplierTransactions(txs);
+      return created;
+    });
+  }
+
+  /**
+   * Explicit independent currency settlement / conversion between SYP and USD debts
+   * at a clearly recorded exchange rate without touching CashBox.
+   */
+  static addSupplierCurrencySettlement(params: {
+    supplierId: string;
+    supplierName: string;
+    fromCurrency: Currency;
+    fromAmount: number;
+    exchangeRate: number;
+    date?: string;
+    notes?: string;
+  }): SupplierTransaction {
+    const fromAmount = Number(params.fromAmount || 0);
+    const fxRate = Number(params.exchangeRate || 0);
+    if (fromAmount <= 0 || fxRate <= 0) {
+      throw new Error('يرجى إدخال مبلغ وسعر صرف صحيحين لإتمام التسوية.');
+    }
+
+    const toCurrency: Currency = params.fromCurrency === 'SYP' ? 'USD' : 'SYP';
+    const toAmount =
+      params.fromCurrency === 'SYP'
+        ? Number((fromAmount / fxRate).toFixed(2))
+        : Math.round(fromAmount * fxRate);
+
+    const defaultNote =
+      params.fromCurrency === 'SYP'
+        ? `تسوية تحويل ${fromAmount.toLocaleString('en-US')} ل.س إلى $${toAmount.toLocaleString('en-US')} بسعر 1$ = ${fxRate.toLocaleString('en-US')}`
+        : `تسوية تحويل $${fromAmount.toLocaleString('en-US')} إلى ${toAmount.toLocaleString('en-US')} ل.س بسعر 1$ = ${fxRate.toLocaleString('en-US')}`;
+
+    return this.atomic(() => {
+      const txs = this.getSupplierTransactions();
+      const newTx: SupplierTransaction = {
+        id: 'st_settle_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+        supplierId: params.supplierId,
+        supplierName: params.supplierName,
+        type: 'currency_settlement',
+        amount: fromAmount,
+        currency: params.fromCurrency,
+        amountSYP: params.fromCurrency === 'SYP' ? fromAmount : toAmount,
+        amountUSD: params.fromCurrency === 'USD' ? fromAmount : toAmount,
+        exchangeRate: fxRate,
+        date: params.date || new Date().toISOString(),
+        settlementDetails: {
+          fromCurrency: params.fromCurrency,
+          toCurrency,
+          fromAmount,
+          toAmount,
+          exchangeRate: fxRate,
+        },
+        notes: params.notes?.trim() ? `${defaultNote} — ${params.notes.trim()}` : defaultNote,
+        createdAt: new Date().toISOString(),
+      };
+      txs.unshift(newTx);
+      this.saveSupplierTransactions(txs);
+      return newTx;
+    });
+  }
+
   static updateSupplierTransaction(updatedTx: SupplierTransaction): void {
     this.atomic(() => {
       const txs = this.getSupplierTransactions();
@@ -2178,12 +2341,305 @@ export class LocalDatabase {
   }
 
   static deleteSupplierTransaction(txId: string): void {
+    this.deleteSupplierTransactionsByIds([txId]);
+  }
+
+  static deleteSupplierTransactionsByIds(txIds: string[]): void {
+    if (!txIds || txIds.length === 0) return;
+    const idSet = new Set(txIds);
     this.atomic(() => {
-      const txs = this.getSupplierTransactions().filter((t) => t.id !== txId);
+      const txs = this.getSupplierTransactions().filter((t) => !idSet.has(t.id));
       this.saveSupplierTransactions(txs);
-      const cashTxs = this.getCashTransactions().filter((c) => c.relatedEntityId !== txId);
+      const cashTxs = this.getCashTransactions().filter(
+        (c) => !c.relatedEntityId || !idSet.has(c.relatedEntityId)
+      );
       this.saveCashTransactions(cashTxs);
     });
+  }
+
+  /**
+   * Builds full independent dual-currency statement for a supplier.
+   * Each movement preserves its original currency, and running SYP & USD balances
+   * remain completely independent without auto-conversion.
+   */
+  static getSupplierStatement(
+    supplierId: string,
+    startDate?: string,
+    endDate?: string
+  ): SupplierStatementSummary | null {
+    const supplier = this.getSuppliers().find((s) => s.id === supplierId);
+    if (!supplier) return null;
+
+    const rate = this.getSettings().exchangeRate || 15000;
+    const { syp: openingSYP, usd: openingUSD } = resolveSupplierOpeningBalances(supplier);
+    const suppInvoices = this.getPurchaseInvoices().filter((p) => p.supplierId === supplierId);
+    const suppTxs = this.getSupplierTransactions().filter((t) => t.supplierId === supplierId);
+
+    interface RawEvent {
+      id: string;
+      txIds?: string[];
+      date: string;
+      movementType: SupplierStatementRow['movementType'];
+      title: string;
+      invoiceNumber: string;
+      purchaseText: string;
+      sypMovement: number;
+      usdMovement: number;
+      sypDisplay: number;
+      usdDisplay: number;
+      paidSYP: number;
+      paidUSD: number;
+      creditUSD: number;
+      debtUSD: number;
+      exchangeRate: number;
+      notes?: string;
+      settlementDetails?: SupplierTransaction['settlementDetails'];
+    }
+
+    const rawEvents: RawEvent[] = [];
+
+    // 1. Opening Balance (shown if either SYP or USD opening balance != 0)
+    if (openingSYP !== 0 || openingUSD !== 0) {
+      const parts: string[] = [];
+      if (openingSYP !== 0) parts.push(`${openingSYP.toLocaleString('en-US')} ل.س`);
+      if (openingUSD !== 0) parts.push(`$${openingUSD.toLocaleString('en-US')}`);
+      rawEvents.push({
+        id: 'opening_balance',
+        date: supplier.createdAt || '2026-01-01T00:00:00',
+        movementType: 'opening',
+        title: 'رصيد افتتاحي',
+        invoiceNumber: 'رصيد افتتاحي',
+        purchaseText: parts.join(' + '),
+        sypMovement: openingSYP,
+        usdMovement: openingUSD,
+        sypDisplay: openingSYP,
+        usdDisplay: openingUSD,
+        paidSYP: 0,
+        paidUSD: 0,
+        creditUSD: 0,
+        debtUSD: openingUSD,
+        exchangeRate: rate,
+        notes: 'الرصيد الافتتاحي المستحق للمورد',
+      });
+    }
+
+    // 2. Purchase Invoices
+    let totalInvoicesSYP = 0;
+    let totalInvoicesUSD = 0;
+    let totalInvoicesEquivalentUSD = 0;
+    let totalInvoicePaidSYP = 0;
+    let totalInvoicePaidUSD = 0;
+
+    for (const inv of suppInvoices) {
+      const invRate = inv.invoiceExchangeRate || rate;
+      const purchaseUSD = inv.totalUSD || (inv.currency === 'USD' ? inv.finalTotal || 0 : 0);
+      const purchaseSYP = inv.totalSYP || (inv.currency === 'SYP' ? inv.finalTotal || 0 : 0);
+      totalInvoicesSYP += purchaseSYP;
+      totalInvoicesUSD += purchaseUSD;
+      totalInvoicesEquivalentUSD +=
+        inv.totalEquivalentUSD !== undefined
+          ? inv.totalEquivalentUSD
+          : purchaseUSD + (invRate > 0 ? purchaseSYP / invRate : 0);
+      totalInvoicePaidSYP += inv.paidSYP || 0;
+      totalInvoicePaidUSD += inv.paidUSD || 0;
+
+      const pText =
+        purchaseUSD > 0 && purchaseSYP > 0
+          ? `$${purchaseUSD.toLocaleString('en-US')} + ${purchaseSYP.toLocaleString('en-US')} ل.س`
+          : purchaseUSD > 0
+          ? `$${purchaseUSD.toLocaleString('en-US')}`
+          : purchaseSYP > 0
+          ? `${purchaseSYP.toLocaleString('en-US')} ل.س`
+          : `$${(inv.finalTotal || 0).toLocaleString('en-US')}`;
+
+      let sypMov = 0;
+      let usdMov = 0;
+      let dUSD = 0;
+      let cUSD = 0;
+
+      if (inv.remainingDebtUSD !== undefined || inv.supplierCreditUSD !== undefined) {
+        dUSD = inv.remainingDebtUSD || 0;
+        cUSD = inv.supplierCreditUSD || 0;
+        usdMov = dUSD - cUSD;
+      } else {
+        const remaining =
+          inv.remainingDebt !== undefined
+            ? inv.remainingDebt
+            : Math.max(0, (inv.finalTotal || 0) - (inv.paidAmount || 0));
+        if (inv.currency === 'USD') {
+          usdMov = remaining;
+          dUSD = remaining;
+        } else {
+          sypMov = remaining;
+        }
+      }
+
+      rawEvents.push({
+        id: inv.id,
+        date: inv.date,
+        movementType: 'purchase_invoice',
+        title: `فاتورة شراء ${inv.invoiceNumber}`,
+        invoiceNumber: inv.invoiceNumber,
+        purchaseText: pText,
+        sypMovement: sypMov,
+        usdMovement: usdMov,
+        sypDisplay: purchaseSYP,
+        usdDisplay: purchaseUSD,
+        paidSYP: inv.paidSYP || 0,
+        paidUSD: inv.paidUSD || 0,
+        creditUSD: cUSD,
+        debtUSD: dUSD,
+        exchangeRate: invRate,
+        notes: inv.notes,
+      });
+    }
+
+    // 3. Manual Supplier Transactions (Group simultaneous dual-currency payments via paymentGroupId)
+    let totalLedgerPaidSYP = 0;
+    let totalLedgerPaidUSD = 0;
+
+    const groupedPayments = new Map<string, SupplierTransaction[]>();
+    const standaloneTxs: SupplierTransaction[] = [];
+
+    for (const tx of suppTxs) {
+      if (tx.type === 'payment') {
+        if (tx.currency === 'SYP') totalLedgerPaidSYP += tx.amount;
+        else totalLedgerPaidUSD += tx.amount;
+      }
+      if (tx.type === 'payment' && tx.paymentGroupId) {
+        const existingGroup = groupedPayments.get(tx.paymentGroupId) || [];
+        existingGroup.push(tx);
+        groupedPayments.set(tx.paymentGroupId, existingGroup);
+      } else {
+        standaloneTxs.push(tx);
+      }
+    }
+
+    for (const [groupId, groupTxs] of groupedPayments.entries()) {
+      const sypPaid = groupTxs
+        .filter((t) => t.currency === 'SYP')
+        .reduce((s, t) => s + t.amount, 0);
+      const usdPaid = groupTxs
+        .filter((t) => t.currency === 'USD')
+        .reduce((s, t) => s + t.amount, 0);
+      const primary = groupTxs[0];
+      rawEvents.push({
+        id: groupId,
+        txIds: groupTxs.map((t) => t.id),
+        date: primary.date,
+        movementType: 'payment',
+        title: 'دفعة',
+        invoiceNumber: 'دفعة',
+        purchaseText: '-',
+        sypMovement: -sypPaid,
+        usdMovement: -usdPaid,
+        sypDisplay: sypPaid,
+        usdDisplay: usdPaid,
+        paidSYP: sypPaid,
+        paidUSD: usdPaid,
+        creditUSD: 0,
+        debtUSD: 0,
+        exchangeRate: primary.exchangeRate || rate,
+        notes: groupTxs.find((t) => t.notes)?.notes || '',
+      });
+    }
+
+    for (const tx of standaloneTxs) {
+      if (tx.type === 'currency_settlement' && tx.settlementDetails) {
+        const { fromCurrency, toCurrency, fromAmount, toAmount, exchangeRate } = tx.settlementDetails;
+        const sypMov =
+          fromCurrency === 'SYP' ? -fromAmount : toCurrency === 'SYP' ? toAmount : 0;
+        const usdMov =
+          fromCurrency === 'USD' ? -fromAmount : toCurrency === 'USD' ? toAmount : 0;
+        rawEvents.push({
+          id: tx.id,
+          txIds: [tx.id],
+          date: tx.date,
+          movementType: 'currency_settlement',
+          title: 'تسوية بين العملتين',
+          invoiceNumber: 'تسوية عملة',
+          purchaseText: `${fromAmount.toLocaleString('en-US')} ${fromCurrency} ← ${toAmount.toLocaleString('en-US')} ${toCurrency}`,
+          sypMovement: sypMov,
+          usdMovement: usdMov,
+          sypDisplay: sypMov,
+          usdDisplay: usdMov,
+          paidSYP: 0,
+          paidUSD: 0,
+          creditUSD: 0,
+          debtUSD: 0,
+          exchangeRate: exchangeRate || tx.exchangeRate || rate,
+          notes: tx.notes,
+          settlementDetails: tx.settlementDetails,
+        });
+      } else {
+        const isPayment = tx.type === 'payment';
+        const sypMov = tx.currency === 'SYP' ? (isPayment ? -tx.amount : tx.amount) : 0;
+        const usdMov = tx.currency === 'USD' ? (isPayment ? -tx.amount : tx.amount) : 0;
+        const txRate = tx.exchangeRate || rate;
+        const amtUSD = tx.currency === 'USD' ? tx.amount : tx.amount / txRate;
+
+        rawEvents.push({
+          id: tx.id,
+          txIds: [tx.id],
+          date: tx.date,
+          movementType: isPayment ? 'payment' : 'purchase',
+          title: isPayment ? 'دفعة' : 'مشتريات يدوية',
+          invoiceNumber: isPayment ? 'دفعة' : 'مشتريات يدوية',
+          purchaseText: !isPayment ? `${tx.amount.toLocaleString('en-US')} ${tx.currency}` : '-',
+          sypMovement: sypMov,
+          usdMovement: usdMov,
+          sypDisplay: tx.currency === 'SYP' ? tx.amount : 0,
+          usdDisplay: tx.currency === 'USD' ? tx.amount : 0,
+          paidSYP: isPayment && tx.currency === 'SYP' ? tx.amount : 0,
+          paidUSD: isPayment && tx.currency === 'USD' ? tx.amount : 0,
+          creditUSD: 0,
+          debtUSD: !isPayment ? amtUSD : 0,
+          exchangeRate: txRate,
+          notes: tx.notes,
+        });
+      }
+    }
+
+    // Sort chronologically (opening first when timestamps match)
+    rawEvents.sort((a, b) => {
+      if (a.movementType === 'opening' && b.movementType !== 'opening') return -1;
+      if (b.movementType === 'opening' && a.movementType !== 'opening') return 1;
+      return new Date(a.date).getTime() - new Date(b.date).getTime();
+    });
+
+    // Compute independent running balances after each movement
+    let runSYP = 0;
+    let runUSD = 0;
+    const allRows: SupplierStatementRow[] = rawEvents.map((ev) => {
+      runSYP = Number((runSYP + ev.sypMovement).toFixed(2));
+      runUSD = Number((runUSD + ev.usdMovement).toFixed(2));
+      return {
+        ...ev,
+        balanceAfterSYP: runSYP,
+        balanceAfterUSD: runUSD,
+      };
+    });
+
+    const filteredRows = allRows.filter((row) => {
+      if (startDate && row.date < startDate) return false;
+      if (endDate && row.date > endDate + 'T23:59:59') return false;
+      return true;
+    });
+
+    return {
+      supplier,
+      openingSYP,
+      openingUSD,
+      totalInvoicesCount: suppInvoices.length,
+      totalInvoicesSYP,
+      totalInvoicesUSD,
+      totalInvoicesEquivalentUSD: Number(totalInvoicesEquivalentUSD.toFixed(2)),
+      totalPaymentsSYP: totalInvoicePaidSYP + totalLedgerPaidSYP,
+      totalPaymentsUSD: totalInvoicePaidUSD + totalLedgerPaidUSD,
+      currentBalanceSYP: runSYP,
+      currentBalanceUSD: runUSD,
+      rows: filteredRows,
+    };
   }
 
   // Expenses
@@ -3950,12 +4406,9 @@ export class LocalDatabase {
     let supplierDebtSYP = 0;
     let supplierDebtUSD = 0;
     for (const supp of suppliers) {
-      let syp = supp.initialDebtSYP !== undefined
-        ? supp.initialDebtSYP
-        : (supp.currency === 'USD' ? 0 : (supp.initialDebt || 0));
-      let usd = supp.initialDebtUSD !== undefined
-        ? supp.initialDebtUSD
-        : (supp.currency === 'USD' ? (supp.initialDebt || 0) : (supp.initialDebtUSD || 0));
+      const opening = resolveSupplierOpeningBalances(supp);
+      let syp = opening.syp;
+      let usd = opening.usd;
 
       const purchaseInvoices = this.getPurchaseInvoices().filter((p) => p.supplierId === supp.id && isBeforeDate(p.date));
       for (const pur of purchaseInvoices) {
@@ -3974,6 +4427,14 @@ export class LocalDatabase {
 
       const suppTxs = this.getSupplierTransactions().filter((t) => t.supplierId === supp.id && isBeforeDate(t.date));
       for (const t of suppTxs) {
+        if (t.type === 'currency_settlement' && t.settlementDetails) {
+          const { fromCurrency, toCurrency, fromAmount, toAmount } = t.settlementDetails;
+          if (fromCurrency === 'SYP') syp -= fromAmount;
+          else if (fromCurrency === 'USD') usd -= fromAmount;
+          if (toCurrency === 'SYP') syp += toAmount;
+          else if (toCurrency === 'USD') usd += toAmount;
+          continue;
+        }
         const sign = t.type === 'purchase' ? 1 : -1;
         if (t.currency === 'USD') usd += sign * t.amount;
         else syp += sign * t.amount;
@@ -4265,12 +4726,9 @@ export class LocalDatabase {
     }> = [];
 
     for (const supp of suppliers) {
-      let syp = supp.initialDebtSYP !== undefined
-        ? supp.initialDebtSYP
-        : (supp.currency === 'USD' ? 0 : (supp.initialDebt || 0));
-      let usd = supp.initialDebtUSD !== undefined
-        ? supp.initialDebtUSD
-        : (supp.currency === 'USD' ? (supp.initialDebt || 0) : (supp.initialDebtUSD || 0));
+      const opening = resolveSupplierOpeningBalances(supp);
+      let syp = opening.syp;
+      let usd = opening.usd;
 
       const purchaseInvoices = this.getPurchaseInvoices().filter((p) => p.supplierId === supp.id && isBeforeDate(p.date));
       for (const pur of purchaseInvoices) {
@@ -4289,6 +4747,14 @@ export class LocalDatabase {
 
       const txs = this.getSupplierTransactions().filter((t) => t.supplierId === supp.id && isBeforeDate(t.date));
       for (const t of txs) {
+        if (t.type === 'currency_settlement' && t.settlementDetails) {
+          const { fromCurrency, toCurrency, fromAmount, toAmount } = t.settlementDetails;
+          if (fromCurrency === 'SYP') syp -= fromAmount;
+          else if (fromCurrency === 'USD') usd -= fromAmount;
+          if (toCurrency === 'SYP') syp += toAmount;
+          else if (toCurrency === 'USD') usd += toAmount;
+          continue;
+        }
         const sign = t.type === 'purchase' ? 1 : -1;
         if (t.currency === 'USD') usd += sign * t.amount;
         else syp += sign * t.amount;
@@ -4642,7 +5108,7 @@ export class LocalDatabase {
     const data = {
       appName: 'مركز العطايا لتوزيع المواد الغذائية',
       backupVersion: '2.4.0',
-      databaseVersion: 4,
+      databaseVersion: 5,
       createdAt: new Date().toISOString(),
       timestamp: new Date().toISOString(),
       recordCounts: {
@@ -4725,7 +5191,7 @@ export class LocalDatabase {
         if (Array.isArray(data.purchaseInvoices)) this.savePurchaseInvoices(data.purchaseInvoices);
         if (Array.isArray(data.inventoryBatches)) this.saveInventoryBatches(data.inventoryBatches);
         if (Array.isArray(data.customerPayments)) this.saveCustomerPayments(data.customerPayments);
-        if (Array.isArray(data.suppliers)) this.saveSuppliers(data.suppliers);
+        if (Array.isArray(data.suppliers)) this.saveSuppliers(data.suppliers.map(normalizeSupplierRecord));
         if (Array.isArray(data.supplierTransactions)) this.saveSupplierTransactions(data.supplierTransactions);
         if (Array.isArray(data.expenses)) this.saveExpenses(data.expenses);
         if (Array.isArray(data.cashTransactions)) this.saveCashTransactions(data.cashTransactions);
