@@ -1,4 +1,4 @@
-name: Build and Release Android APK
+name: Build and Release Signed Android APK
 
 on:
   push:
@@ -8,13 +8,22 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      version_code:
+        description: 'Monotonic Android versionCode (optional; auto-calculated if blank)'
+        required: false
+        default: ''
+      version_name:
+        description: 'Android versionName (e.g. 1.0.2)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
 
 jobs:
   build:
-    name: Build Android APK
+    name: Build Signed Android APK
     runs-on: ubuntu-latest
 
     steps:
@@ -60,37 +69,91 @@ jobs:
       - name: Sync Capacitor Android project
         run: npx cap sync android
 
-      - name: Build Android Debug APK
+      - name: Validate persistent Android signing secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
-
-      - name: Prepare APK artifact
-        run: |
-          mkdir -p app-build
-
-          APK_FILE=$(find android/app/build/outputs/apk -type f -name "*.apk" | head -n 1)
-
-          if [ -z "$APK_FILE" ]; then
-            APK_FILE=$(find android -type f -name "*.apk" | head -n 1)
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "ERROR: Missing Android signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD)."
+            echo "Refusing to generate a random debug keystore because mismatched signatures cause 'App not installed' on updates."
+            exit 1
           fi
-
-          echo "Found APK: $APK_FILE"
-
-          if [ -z "$APK_FILE" ] || [ ! -f "$APK_FILE" ]; then
-            echo "ERROR: APK was not generated."
+          echo "$KEYSTORE_BASE64" | base64 --decode > android/release-keystore.jks
+          if [ ! -s android/release-keystore.jks ]; then
+            echo "ERROR: Decoded keystore file is empty."
             exit 1
           fi
 
-          cp "$APK_FILE" app-build/alataya-distribution-v1.apk
-          ls -lh app-build/alataya-distribution-v1.apk
+      - name: Build Signed Android Release APK
+        env:
+          ANDROID_KEYSTORE_PATH: release-keystore.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          INPUT_VERSION_CODE: ${{ github.event.inputs.version_code }}
+          INPUT_VERSION_NAME: ${{ github.event.inputs.version_name }}
+        run: |
+          BASE_CODE=$(grep '^APP_VERSION_CODE=' android/gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          BASE_NAME=$(grep '^APP_VERSION_NAME=' android/gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
 
-      - name: Upload APK artifact
+          if [ -n "$INPUT_VERSION_CODE" ]; then
+            FINAL_CODE="$INPUT_VERSION_CODE"
+          else
+            # Monotonic versionCode: never below BASE_CODE and strictly increases across CI runs
+            RUN_BASED_CODE=$((BASE_CODE + GITHUB_RUN_NUMBER))
+            if [ "$RUN_BASED_CODE" -gt "$BASE_CODE" ]; then
+              FINAL_CODE="$RUN_BASED_CODE"
+            else
+              FINAL_CODE="$BASE_CODE"
+            fi
+          fi
+
+          if [ -n "$INPUT_VERSION_NAME" ]; then
+            FINAL_NAME="$INPUT_VERSION_NAME"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            FINAL_NAME="${GITHUB_REF_NAME#v}"
+          else
+            FINAL_NAME="${BASE_NAME}"
+          fi
+
+          export ANDROID_VERSION_CODE="$FINAL_CODE"
+          export ANDROID_VERSION_NAME="$FINAL_NAME"
+          echo "Building com.abdullahataya.fooddistribution versionCode=$ANDROID_VERSION_CODE versionName=$ANDROID_VERSION_NAME"
+
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Remove temporary keystore from runner
+        if: always()
+        run: rm -f android/release-keystore.jks
+
+      - name: Verify APK Package ID, versionCode, and Signing Certificate (SHA-256)
+        run: |
+          mkdir -p app-build
+          APK_FILE=$(find android/app/build/outputs/apk/release -type f -name "*.apk" | head -n 1)
+          if [ -z "$APK_FILE" ] || [ ! -f "$APK_FILE" ]; then
+            echo "ERROR: Signed release APK was not generated."
+            exit 1
+          fi
+
+          cp "$APK_FILE" app-build/alataya-distribution-release.apk
+          ls -lh app-build/alataya-distribution-release.apk
+
+          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          echo "=== APK Metadata (aapt2) ==="
+          "$BUILD_TOOLS_DIR/aapt2" dump badging app-build/alataya-distribution-release.apk | head -n 5
+          echo "=== APK Signature Verification (apksigner) ==="
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs app-build/alataya-distribution-release.apk
+
+      - name: Upload Signed APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: alataya-distribution-apk
-          path: app-build/alataya-distribution-v1.apk
+          path: app-build/alataya-distribution-release.apk
           if-no-files-found: error
 
       - name: Create or Update GitHub Release
@@ -101,6 +164,6 @@ jobs:
           name: "تطبيق مركز العطايا للأندرويد"
           draft: false
           prerelease: false
-          files: app-build/alataya-distribution-v1.apk
+          files: app-build/alataya-distribution-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

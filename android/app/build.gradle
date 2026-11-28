@@ -1,5 +1,40 @@
 apply plugin: 'com.android.application'
 
+def keystorePropertiesFile = rootProject.file("keystore.properties")
+def keystoreProperties = new Properties()
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+}
+
+def resolveKeystoreFile = { String rawPath ->
+    if (rawPath == null) return null
+    def trimmed = rawPath.trim()
+    if (trimmed.isEmpty()) return null
+    def direct = new File(trimmed)
+    if (direct.isAbsolute()) return direct
+    def fromApp = file(trimmed)
+    if (fromApp.exists()) return fromApp
+    return rootProject.file(trimmed)
+}
+
+def rawStoreFile = keystoreProperties.getProperty("storeFile") ?: System.getenv("ANDROID_KEYSTORE_PATH")
+def resolvedStoreFile = resolveKeystoreFile(rawStoreFile != null ? rawStoreFile.toString() : null)
+def resolvedStorePassword = keystoreProperties.getProperty("storePassword") ?: System.getenv("ANDROID_KEYSTORE_PASSWORD")
+def resolvedKeyAlias = keystoreProperties.getProperty("keyAlias") ?: System.getenv("ANDROID_KEY_ALIAS")
+def resolvedKeyPassword = keystoreProperties.getProperty("keyPassword") ?: System.getenv("ANDROID_KEY_PASSWORD")
+
+def hasReleaseSigning = resolvedStoreFile != null &&
+    resolvedStoreFile.exists() &&
+    resolvedStorePassword != null && !resolvedStorePassword.toString().isEmpty() &&
+    resolvedKeyAlias != null && !resolvedKeyAlias.toString().isEmpty() &&
+    resolvedKeyPassword != null && !resolvedKeyPassword.toString().isEmpty()
+
+def appVersionCode = Math.max(
+    2,
+    (System.getenv("ANDROID_VERSION_CODE") ?: project.findProperty("APP_VERSION_CODE") ?: "2").toString().toInteger()
+)
+def appVersionName = (System.getenv("ANDROID_VERSION_NAME") ?: project.findProperty("APP_VERSION_NAME") ?: "1.0.1").toString()
+
 android {
     namespace = "com.abdullahataya.fooddistribution"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -7,8 +42,8 @@ android {
         applicationId "com.abdullahataya.fooddistribution"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode appVersionCode
+        versionName appVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,8 +51,24 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            if (hasReleaseSigning) {
+                storeFile resolvedStoreFile
+                storePassword resolvedStorePassword.toString()
+                keyAlias resolvedKeyAlias.toString()
+                keyPassword resolvedKeyPassword.toString()
+                enableV1Signing true
+                enableV2Signing true
+                enableV3Signing true
+            }
+        }
+    }
     buildTypes {
         release {
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
@@ -25,6 +76,17 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_21
         targetCompatibility JavaVersion.VERSION_21
+    }
+}
+
+gradle.taskGraph.whenReady { taskGraph ->
+    def buildingRelease = taskGraph.allTasks.any { t ->
+        t.path.endsWith(":app:assembleRelease") || t.path.endsWith(":app:bundleRelease")
+    }
+    if (buildingRelease && !hasReleaseSigning) {
+        throw new GradleException(
+            "Missing release signing configuration. Provide android/keystore.properties or ANDROID_KEYSTORE_PATH/PASSWORD/ALIAS env vars using the original signing key so in-place updates remain compatible."
+        )
     }
 }
 
