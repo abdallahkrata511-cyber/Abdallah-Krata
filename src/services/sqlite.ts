@@ -25,6 +25,7 @@ import {
 } from '../types';
 import { reconcileOpeningBatchesSafely } from './inventoryReconciler';
 import { normalizeSupplierRecord } from './supplierHelpers';
+import { normalizeOtherDebtRecord, normalizePersonalDebtRecord } from './debtHelpers';
 import {
   initialSettings,
   initialProducts,
@@ -507,8 +508,18 @@ export class SqliteService {
       CREATE TABLE IF NOT EXISTS personal_debts (
         id TEXT PRIMARY KEY,
         personName TEXT,
+        type TEXT,
         amount REAL,
         currency TEXT,
+        amountSYP REAL,
+        amountUSD REAL,
+        paidSYP REAL,
+        paidUSD REAL,
+        remainingSYP REAL,
+        remainingUSD REAL,
+        isBusiness INTEGER,
+        isOpeningBalance INTEGER,
+        entryMode TEXT,
         date TEXT,
         notes TEXT,
         status TEXT,
@@ -523,12 +534,20 @@ export class SqliteService {
         type TEXT,
         amount REAL,
         currency TEXT,
+        amountSYP REAL,
+        amountUSD REAL,
+        paidSYP REAL,
+        paidUSD REAL,
+        remainingSYP REAL,
+        remainingUSD REAL,
         source TEXT,
         destination TEXT,
         date TEXT,
         notes TEXT,
         status TEXT,
         isBusiness INTEGER,
+        isOpeningBalance INTEGER,
+        entryMode TEXT,
         paidAmount REAL,
         remainingAmount REAL,
         createdAt TEXT,
@@ -542,6 +561,9 @@ export class SqliteService {
         personName TEXT,
         amount REAL,
         currency TEXT,
+        paidSYP REAL,
+        paidUSD REAL,
+        paymentGroupId TEXT,
         paymentCurrency TEXT,
         paymentAmount REAL,
         allocatedAmount REAL,
@@ -629,6 +651,12 @@ export class SqliteService {
       }
       if (!executed.has(5)) {
         await this.runMigrationV5();
+      }
+      if (!executed.has(6)) {
+        await this.runMigrationV6();
+      }
+      if (!executed.has(7)) {
+        await this.runMigrationV7();
       }
     } catch (err) {
       console.error('Error running SQLite migrations:', err);
@@ -1212,6 +1240,356 @@ export class SqliteService {
       );
       await this.db.execute('COMMIT;');
       console.log('✓ Migration v5 verified and recorded.');
+    } catch (e) {
+      await this.db.execute('ROLLBACK;');
+      throw e;
+    }
+  }
+
+  private static async runMigrationV6(): Promise<void> {
+    if (!this.db) return;
+    console.log('🔄 Running Migration v6: Independent dual-currency personal & other debts...');
+
+    const existingPersonalDebts = (await this.loadPersonalDebts()) || [];
+    const existingOtherDebts = (await this.loadOtherDebts()) || [];
+    const existingOtherPayments = (await this.loadOtherDebtPayments()) || [];
+
+    // 1. Pre-migration safety backup before altering or enriching debt tables
+    if (
+      existingPersonalDebts.length > 0 ||
+      existingOtherDebts.length > 0 ||
+      existingOtherPayments.length > 0
+    ) {
+      const safetyPayload = JSON.stringify({
+        appName: 'مركز العطايا لتوزيع المواد الغذائية',
+        preMigrationBackupForVersion: 6,
+        createdAt: new Date().toISOString(),
+        personalDebts: existingPersonalDebts,
+        otherDebts: existingOtherDebts,
+        otherDebtPayments: existingOtherPayments,
+      });
+      await this.db.run(
+        'INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?);',
+        ['pre_v6_safety_backup', safetyPayload]
+      );
+
+      const verifyRes = await this.db.query(
+        'SELECT value FROM app_settings WHERE key = ?;',
+        ['pre_v6_safety_backup']
+      );
+      const rawReadback = verifyRes.values?.[0]?.value;
+      if (!rawReadback || typeof rawReadback !== 'string') {
+        throw new Error('فشل التحقق من قراءة النسخة الاحتياطية الآمنة قبل ترحيل الديون (v6).');
+      }
+      const parsed = JSON.parse(rawReadback);
+      if (
+        !Array.isArray(parsed.otherDebts) ||
+        parsed.otherDebts.length !== existingOtherDebts.length ||
+        !Array.isArray(parsed.personalDebts) ||
+        parsed.personalDebts.length !== existingPersonalDebts.length
+      ) {
+        throw new Error('فشل التحقق من سلامة النسخة الاحتياطية الآمنة قبل ترحيل الديون (v6).');
+      }
+    }
+
+    // 2. Safely add new dual-currency columns to existing SQLite tables
+    const alterStatements = [
+      'ALTER TABLE personal_debts ADD COLUMN type TEXT;',
+      'ALTER TABLE personal_debts ADD COLUMN amountSYP REAL;',
+      'ALTER TABLE personal_debts ADD COLUMN amountUSD REAL;',
+      'ALTER TABLE personal_debts ADD COLUMN paidSYP REAL;',
+      'ALTER TABLE personal_debts ADD COLUMN paidUSD REAL;',
+      'ALTER TABLE personal_debts ADD COLUMN remainingSYP REAL;',
+      'ALTER TABLE personal_debts ADD COLUMN remainingUSD REAL;',
+      'ALTER TABLE other_debts ADD COLUMN amountSYP REAL;',
+      'ALTER TABLE other_debts ADD COLUMN amountUSD REAL;',
+      'ALTER TABLE other_debts ADD COLUMN paidSYP REAL;',
+      'ALTER TABLE other_debts ADD COLUMN paidUSD REAL;',
+      'ALTER TABLE other_debts ADD COLUMN remainingSYP REAL;',
+      'ALTER TABLE other_debts ADD COLUMN remainingUSD REAL;',
+      'ALTER TABLE other_debt_payments ADD COLUMN paidSYP REAL;',
+      'ALTER TABLE other_debt_payments ADD COLUMN paidUSD REAL;',
+      'ALTER TABLE other_debt_payments ADD COLUMN paymentGroupId TEXT;',
+    ];
+    for (const stmt of alterStatements) {
+      try {
+        await this.db.execute(stmt);
+      } catch {
+        // Column may already exist on fresh installs or re-runs
+      }
+    }
+
+    // 3. Non-destructively enrich existing rows with independent SYP / USD fields
+    const normalizedPersonal = existingPersonalDebts.map(normalizePersonalDebtRecord);
+    const normalizedOther = existingOtherDebts.map(normalizeOtherDebtRecord);
+
+    await this.db.execute('BEGIN TRANSACTION;');
+    try {
+      if (normalizedPersonal.length > 0) {
+        await this.db.run('DELETE FROM personal_debts;');
+        for (const d of normalizedPersonal) {
+          await this.db.run(
+            `INSERT INTO personal_debts (id, personName, type, amount, currency, amountSYP, amountUSD, paidSYP, paidUSD, remainingSYP, remainingUSD, date, notes, status, createdAt, updatedAt, raw_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+            [
+              d.id,
+              d.personName,
+              d.type || 'payable',
+              d.amount,
+              d.currency,
+              d.amountSYP || 0,
+              d.amountUSD || 0,
+              d.paidSYP || 0,
+              d.paidUSD || 0,
+              d.remainingSYP || 0,
+              d.remainingUSD || 0,
+              d.date,
+              d.notes || '',
+              d.status || 'active',
+              d.createdAt,
+              d.updatedAt || d.createdAt,
+              JSON.stringify(d),
+            ]
+          );
+        }
+      }
+
+      if (normalizedOther.length > 0) {
+        await this.db.run('DELETE FROM other_debts;');
+        for (const d of normalizedOther) {
+          await this.db.run(
+            `INSERT INTO other_debts (id, personName, type, amount, currency, amountSYP, amountUSD, paidSYP, paidUSD, remainingSYP, remainingUSD, source, destination, date, notes, status, isBusiness, paidAmount, remainingAmount, createdAt, updatedAt, raw_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+            [
+              d.id,
+              d.personName,
+              d.type,
+              d.amount,
+              d.currency,
+              d.amountSYP || 0,
+              d.amountUSD || 0,
+              d.paidSYP || 0,
+              d.paidUSD || 0,
+              d.remainingSYP || 0,
+              d.remainingUSD || 0,
+              d.source,
+              d.destination || '',
+              d.date,
+              d.notes || '',
+              d.status || 'active',
+              d.isBusiness ? 1 : 0,
+              d.paidAmount || 0,
+              d.remainingAmount !== undefined ? d.remainingAmount : d.amount,
+              d.createdAt,
+              d.updatedAt || d.createdAt,
+              JSON.stringify(d),
+            ]
+          );
+        }
+      }
+
+      await this.db.run(
+        'INSERT OR REPLACE INTO schema_migrations (version, migratedAt, details) VALUES (?, ?, ?);',
+        [
+          6,
+          new Date().toISOString(),
+          `Migration v6 completed: personalDebts=${normalizedPersonal.length}, otherDebts=${normalizedOther.length}`,
+        ]
+      );
+      await this.db.execute('COMMIT;');
+      console.log('✓ Migration v6 verified and recorded.');
+    } catch (e) {
+      await this.db.execute('ROLLBACK;');
+      throw e;
+    }
+  }
+
+  private static async runMigrationV7(): Promise<void> {
+    if (!this.db) return;
+    console.log('🔄 Running Migration v7: Business inclusion & opening balance classification for personal/other debts...');
+
+    const existingPersonalDebts = (await this.loadPersonalDebts()) || [];
+    const existingOtherDebts = (await this.loadOtherDebts()) || [];
+    const existingOtherPayments = (await this.loadOtherDebtPayments()) || [];
+    const existingCashTxs = (await this.loadCashTransactions()) || [];
+
+    // 1. Pre-migration safety backup before altering/promoting existing debt rows
+    const safetyPayload = JSON.stringify({
+      appName: 'مركز العطايا لتوزيع المواد الغذائية',
+      preMigrationBackupForVersion: 7,
+      createdAt: new Date().toISOString(),
+      personalDebts: existingPersonalDebts,
+      otherDebts: existingOtherDebts,
+      otherDebtPayments: existingOtherPayments,
+      cashTransactions: existingCashTxs,
+    });
+    await this.db.run(
+      'INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?);',
+      ['pre_v7_safety_backup', safetyPayload]
+    );
+
+    const verifyRes = await this.db.query(
+      'SELECT value FROM app_settings WHERE key = ?;',
+      ['pre_v7_safety_backup']
+    );
+    const rawReadback = verifyRes.values?.[0]?.value;
+    if (!rawReadback || typeof rawReadback !== 'string') {
+      throw new Error('فشل التحقق من قراءة النسخة الاحتياطية الآمنة قبل الترحيل المحاسبي (v7).');
+    }
+    const parsed = JSON.parse(rawReadback);
+    if (
+      !Array.isArray(parsed.otherDebts) ||
+      parsed.otherDebts.length !== existingOtherDebts.length ||
+      !Array.isArray(parsed.personalDebts) ||
+      parsed.personalDebts.length !== existingPersonalDebts.length
+    ) {
+      throw new Error('فشل التحقق من سلامة النسخة الاحتياطية الآمنة قبل الترحيل المحاسبي (v7).');
+    }
+
+    // 2. Safely add new columns to existing SQLite tables
+    const alterStatements = [
+      'ALTER TABLE personal_debts ADD COLUMN isBusiness INTEGER;',
+      'ALTER TABLE personal_debts ADD COLUMN isOpeningBalance INTEGER;',
+      'ALTER TABLE personal_debts ADD COLUMN entryMode TEXT;',
+      'ALTER TABLE other_debts ADD COLUMN isOpeningBalance INTEGER;',
+      'ALTER TABLE other_debts ADD COLUMN entryMode TEXT;',
+    ];
+    for (const stmt of alterStatements) {
+      try {
+        await this.db.execute(stmt);
+      } catch {
+        // Column may already exist on fresh installs or re-runs
+      }
+    }
+
+    // 3. Non-destructively promote pre-v7 debts to business project liabilities/assets while preserving all IDs & balances
+    const upgradedPersonal = existingPersonalDebts.map((pd) => {
+      const hasLinkedCash = existingCashTxs.some(
+        (c) =>
+          c.relatedEntityId === pd.id &&
+          (c.category === 'other_loan_given' || c.category === 'other_loan_received')
+      );
+      const isOpening = hasLinkedCash
+        ? Boolean(pd.isOpeningBalance)
+        : pd.isOpeningBalance !== undefined
+        ? pd.isOpeningBalance
+        : true;
+      return normalizePersonalDebtRecord({
+        ...pd,
+        isBusiness: true,
+        isOpeningBalance: isOpening,
+        entryMode: hasLinkedCash ? 'business_cash' : pd.entryMode || 'opening_balance',
+        source: hasLinkedCash ? 'business_cash' : pd.source || 'opening_balance',
+        destination: hasLinkedCash ? 'business_cash' : pd.destination || 'opening_balance',
+      });
+    });
+
+    const upgradedOther = existingOtherDebts.map((od) => {
+      const hasLinkedCash = existingCashTxs.some(
+        (c) =>
+          c.relatedEntityId === od.id &&
+          (c.category === 'other_loan_given' || c.category === 'other_loan_received')
+      );
+      const usesCash =
+        hasLinkedCash ||
+        (od.type === 'receivable'
+          ? od.source === 'business_cash'
+          : od.destination === 'business_cash');
+      const isOpening = usesCash
+        ? false
+        : od.isOpeningBalance !== undefined
+        ? od.isOpeningBalance
+        : true;
+      return normalizeOtherDebtRecord({
+        ...od,
+        isBusiness: true,
+        isOpeningBalance: isOpening,
+        entryMode: usesCash ? 'business_cash' : od.entryMode || 'opening_balance',
+        source: isOpening && !usesCash ? 'opening_balance' : od.source,
+        destination: isOpening && !usesCash ? 'opening_balance' : od.destination,
+      });
+    });
+
+    await this.db.execute('BEGIN TRANSACTION;');
+    try {
+      if (upgradedPersonal.length > 0) {
+        await this.db.run('DELETE FROM personal_debts;');
+        for (const d of upgradedPersonal) {
+          await this.db.run(
+            `INSERT INTO personal_debts (id, personName, type, amount, currency, amountSYP, amountUSD, paidSYP, paidUSD, remainingSYP, remainingUSD, isBusiness, isOpeningBalance, entryMode, date, notes, status, createdAt, updatedAt, raw_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+            [
+              d.id,
+              d.personName,
+              d.type || 'payable',
+              d.amount,
+              d.currency,
+              d.amountSYP || 0,
+              d.amountUSD || 0,
+              d.paidSYP || 0,
+              d.paidUSD || 0,
+              d.remainingSYP || 0,
+              d.remainingUSD || 0,
+              d.isBusiness !== false ? 1 : 0,
+              d.isOpeningBalance ? 1 : 0,
+              d.entryMode || 'opening_balance',
+              d.date,
+              d.notes || '',
+              d.status || 'active',
+              d.createdAt,
+              d.updatedAt || d.createdAt,
+              JSON.stringify(d),
+            ]
+          );
+        }
+      }
+
+      if (upgradedOther.length > 0) {
+        await this.db.run('DELETE FROM other_debts;');
+        for (const d of upgradedOther) {
+          await this.db.run(
+            `INSERT INTO other_debts (id, personName, type, amount, currency, amountSYP, amountUSD, paidSYP, paidUSD, remainingSYP, remainingUSD, source, destination, date, notes, status, isBusiness, isOpeningBalance, entryMode, paidAmount, remainingAmount, createdAt, updatedAt, raw_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+            [
+              d.id,
+              d.personName,
+              d.type,
+              d.amount,
+              d.currency,
+              d.amountSYP || 0,
+              d.amountUSD || 0,
+              d.paidSYP || 0,
+              d.paidUSD || 0,
+              d.remainingSYP || 0,
+              d.remainingUSD || 0,
+              d.source,
+              d.destination || '',
+              d.date,
+              d.notes || '',
+              d.status || 'active',
+              d.isBusiness ? 1 : 0,
+              d.isOpeningBalance ? 1 : 0,
+              d.entryMode || 'non_cash_project',
+              d.paidAmount || 0,
+              d.remainingAmount !== undefined ? d.remainingAmount : d.amount,
+              d.createdAt,
+              d.updatedAt || d.createdAt,
+              JSON.stringify(d),
+            ]
+          );
+        }
+      }
+
+      await this.db.run(
+        'INSERT OR REPLACE INTO schema_migrations (version, migratedAt, details) VALUES (?, ?, ?);',
+        [
+          7,
+          new Date().toISOString(),
+          `Migration v7 completed: personalDebts=${upgradedPersonal.length}, otherDebts=${upgradedOther.length}`,
+        ]
+      );
+      await this.db.execute('COMMIT;');
+      console.log('✓ Migration v7 verified and recorded.');
     } catch (e) {
       await this.db.execute('ROLLBACK;');
       throw e;
@@ -1832,22 +2210,31 @@ export class SqliteService {
     await this.db.execute('BEGIN TRANSACTION;');
     try {
       await this.db.run('DELETE FROM other_debts;');
-      for (const d of debts) {
+      for (const rawDebt of debts) {
+        const d = normalizeOtherDebtRecord(rawDebt);
         await this.db.run(
-          `INSERT INTO other_debts (id, personName, type, amount, currency, source, destination, date, notes, status, isBusiness, paidAmount, remainingAmount, createdAt, updatedAt, raw_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+          `INSERT INTO other_debts (id, personName, type, amount, currency, amountSYP, amountUSD, paidSYP, paidUSD, remainingSYP, remainingUSD, source, destination, date, notes, status, isBusiness, isOpeningBalance, entryMode, paidAmount, remainingAmount, createdAt, updatedAt, raw_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
           [
             d.id,
             d.personName,
             d.type,
             d.amount,
             d.currency,
+            d.amountSYP || 0,
+            d.amountUSD || 0,
+            d.paidSYP || 0,
+            d.paidUSD || 0,
+            d.remainingSYP || 0,
+            d.remainingUSD || 0,
             d.source,
             d.destination || '',
             d.date,
             d.notes || '',
             d.status || 'active',
             d.isBusiness ? 1 : 0,
+            d.isOpeningBalance ? 1 : 0,
+            d.entryMode || 'non_cash_project',
             d.paidAmount || 0,
             d.remainingAmount !== undefined ? d.remainingAmount : d.amount,
             d.createdAt,
@@ -1867,7 +2254,7 @@ export class SqliteService {
     if (!this.db || !this.isNativeAndroid()) return null;
     const res = await this.db.query('SELECT raw_json FROM other_debts;');
     if (res.values) {
-      return res.values.map((row: any) => JSON.parse(row.raw_json));
+      return res.values.map((row: any) => normalizeOtherDebtRecord(JSON.parse(row.raw_json)));
     }
     return [];
   }
@@ -1878,15 +2265,26 @@ export class SqliteService {
     await this.db.execute('BEGIN TRANSACTION;');
     try {
       await this.db.run('DELETE FROM personal_debts;');
-      for (const d of debts) {
+      for (const rawDebt of debts) {
+        const d = normalizePersonalDebtRecord(rawDebt);
         await this.db.run(
-          `INSERT INTO personal_debts (id, personName, amount, currency, date, notes, status, createdAt, updatedAt, raw_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+          `INSERT INTO personal_debts (id, personName, type, amount, currency, amountSYP, amountUSD, paidSYP, paidUSD, remainingSYP, remainingUSD, isBusiness, isOpeningBalance, entryMode, date, notes, status, createdAt, updatedAt, raw_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
           [
             d.id,
             d.personName,
+            d.type || 'payable',
             d.amount,
             d.currency,
+            d.amountSYP || 0,
+            d.amountUSD || 0,
+            d.paidSYP || 0,
+            d.paidUSD || 0,
+            d.remainingSYP || 0,
+            d.remainingUSD || 0,
+            d.isBusiness !== false ? 1 : 0,
+            d.isOpeningBalance ? 1 : 0,
+            d.entryMode || 'non_cash_project',
             d.date,
             d.notes || '',
             d.status || 'active',
@@ -1907,7 +2305,7 @@ export class SqliteService {
     if (!this.db || !this.isNativeAndroid()) return null;
     const res = await this.db.query('SELECT raw_json FROM personal_debts;');
     if (res.values) {
-      return res.values.map((row: any) => JSON.parse(row.raw_json));
+      return res.values.map((row: any) => normalizePersonalDebtRecord(JSON.parse(row.raw_json)));
     }
     return [];
   }
@@ -1963,14 +2361,17 @@ export class SqliteService {
       await this.db.run('DELETE FROM other_debt_payments;');
       for (const p of payments) {
         await this.db.run(
-          `INSERT INTO other_debt_payments (id, debtId, personName, amount, currency, paymentCurrency, paymentAmount, allocatedAmount, allocatedCurrency, exchangeRate, destination, source, date, notes, createdAt, raw_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+          `INSERT INTO other_debt_payments (id, debtId, personName, amount, currency, paidSYP, paidUSD, paymentGroupId, paymentCurrency, paymentAmount, allocatedAmount, allocatedCurrency, exchangeRate, destination, source, date, notes, createdAt, raw_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
           [
             p.id,
             p.debtId,
             p.personName,
             p.amount,
             p.currency,
+            p.paidSYP !== undefined ? p.paidSYP : p.currency === 'SYP' ? p.amount : 0,
+            p.paidUSD !== undefined ? p.paidUSD : p.currency === 'USD' ? p.amount : 0,
+            p.paymentGroupId || '',
             p.paymentCurrency || p.currency,
             p.paymentAmount || p.amount,
             p.allocatedAmount || p.amount,

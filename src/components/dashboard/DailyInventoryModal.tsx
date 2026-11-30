@@ -46,7 +46,7 @@ export const DailyInventoryModal: React.FC<DailyInventoryModalProps> = ({
   const [isSavingPdf, setIsSavingPdf] = useState(false);
   const [asOfDate, setAsOfDate] = useState<string>(new Date().toISOString().slice(0, 10));
   const [activeTab, setActiveTab] = useState<
-    'summary' | 'reconciliation' | 'inventory' | 'customers' | 'suppliers' | 'partners'
+    'summary' | 'reconciliation' | 'openingBalances' | 'inventory' | 'customers' | 'suppliers' | 'partners'
   >('summary');
   const [shareSuccess, setShareSuccess] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -283,6 +283,19 @@ export const DailyInventoryModal: React.FC<DailyInventoryModalProps> = ({
 
           <button
             type="button"
+            onClick={() => setActiveTab('openingBalances')}
+            className={`py-2 px-3 rounded-xl transition-all whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+              activeTab === 'openingBalances'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs font-black'
+                : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+            }`}
+          >
+            <Calendar className="w-3.5 h-3.5 text-indigo-600" />
+            <span>الأرصدة الافتتاحية ({audit.openingBalancesReport?.openingDebtsList.length || 0})</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab('inventory')}
             className={`py-2 px-3 rounded-xl transition-all whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
               activeTab === 'inventory'
@@ -503,27 +516,27 @@ export const DailyInventoryModal: React.FC<DailyInventoryModalProps> = ({
                   </div>
                 </div>
 
-                {/* 5. Personal Debts Card (معزولة تماماً عن حسابات وأصول العمل) */}
-                <div className="p-3 bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/40 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
+                {/* 5. Personal Debts Integrated Card (جزء من موجودات والتزامات المشروع) */}
+                <div className="p-3.5 bg-indigo-50/70 dark:bg-indigo-950/20 border border-indigo-200 dark:border-indigo-800/40 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
                   <div className="flex items-center gap-2">
-                    <UserMinus className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                    <UserMinus className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
                     <div>
-                      <span className="font-bold text-amber-900 dark:text-amber-200">
-                        ديوني الشخصية (معزولة تماماً عن موجودات والتزامات العمل):
+                      <span className="font-bold text-indigo-900 dark:text-indigo-200">
+                        الديون الشخصية للمشروع (تدخل في الميزانية العامة وصافي القيمة):
                       </span>
-                      <span className="text-[10px] text-amber-700 dark:text-amber-300 block">
-                        لا تدخل في رأس المال أو حقوق الملكية أو أرباح المشروع
+                      <span className="text-[10px] text-indigo-700 dark:text-indigo-300 block">
+                        الالتزامات ترفع المطلوبات وتخفض صافي المشروع، والذمم المدينة ترفع الأصول — ولا تعدّل الصندوق إلا بحركة نقدية فعلية
                       </span>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-4 font-mono font-bold text-amber-900 dark:text-amber-100">
-                    <span>
-                      {(audit.personalDebtsSYP || 0).toLocaleString('en-US')} ل.س
+                  <div className="flex flex-wrap items-center gap-3 font-mono font-bold text-xs">
+                    <span className="text-rose-700 dark:text-rose-300">
+                      علينا: ${(audit.personalPayablesUSD || 0).toLocaleString('en-US')} / {(audit.personalPayablesSYP || 0).toLocaleString('en-US')} ل.س
                     </span>
-                    <span>+</span>
-                    <span>
-                      ${(audit.personalDebtsUSD || 0).toLocaleString('en-US')} USD
+                    <span className="text-slate-400">•</span>
+                    <span className="text-emerald-700 dark:text-emerald-300">
+                      لنا: ${(audit.personalReceivablesUSD || 0).toLocaleString('en-US')} / {(audit.personalReceivablesSYP || 0).toLocaleString('en-US')} ل.س
                     </span>
                   </div>
                 </div>
@@ -657,7 +670,7 @@ export const DailyInventoryModal: React.FC<DailyInventoryModalProps> = ({
                       الصافي الفعلي للمشروع (Net Worth & Equity)
                     </h3>
                     <p className="text-xs text-slate-300 mt-0.5">
-                      (نقدية الصندوق + بضاعة المستودع + ديون العملاء) - ديون الموردين
+                      (نقدية الصندوق + بضاعة المستودع + ديون العملاء + الذمم المدينة) - (ديون الموردين + الالتزامات والديون الشخصية)
                     </p>
                   </div>
                   <div className="w-10 h-10 rounded-2xl bg-[#FFAA47] text-slate-950 flex items-center justify-center font-bold">
@@ -763,14 +776,26 @@ export const DailyInventoryModal: React.FC<DailyInventoryModalProps> = ({
                     </div>
                     {(audit.otherReceivablesSYP || 0) > 0 && (
                       <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex justify-between">
-                        <span className="text-slate-600 dark:text-slate-400">• ديون عمل أخرى لنا بالليرة:</span>
+                        <span className="text-slate-600 dark:text-slate-400">• ديون أخرى لنا بالليرة:</span>
                         <span className="font-mono font-bold text-slate-900 dark:text-white">{audit.otherReceivablesSYP?.toLocaleString()} ل.س</span>
                       </div>
                     )}
                     {(audit.otherReceivablesUSD || 0) > 0 && (
                       <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex justify-between">
-                        <span className="text-slate-600 dark:text-slate-400">• ديون عمل أخرى لنا بالدولار:</span>
+                        <span className="text-slate-600 dark:text-slate-400">• ديون أخرى لنا بالدولار:</span>
                         <span className="font-mono font-bold text-sky-600">${audit.otherReceivablesUSD?.toLocaleString()}</span>
+                      </div>
+                    )}
+                    {(audit.personalReceivablesSYP || 0) > 0 && (
+                      <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex justify-between">
+                        <span className="text-slate-600 dark:text-slate-400">• ديون شخصية للمشروع لنا (ليرة):</span>
+                        <span className="font-mono font-bold text-slate-900 dark:text-white">{audit.personalReceivablesSYP?.toLocaleString()} ل.س</span>
+                      </div>
+                    )}
+                    {(audit.personalReceivablesUSD || 0) > 0 && (
+                      <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex justify-between">
+                        <span className="text-slate-600 dark:text-slate-400">• ديون شخصية للمشروع لنا (دولار):</span>
+                        <span className="font-mono font-bold text-emerald-600">${audit.personalReceivablesUSD?.toLocaleString()}</span>
                       </div>
                     )}
                   </div>
@@ -793,14 +818,26 @@ export const DailyInventoryModal: React.FC<DailyInventoryModalProps> = ({
                     </div>
                     {(audit.otherPayablesSYP || 0) > 0 && (
                       <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex justify-between">
-                        <span className="text-slate-600 dark:text-slate-400">• التزامات عمل أخرى بالليرة:</span>
+                        <span className="text-slate-600 dark:text-slate-400">• التزامات أخرى علينا بالليرة:</span>
                         <span className="font-mono font-bold text-slate-900 dark:text-white">{audit.otherPayablesSYP?.toLocaleString()} ل.س</span>
                       </div>
                     )}
                     {(audit.otherPayablesUSD || 0) > 0 && (
                       <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex justify-between">
-                        <span className="text-slate-600 dark:text-slate-400">• التزامات عمل أخرى بالدولار:</span>
+                        <span className="text-slate-600 dark:text-slate-400">• التزامات أخرى علينا بالدولار:</span>
                         <span className="font-mono font-bold text-red-600">${audit.otherPayablesUSD?.toLocaleString()}</span>
+                      </div>
+                    )}
+                    {(audit.personalPayablesSYP || 0) > 0 && (
+                      <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex justify-between">
+                        <span className="text-slate-600 dark:text-slate-400">• ديون شخصية علينا للمشروع (ليرة):</span>
+                        <span className="font-mono font-bold text-slate-900 dark:text-white">{audit.personalPayablesSYP?.toLocaleString()} ل.س</span>
+                      </div>
+                    )}
+                    {(audit.personalPayablesUSD || 0) > 0 && (
+                      <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex justify-between">
+                        <span className="text-slate-600 dark:text-slate-400">• ديون شخصية علينا للمشروع (دولار):</span>
+                        <span className="font-mono font-bold text-red-600">${audit.personalPayablesUSD?.toLocaleString()}</span>
                       </div>
                     )}
                   </div>
@@ -839,6 +876,19 @@ export const DailyInventoryModal: React.FC<DailyInventoryModalProps> = ({
                       <span>3. رأس المال المسترد (Capital Repayments):</span>
                       <span className="font-mono font-bold text-orange-600">
                         -${audit.capitalReconciliation?.capitalRepaymentsUSD.toLocaleString()}
+                      </span>
+                    </div>
+                  )}
+
+                  {(audit.capitalReconciliation?.openingDebtsEquityOffsetUSD || 0) !== 0 && (
+                    <div className="flex justify-between p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                      <div>
+                        <span className="font-bold">أثر الأرصدة الافتتاحية للديون الشخصية والأخرى (بدون صندوق):</span>
+                        <span className="block text-[10px] text-slate-400">صافي الذمم المدينة مطروحاً منها الالتزامات الافتتاحية (لا تعدّ ربحاً ولا خسارة تشغيلية)</span>
+                      </div>
+                      <span className={`font-mono font-bold ${(audit.capitalReconciliation?.openingDebtsEquityOffsetUSD || 0) >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                        {(audit.capitalReconciliation?.openingDebtsEquityOffsetUSD || 0) >= 0 ? '+' : ''}
+                        ${Math.round(audit.capitalReconciliation?.openingDebtsEquityOffsetUSD || 0).toLocaleString()}
                       </span>
                     </div>
                   )}
@@ -974,6 +1024,152 @@ export const DailyInventoryModal: React.FC<DailyInventoryModalProps> = ({
                     </div>
                   )}
                 </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 7: OPENING BALANCES REPORT (تقرير الأرصدة الافتتاحية) */}
+          {activeTab === 'openingBalances' && audit.openingBalancesReport && (
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
+                    <Calendar className="w-4 h-4 text-indigo-600" />
+                    <span>تقرير الأرصدة الافتتاحية للمشروع</span>
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    يعرض الصندوق الافتتاحي، أرصدة العملاء والموردين الافتتاحية، والديون الشخصية والالتزامات الافتتاحية بالدولار والليرة دون دمج العملات
+                  </p>
+                </div>
+                <span className="px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-mono text-[11px] font-bold">
+                  1$ = {audit.openingBalancesReport.exchangeRate.toLocaleString('en-US')} ل.س
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div className="p-3.5 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/50 space-y-1">
+                  <span className="font-bold text-emerald-800 dark:text-emerald-300 block">
+                    الصندوق الافتتاحي
+                  </span>
+                  <div className="font-mono font-black text-slate-900 dark:text-white">
+                    ${audit.openingBalancesReport.cashOpeningUSD.toLocaleString('en-US')}
+                  </div>
+                  <div className="font-mono text-slate-600 dark:text-slate-300">
+                    {audit.openingBalancesReport.cashOpeningSYP.toLocaleString('en-US')} ل.س
+                  </div>
+                  <div className="text-[10px] text-emerald-700 dark:text-emerald-400 font-mono pt-1 border-t border-emerald-200/60 dark:border-emerald-900/40">
+                    المعادل: ~${audit.openingBalancesReport.cashOpeningInUSD.toLocaleString('en-US')}
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-sky-50/70 dark:bg-sky-950/20 border border-sky-200 dark:border-sky-900/50 space-y-1">
+                  <span className="font-bold text-sky-800 dark:text-sky-300 block">
+                    أرصدة العملاء الافتتاحية (لنا)
+                  </span>
+                  <div className="font-mono font-black text-slate-900 dark:text-white">
+                    ${audit.openingBalancesReport.customerOpeningUSD.toLocaleString('en-US')}
+                  </div>
+                  <div className="font-mono text-slate-600 dark:text-slate-300">
+                    {audit.openingBalancesReport.customerOpeningSYP.toLocaleString('en-US')} ل.س
+                  </div>
+                  <div className="text-[10px] text-sky-700 dark:text-sky-400 font-mono pt-1 border-t border-sky-200/60 dark:border-sky-900/40">
+                    المعادل: ~${audit.openingBalancesReport.customerOpeningInUSD.toLocaleString('en-US')}
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/50 space-y-1">
+                  <span className="font-bold text-rose-800 dark:text-rose-300 block">
+                    أرصدة الموردين الافتتاحية (علينا)
+                  </span>
+                  <div className="font-mono font-black text-slate-900 dark:text-white">
+                    ${audit.openingBalancesReport.supplierOpeningUSD.toLocaleString('en-US')}
+                  </div>
+                  <div className="font-mono text-slate-600 dark:text-slate-300">
+                    {audit.openingBalancesReport.supplierOpeningSYP.toLocaleString('en-US')} ل.س
+                  </div>
+                  <div className="text-[10px] text-rose-700 dark:text-rose-400 font-mono pt-1 border-t border-rose-200/60 dark:border-rose-900/40">
+                    المعادل: ~${audit.openingBalancesReport.supplierOpeningInUSD.toLocaleString('en-US')}
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/20 border border-indigo-200 dark:border-indigo-900/50 space-y-1">
+                  <span className="font-bold text-indigo-800 dark:text-indigo-300 block">
+                    ديون شخصية وأخرى افتتاحية
+                  </span>
+                  <div className="font-mono font-bold text-emerald-700 dark:text-emerald-300">
+                    لنا: ${audit.openingBalancesReport.personalAndOtherOpeningReceivablesUSD.toLocaleString('en-US')} | {audit.openingBalancesReport.personalAndOtherOpeningReceivablesSYP.toLocaleString('en-US')} ل.س
+                  </div>
+                  <div className="font-mono font-bold text-rose-700 dark:text-rose-300">
+                    علينا: ${audit.openingBalancesReport.personalAndOtherOpeningPayablesUSD.toLocaleString('en-US')} | {audit.openingBalancesReport.personalAndOtherOpeningPayablesSYP.toLocaleString('en-US')} ل.س
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-[#153243] text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div className="space-y-1">
+                  <span className="text-[#FFAA47] font-bold block">صافي القيمة الافتتاحية للمشروع</span>
+                  <div className="text-slate-300">
+                    إجمالي الأصول الافتتاحية (${audit.openingBalancesReport.totalOpeningAssetsUSD.toLocaleString('en-US')}) - الالتزامات الافتتاحية (${audit.openingBalancesReport.totalOpeningLiabilitiesUSD.toLocaleString('en-US')})
+                  </div>
+                </div>
+                <div className="text-left sm:text-right font-mono">
+                  <div className="text-xl font-black text-white">
+                    ${audit.openingBalancesReport.netOpeningWorthUSD.toLocaleString('en-US')} USD
+                  </div>
+                  <div className="text-xs text-slate-300">
+                    ~ {audit.openingBalancesReport.netOpeningWorthSYP.toLocaleString('en-US')} ل.س
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+                <div className="p-3.5 border-b border-slate-200 dark:border-slate-700/60 font-bold text-xs text-slate-800 dark:text-slate-200">
+                  تفاصيل الديون الشخصية والالتزامات الافتتاحية المسجلة ({audit.openingBalancesReport.openingDebtsList.length})
+                </div>
+
+                {audit.openingBalancesReport.openingDebtsList.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-slate-400">
+                    لا توجد ديون شخصية أو التزامات مسجلة كرصيد افتتاحي
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-200 dark:divide-slate-700/60 text-xs">
+                    {audit.openingBalancesReport.openingDebtsList.map((item) => (
+                      <div key={`${item.sourceTable}_${item.id}`} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-slate-900 dark:text-white">{item.personName}</span>
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                              item.type === 'payable'
+                                ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                                : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                            }`}>
+                              {item.type === 'payable' ? 'التزام علينا' : 'ذمة لنا'}
+                            </span>
+                            <span className="text-[10px] text-slate-500">
+                              ({item.sourceTable === 'personal_debts' ? 'ديوني الشخصية' : 'الالتزامات الأخرى'})
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5 font-mono">
+                            {new Date(item.date).toLocaleDateString('ar-SY')} {item.notes ? `• ${item.notes}` : ''}
+                          </div>
+                        </div>
+
+                        <div className="text-left font-mono space-y-0.5">
+                          {item.amountUSD > 0 && (
+                            <div className="text-emerald-700 dark:text-emerald-400 font-bold">
+                              الأصل: ${item.amountUSD.toLocaleString('en-US')} • المتبقي: ${item.remainingUSD.toLocaleString('en-US')}
+                            </div>
+                          )}
+                          {item.amountSYP > 0 && (
+                            <div className="text-amber-700 dark:text-amber-400 font-bold">
+                              الأصل: {item.amountSYP.toLocaleString('en-US')} ل.س • المتبقي: {item.remainingSYP.toLocaleString('en-US')} ل.س
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )}

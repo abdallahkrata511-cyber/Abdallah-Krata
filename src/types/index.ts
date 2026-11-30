@@ -528,14 +528,26 @@ export interface DailyInventoryAudit {
     usd: number;
     totalInUSD: number;
   }>;
-  // Other Receivables & Payables (ديون أخرى للعمل وعلينا)
+  // Other & Personal Business Receivables & Payables (الديون الشخصية والالتزامات الأخرى للمشروع)
   otherReceivablesSYP?: number;
   otherReceivablesUSD?: number;
   otherReceivablesInUSD?: number;
   otherPayablesSYP?: number;
   otherPayablesUSD?: number;
   otherPayablesInUSD?: number;
-  // Personal Debts (ديوني الشخصية - معزولة عن أصول العمل)
+  personalReceivablesSYP?: number;
+  personalReceivablesUSD?: number;
+  personalReceivablesInUSD?: number;
+  personalPayablesSYP?: number;
+  personalPayablesUSD?: number;
+  personalPayablesInUSD?: number;
+  combinedOtherAndPersonalReceivablesSYP?: number;
+  combinedOtherAndPersonalReceivablesUSD?: number;
+  combinedOtherAndPersonalReceivablesInUSD?: number;
+  combinedOtherAndPersonalPayablesSYP?: number;
+  combinedOtherAndPersonalPayablesUSD?: number;
+  combinedOtherAndPersonalPayablesInUSD?: number;
+  // Personal Debts Totals (توافقية)
   personalDebtsSYP?: number;
   personalDebtsUSD?: number;
   // Inventory (Independent SYP & USD classifications)
@@ -580,7 +592,49 @@ export interface DailyInventoryAudit {
   reconciliation: ProjectReconciliation;
   capitalReconciliation?: CapitalReconciliation;
   inventoryValuation?: InventoryValuationBreakdown;
+  openingBalancesReport?: OpeningBalancesReport;
   migrationReport?: InventoryMigrationReport | null;
+}
+
+export interface OpeningDebtReportEntry {
+  id: string;
+  sourceTable: 'other_debts' | 'personal_debts';
+  personName: string;
+  type: OtherDebtType;
+  amountSYP: number;
+  amountUSD: number;
+  paidSYP: number;
+  paidUSD: number;
+  remainingSYP: number;
+  remainingUSD: number;
+  remainingInUSD: number;
+  date: string;
+  notes?: string;
+}
+
+export interface OpeningBalancesReport {
+  asOfDate: string;
+  exchangeRate: number;
+  cashOpeningSYP: number;
+  cashOpeningUSD: number;
+  cashOpeningInUSD: number;
+  customerOpeningSYP: number;
+  customerOpeningUSD: number;
+  customerOpeningInUSD: number;
+  supplierOpeningSYP: number;
+  supplierOpeningUSD: number;
+  supplierOpeningInUSD: number;
+  personalAndOtherOpeningReceivablesSYP: number;
+  personalAndOtherOpeningReceivablesUSD: number;
+  personalAndOtherOpeningReceivablesInUSD: number;
+  personalAndOtherOpeningPayablesSYP: number;
+  personalAndOtherOpeningPayablesUSD: number;
+  personalAndOtherOpeningPayablesInUSD: number;
+  openingDebtsList: OpeningDebtReportEntry[];
+  totalOpeningAssetsUSD: number;
+  totalOpeningLiabilitiesUSD: number;
+  netOpeningWorthUSD: number;
+  netOpeningWorthSYP: number;
 }
 
 export interface InventoryValuationBreakdown {
@@ -623,44 +677,75 @@ export interface InventoryMigrationReport {
 }
 
 // ----------------------------------------------------
-// ديوني الشخصية (معزولة تماماً عن حسابات العمل)
+// الديون الشخصية والالتزامات الأخرى (تخص المشروع - مركز العطايا)
 // ----------------------------------------------------
+export type OtherDebtType = 'receivable' | 'payable'; // 'receivable' = دين لنا | 'payable' = دين علينا
+export type DebtSource = 'business_cash' | 'personal_cash' | 'opening_balance' | 'other_project_account';
+export type DebtDestination = 'business_cash' | 'personal_cash' | 'opening_balance' | 'other_project_account';
+export type DebtEntryMode = 'opening_balance' | 'business_cash' | 'non_cash_project';
+export type DebtStatus = 'active' | 'partially_paid' | 'settled';
+
+export interface PersonalDebtPayment {
+  id: string;
+  debtId: string;
+  amountSYP: number;
+  amountUSD: number;
+  source?: DebtSource;
+  destination?: DebtDestination;
+  date: string;
+  notes?: string;
+  createdAt: string;
+}
+
 export interface PersonalDebt {
   id: string;
-  personName: string; // اسم الدائن / الشخص المقرض
-  amount: number; // المبلغ
+  personName: string; // اسم الدائن / الشخص
+  type?: OtherDebtType; // 'payable' (التزام علينا) | 'receivable' (ذمة مدينة لنا)
+  amount: number; // المبلغ الأساسي للتوافقية
   currency: Currency; // SYP أو USD
+  amountSYP?: number; // المبلغ بالليرة السورية (مستقل)
+  amountUSD?: number; // المبلغ بالدولار الأمريكي (مستقل)
+  paidSYP?: number; // المدفوع بالليرة السورية
+  paidUSD?: number; // المدفوع بالدولار الأمريكي
+  remainingSYP?: number; // المتبقي بالليرة السورية
+  remainingUSD?: number; // المتبقي بالدولار الأمريكي
+  isBusiness?: boolean; // true = يخص المشروع (يدخل في الميزانية وصافي القيمة)
+  isOpeningBalance?: boolean; // true = رصيد افتتاحي سابق (لا يغيّر الصندوق)
+  entryMode?: DebtEntryMode;
+  source?: DebtSource;
+  destination?: DebtDestination;
+  payments?: PersonalDebtPayment[];
   date: string; // التاريخ
   notes?: string; // ملاحظات
-  status: 'active' | 'settled'; // نشط / مسدد
+  status: DebtStatus; // نشط / مسدد جزئياً / مسدد
   createdAt: string;
   updatedAt: string;
 }
 
-// ----------------------------------------------------
-// الديون والالتزامات الأخرى (خارج الزبائن والموردين)
-// ----------------------------------------------------
-export type OtherDebtType = 'receivable' | 'payable'; // 'receivable' = دين لنا | 'payable' = دين علينا
-export type DebtSource = 'business_cash' | 'personal_cash'; // 'من صندوق العمل' | 'من مالي الشخصي'
-export type DebtDestination = 'business_cash' | 'personal_cash'; // 'إلى صندوق العمل' | 'إلى مالي الشخصي'
-export type DebtStatus = 'active' | 'partially_paid' | 'settled';
-
 export interface OtherDebt {
   id: string;
   personName: string; // اسم الشخص / الصديق / المقرض / المقترض
-  type: OtherDebtType; // 'receivable' = دين لنا | 'payable' = دين علينا
-  amount: number; // المبلغ
-  currency: Currency; // SYP أو USD
-  source: DebtSource; // 'من صندوق العمل' | 'من مالي الشخصي'
-  destination?: DebtDestination; // 'إلى صندوق العمل' | 'إلى مالي الشخصي'
+  type: OtherDebtType; // 'receivable' = دين لنا (ذمة مدينة) | 'payable' = دين علينا (التزام)
+  amount: number; // المبلغ للتوافقية
+  currency: Currency; // SYP أو USD للتوافقية
+  amountSYP?: number; // المبلغ الأصلي بالليرة السورية (مستقل)
+  amountUSD?: number; // المبلغ الأصلي بالدولار الأمريكي (مستقل)
+  paidSYP?: number; // المسدد بالليرة السورية (مستقل)
+  paidUSD?: number; // المسدد بالدولار الأمريكي (مستقل)
+  remainingSYP?: number; // المتبقي بالليرة السورية (مستقل)
+  remainingUSD?: number; // المتبقي بالدولار الأمريكي (مستقل)
+  source: DebtSource; // 'business_cash' | 'opening_balance' | 'other_project_account' | 'personal_cash'
+  destination?: DebtDestination;
   date: string; // تاريخ الحركة
   notes?: string;
   status: DebtStatus;
-  paidAmount?: number; // المبالغ المسددة حتى الآن بنفس العملة
-  remainingAmount?: number; // المتبقي
+  paidAmount?: number; // المبالغ المسددة حتى الآن (توافقية)
+  remainingAmount?: number; // المتبقي (توافقية)
   creditAmount?: number; // رصيد دائن ناتج عن دفع زائد (Overpayment)
-  isBusiness: boolean; // true = خاص بالعمل/المشروع (يدخل في الموجودات/الالتزامات) | false = شخصي
-  sourceOrDestination?: 'business_cash' | 'personal_cash'; // توافقية
+  isBusiness: boolean; // true = خاص بالعمل/المشروع (يدخل في الموجودات/الالتزامات)
+  isOpeningBalance?: boolean; // true = رصيد افتتاحي سابق
+  entryMode?: DebtEntryMode;
+  sourceOrDestination?: DebtSource; // توافقية
   isSettled?: boolean; // توافقية
   exchangeRate?: number; // سعر الصرف وقت تسجيل الدين
   createdAt: string;
@@ -673,6 +758,9 @@ export interface OtherDebtPayment {
   personName: string;
   amount: number;
   currency: Currency;
+  paidSYP?: number; // الدفعة بالليرة السورية (عند السداد المتزامن أو المنفصل)
+  paidUSD?: number; // الدفعة بالدولار الأمريكي (عند السداد المتزامن أو المنفصل)
+  paymentGroupId?: string;
   paymentCurrency?: Currency; // عملة الدفعة الأصلية في حال السداد بعملة أخرى
   paymentAmount?: number; // المبلغ المسدد بالعملة الأصلية
   allocatedAmount?: number; // المبلغ المخصوم من الدين
@@ -755,9 +843,15 @@ export interface CapitalReconciliation {
   customerReceivablesSYP: number;
   customerReceivablesUSD: number;
   customerReceivablesInUSD: number;
-  otherReceivablesSYP: number; // ديون العمل لنا بالليرة
-  otherReceivablesUSD: number; // ديون العمل لنا بالدولار
+  otherReceivablesSYP: number; // ديون أخرى لنا بالليرة
+  otherReceivablesUSD: number; // ديون أخرى لنا بالدولار
   otherReceivablesInUSD: number;
+  personalReceivablesSYP?: number; // ديون شخصية مدينة لنا بالليرة
+  personalReceivablesUSD?: number; // ديون شخصية مدينة لنا بالدولار
+  personalReceivablesInUSD?: number;
+  combinedOtherAndPersonalReceivablesSYP?: number;
+  combinedOtherAndPersonalReceivablesUSD?: number;
+  combinedOtherAndPersonalReceivablesInUSD?: number;
   inventoryCostSYP: number; // بضاعة المستودع بسعر التكلفة التاريخية ليرة
   inventoryCostUSD: number; // بضاعة المستودع بسعر التكلفة التاريخية دولار
   inventoryInUSD: number; // إجمالي البضاعة بالتكلفة معادلة بالدولار
@@ -767,10 +861,17 @@ export interface CapitalReconciliation {
   supplierDebtSYP: number;
   supplierDebtUSD: number;
   supplierDebtInUSD: number;
-  otherPayablesSYP: number; // ديون العمل علينا بالليرة
-  otherPayablesUSD: number; // ديون العمل علينا بالدولار
+  otherPayablesSYP: number; // التزامات أخرى علينا بالليرة
+  otherPayablesUSD: number; // التزامات أخرى علينا بالدولار
   otherPayablesInUSD: number;
+  personalPayablesSYP?: number; // ديون شخصية علينا بالليرة
+  personalPayablesUSD?: number; // ديون شخصية علينا بالدولار
+  personalPayablesInUSD?: number;
+  combinedOtherAndPersonalPayablesSYP?: number;
+  combinedOtherAndPersonalPayablesUSD?: number;
+  combinedOtherAndPersonalPayablesInUSD?: number;
   totalLiabilitiesUSD: number; // إجمالي الالتزامات بالدولار
+  openingDebtsEquityOffsetUSD?: number; // صافي الأرصدة الافتتاحية للديون الشخصية والأخرى
 
   // صافي موجودات المشروع وحقوق الملكية
   netBusinessAssetsUSD: number; // الموجودات - الالتزامات

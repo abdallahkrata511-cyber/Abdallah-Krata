@@ -499,10 +499,22 @@ export const buildInventoryAuditHtml = (
               <td style="padding: 8px; font-weight: bold;">$ ${Math.round(auditData.customerDebtsInUSD).toLocaleString()}</td>
             </tr>
             <tr style="border-bottom: 1px solid #e2e8f0;">
+              <td style="padding: 8px; font-weight: bold;">ديون شخصية وأخرى لنا (أصل للمشروع)</td>
+              <td style="padding: 8px; color: #059669; font-weight: bold;">${(auditData.combinedOtherAndPersonalReceivablesSYP || auditData.otherReceivablesSYP || 0).toLocaleString()} ل.س</td>
+              <td style="padding: 8px; color: #059669; font-weight: bold;">$ ${(auditData.combinedOtherAndPersonalReceivablesUSD || auditData.otherReceivablesUSD || 0).toLocaleString()}</td>
+              <td style="padding: 8px; color: #059669; font-weight: bold;">$ ${Math.round(auditData.combinedOtherAndPersonalReceivablesInUSD || auditData.otherReceivablesInUSD || 0).toLocaleString()}</td>
+            </tr>
+            <tr style="border-bottom: 1px solid #e2e8f0;">
               <td style="padding: 8px; font-weight: bold;">ديون الموردين والمطالبات (علينا)</td>
               <td style="padding: 8px; color: #dc2626; font-weight: bold;">${auditData.supplierDebtSYP.toLocaleString()} ل.س</td>
               <td style="padding: 8px; color: #dc2626; font-weight: bold;">$ ${auditData.supplierDebtUSD.toLocaleString()}</td>
               <td style="padding: 8px; color: #dc2626; font-weight: bold;">$ ${Math.round(auditData.supplierDebtsInUSD).toLocaleString()}</td>
+            </tr>
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+              <td style="padding: 8px; font-weight: bold;">التزامات وديون شخصية علينا (على المشروع)</td>
+              <td style="padding: 8px; color: #e11d48; font-weight: bold;">${(auditData.combinedOtherAndPersonalPayablesSYP || auditData.otherPayablesSYP || 0).toLocaleString()} ل.س</td>
+              <td style="padding: 8px; color: #e11d48; font-weight: bold;">$ ${(auditData.combinedOtherAndPersonalPayablesUSD || auditData.otherPayablesUSD || 0).toLocaleString()}</td>
+              <td style="padding: 8px; color: #e11d48; font-weight: bold;">$ ${Math.round(auditData.combinedOtherAndPersonalPayablesInUSD || auditData.otherPayablesInUSD || 0).toLocaleString()}</td>
             </tr>
           </tbody>
         </table>
@@ -542,17 +554,50 @@ export const buildInventoryAuditHtml = (
         </table>
       </div>
 
+      ${auditData.openingBalancesReport ? `
+      <!-- Section: Opening Balances Report -->
+      <div style="margin-bottom: 20px;">
+        <h3 style="font-size: 14px; font-weight: bold; background: #f1f5f9; padding: 8px 12px; border-radius: 8px; margin: 0 0 10px 0; color: #334155; border-right: 4px solid #6366f1;">
+          3. ملخص الأرصدة الافتتاحية للمشروع
+        </h3>
+        <table style="width: 100%; border-collapse: collapse; font-size: 12px;">
+          <tbody>
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+              <td style="padding: 6px 8px; font-weight: bold;">الصندوق الافتتاحي</td>
+              <td style="padding: 6px 8px;">$ ${auditData.openingBalancesReport.cashOpeningUSD.toLocaleString()} + ${auditData.openingBalancesReport.cashOpeningSYP.toLocaleString()} ل.س</td>
+              <td style="padding: 6px 8px; font-weight: bold;">المعادل: $ ${Math.round(auditData.openingBalancesReport.cashOpeningInUSD).toLocaleString()}</td>
+            </tr>
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+              <td style="padding: 6px 8px; font-weight: bold;">الديون الشخصية والأخرى الافتتاحية (لنا)</td>
+              <td style="padding: 6px 8px; color: #059669;">$ ${auditData.openingBalancesReport.personalAndOtherOpeningReceivablesUSD.toLocaleString()} + ${auditData.openingBalancesReport.personalAndOtherOpeningReceivablesSYP.toLocaleString()} ل.س</td>
+              <td style="padding: 6px 8px; font-weight: bold; color: #059669;">المعادل: $ ${Math.round(auditData.openingBalancesReport.personalAndOtherOpeningReceivablesInUSD).toLocaleString()}</td>
+            </tr>
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+              <td style="padding: 6px 8px; font-weight: bold;">الالتزامات والديون الشخصية الافتتاحية (علينا)</td>
+              <td style="padding: 6px 8px; color: #dc2626;">$ ${auditData.openingBalancesReport.personalAndOtherOpeningPayablesUSD.toLocaleString()} + ${auditData.openingBalancesReport.personalAndOtherOpeningPayablesSYP.toLocaleString()} ل.س</td>
+              <td style="padding: 6px 8px; font-weight: bold; color: #dc2626;">المعادل: $ ${Math.round(auditData.openingBalancesReport.personalAndOtherOpeningPayablesInUSD).toLocaleString()}</td>
+            </tr>
+            <tr>
+              <td style="padding: 6px 8px; font-weight: bold;">صافي القيمة الافتتاحية للمشروع</td>
+              <td style="padding: 6px 8px;">${auditData.openingBalancesReport.netOpeningWorthSYP.toLocaleString()} ل.س</td>
+              <td style="padding: 6px 8px; font-weight: bold; color: #4f46e5;">$ ${Math.round(auditData.openingBalancesReport.netOpeningWorthUSD).toLocaleString()}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      ` : ''}
+
       <!-- Section: Final Project Position Summary (صافي المشروع) -->
       <div style="background: #0f172a; color: #ffffff; border-radius: 16px; padding: 20px; margin-top: 24px;">
         <div style="font-size: 15px; font-weight: bold; margin-bottom: 14px; text-align: center; color: #38bdf8;">
           النتيجة الختامية: صافي القيمة الفعلية للمشروع (Equity & Net Worth)
         </div>
         <div style="display: flex; justify-content: space-between; border-bottom: 1px solid #334155; padding-bottom: 8px; font-size: 13px;">
-          <span>إجمالي الموجودات (نقدية + بضاعة + ديون عملاء):</span>
+          <span>إجمالي الموجودات (نقدية + بضاعة + ديون عملاء + ذمم مدينة):</span>
           <span style="font-weight: bold; color: #4ade80;">$ ${Math.round(auditData.totalAssetsUSD).toLocaleString()}</span>
         </div>
         <div style="display: flex; justify-content: space-between; border-bottom: 1px solid #334155; padding: 8px 0; font-size: 13px;">
-          <span>إجمالي الالتزامات (ديون موردين ومطالبات):</span>
+          <span>إجمالي الالتزامات (ديون موردين + التزامات وديون شخصية):</span>
           <span style="font-weight: bold; color: #f87171;">- $ ${Math.round(auditData.totalLiabilitiesUSD).toLocaleString()}</span>
         </div>
         <div style="display: flex; justify-content: space-between; padding-top: 12px; font-size: 16px; font-weight: bold;">

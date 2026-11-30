@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import {
   DollarSign,
@@ -32,6 +32,17 @@ export const UsdPurchaseModal: React.FC<UsdPurchaseModalProps> = ({
   const [exchangeRate, setExchangeRate] = useState<number>(settings.exchangeRate || 15000);
   const [notes, setNotes] = useState<string>('');
   const [date, setDate] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setAmountUSD(0);
+      setExchangeRate(settings.exchangeRate || 15000);
+      setNotes('');
+      setDate(new Date().toISOString().slice(0, 10));
+      setFormError(null);
+    }
+  }, [isOpen, settings.exchangeRate]);
 
   if (!isOpen) return null;
 
@@ -40,13 +51,14 @@ export const UsdPurchaseModal: React.FC<UsdPurchaseModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (amountUSD <= 0) {
-      alert('يرجى تحديد كمية الدولار المشتراة (أكبر من 0)');
+      setFormError('يرجى تحديد كمية الدولار المشتراة (أكبر من 0)');
       return;
     }
     if (exchangeRate <= 0) {
-      alert('يرجى تحديد سعر الصرف الفعلي للشراء');
+      setFormError('يرجى تحديد سعر الصرف الفعلي للشراء');
       return;
     }
+    setFormError(null);
 
     LocalDatabase.addUsdPurchase({
       amountUSD,
@@ -68,6 +80,12 @@ export const UsdPurchaseModal: React.FC<UsdPurchaseModalProps> = ({
       maxWidth="md"
     >
       <form onSubmit={handleSubmit} className="space-y-4 font-display">
+        {formError && (
+          <div className="p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 rounded-xl text-xs font-bold flex items-center gap-2">
+            <span>⚠️</span>
+            <span>{formError}</span>
+          </div>
+        )}
         {/* Accounting explanation box */}
         <div className="p-3.5 bg-blue-50 dark:bg-blue-950/30 rounded-2xl border border-blue-200 dark:border-blue-900/40 text-xs text-blue-900 dark:text-blue-300 leading-relaxed">
           <div className="flex items-start gap-2">

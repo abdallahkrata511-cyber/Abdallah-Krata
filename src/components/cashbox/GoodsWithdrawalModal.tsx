@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Package,
   User,
@@ -29,11 +29,24 @@ export const GoodsWithdrawalModal: React.FC<GoodsWithdrawalModalProps> = ({
 }) => {
   const [person, setPerson] = useState<'abdallah' | 'partner'>('partner');
   const [productId, setProductId] = useState<string>(products[0]?.id || '');
-  const [cartons, setCartons] = useState<number>(1);
+  const [cartons, setCartons] = useState<number>(0);
   const [pieces, setPieces] = useState<number>(0);
   const [notes, setNotes] = useState<string>('');
   const [date, setDate] = useState<string>(new Date().toISOString().slice(0, 10));
   const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setCartons(0);
+      setPieces(0);
+      setNotes('');
+      setFormError(null);
+      setDate(new Date().toISOString().slice(0, 10));
+      if (!productId && products[0]?.id) {
+        setProductId(products[0].id);
+      }
+    }
+  }, [isOpen, products, productId]);
 
   if (!isOpen) return null;
 

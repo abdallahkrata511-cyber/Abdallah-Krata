@@ -4,10 +4,12 @@ import {
   OtherDebtType,
   DebtSource,
   DebtDestination,
+  DebtEntryMode,
   Currency,
   AppSettings,
 } from '../../types';
 import { LocalDatabase } from '../../services/db';
+import { resolveOtherDebtAmounts } from '../../services/debtHelpers';
 import { Modal } from '../common/Modal';
 import { ConfirmDeleteModal } from '../common/ConfirmDeleteModal';
 import { NumberInput } from '../common/NumberInput';
@@ -24,7 +26,7 @@ import {
   HandCoins,
   Building2,
   User,
-  History,
+  AlertCircle,
 } from 'lucide-react';
 
 interface OtherDebtsViewProps {
@@ -36,28 +38,32 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
   settings,
   onRefreshData,
 }) => {
-  const [activeTab, setActiveTab] = useState<OtherDebtType>('receivable');
+  const [activeTab, setActiveTab] = useState<OtherDebtType>('payable');
   const [debts, setDebts] = useState<OtherDebt[]>(LocalDatabase.getOtherDebts());
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingDebt, setEditingDebt] = useState<OtherDebt | null>(null);
 
-  // Repayment Modal
+  // Repayment Modal State (All numeric inputs start at 0)
   const [isRepayModalOpen, setIsRepayModalOpen] = useState(false);
   const [repayTargetDebt, setRepayTargetDebt] = useState<OtherDebt | null>(null);
-  const [repayAmount, setRepayAmount] = useState<number>(0);
-  const [repayCurrency, setRepayCurrency] = useState<Currency>('USD');
+  const [repaySYP, setRepaySYP] = useState<number>(0);
+  const [repayUSD, setRepayUSD] = useState<number>(0);
+  const [useCrossCurrency, setUseCrossCurrency] = useState(false);
+  const [repayCrossAmount, setRepayCrossAmount] = useState<number>(0);
+  const [repayCrossCurrency, setRepayCrossCurrency] = useState<Currency>('SYP');
   const [repayExchangeRate, setRepayExchangeRate] = useState<number>(settings.exchangeRate || 15000);
   const [repayDestination, setRepayDestination] = useState<DebtDestination>('business_cash');
   const [repaySource, setRepaySource] = useState<DebtSource>('business_cash');
   const [repayDate, setRepayDate] = useState(new Date().toISOString().slice(0, 10));
   const [repayNotes, setRepayNotes] = useState('');
+  const [repayError, setRepayError] = useState<string | null>(null);
 
-  // Form State
+  // Form State (All numeric defaults strictly 0, text defaults empty)
+  const [debtType, setDebtType] = useState<OtherDebtType>('payable');
   const [personName, setPersonName] = useState('');
-  const [amount, setAmount] = useState(0);
-  const [currency, setCurrency] = useState<Currency>('USD');
-  const [source, setSource] = useState<DebtSource>('business_cash');
-  const [destination, setDestination] = useState<DebtDestination>('business_cash');
+  const [amountSYP, setAmountSYP] = useState(0);
+  const [amountUSD, setAmountUSD] = useState(0);
+  const [entryMode, setEntryMode] = useState<DebtEntryMode>('opening_balance');
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
@@ -73,11 +79,11 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
 
   const handleOpenAdd = () => {
     setEditingDebt(null);
+    setDebtType(activeTab);
     setPersonName('');
-    setAmount(0);
-    setCurrency('USD');
-    setSource('business_cash');
-    setDestination('business_cash');
+    setAmountSYP(0);
+    setAmountUSD(0);
+    setEntryMode('opening_balance');
     setDate(new Date().toISOString().slice(0, 10));
     setNotes('');
     setFormError(null);
@@ -85,12 +91,20 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
   };
 
   const handleOpenEdit = (d: OtherDebt) => {
+    const resolved = resolveOtherDebtAmounts(d);
     setEditingDebt(d);
+    setDebtType(d.type);
     setPersonName(d.personName);
-    setAmount(d.amount);
-    setCurrency(d.currency);
-    setSource(d.source || 'business_cash');
-    setDestination(d.destination || 'business_cash');
+    setAmountSYP(resolved.amountSYP);
+    setAmountUSD(resolved.amountUSD);
+    const derivedMode: DebtEntryMode =
+      d.entryMode ||
+      (d.isOpeningBalance || d.source === 'opening_balance' || d.destination === 'opening_balance'
+        ? 'opening_balance'
+        : (d.type === 'receivable' ? d.source === 'business_cash' : d.destination === 'business_cash')
+        ? 'business_cash'
+        : 'non_cash_project');
+    setEntryMode(derivedMode);
     setDate(d.date ? d.date.slice(0, 10) : new Date().toISOString().slice(0, 10));
     setNotes(d.notes || '');
     setFormError(null);
@@ -99,18 +113,41 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!personName.trim() || amount <= 0) return;
+    if (!personName.trim()) {
+      setFormError('يرجى إدخال اسم الشخص أو الجهة');
+      return;
+    }
+    if (amountSYP <= 0 && amountUSD <= 0) {
+      setFormError('يرجى إدخال مبلغ بالليرة السورية أو بالدولار الأمريكي (أو بكليهما معاً)');
+      return;
+    }
     setFormError(null);
+
+    const primaryCurrency: Currency = amountUSD > 0 ? 'USD' : 'SYP';
+    const compatAmount = primaryCurrency === 'USD' ? amountUSD : amountSYP;
+    const isOpeningBalance = entryMode === 'opening_balance';
+    const cashChannel: DebtSource =
+      entryMode === 'business_cash'
+        ? 'business_cash'
+        : entryMode === 'opening_balance'
+        ? 'opening_balance'
+        : 'other_project_account';
 
     try {
       if (editingDebt) {
         LocalDatabase.updateOtherDebt({
           ...editingDebt,
+          type: debtType,
           personName: personName.trim(),
-          amount,
-          currency,
-          source,
-          destination,
+          amount: compatAmount,
+          currency: primaryCurrency,
+          amountSYP,
+          amountUSD,
+          source: debtType === 'receivable' ? cashChannel : editingDebt.source || cashChannel,
+          destination: debtType === 'payable' ? cashChannel : editingDebt.destination || cashChannel,
+          isBusiness: true,
+          isOpeningBalance,
+          entryMode,
           date,
           notes: notes.trim() || undefined,
           updatedAt: new Date().toISOString(),
@@ -118,22 +155,27 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
       } else {
         LocalDatabase.addOtherDebt({
           personName: personName.trim(),
-          type: activeTab,
-          amount,
-          currency,
-          source,
-          destination,
+          type: debtType,
+          amount: compatAmount,
+          currency: primaryCurrency,
+          amountSYP,
+          amountUSD,
+          source: cashChannel,
+          destination: cashChannel,
           date,
           notes: notes.trim() || undefined,
           status: 'active',
-          isBusiness: activeTab === 'receivable' ? source === 'business_cash' : true,
+          isBusiness: true,
+          isOpeningBalance,
+          entryMode,
         });
       }
 
+      setActiveTab(debtType);
       setIsAddModalOpen(false);
       reload();
     } catch (err: any) {
-      setFormError(err?.message || 'حدث خطأ أثناء حفظ الدين');
+      setFormError(err?.message || 'حدث خطأ أثناء حفظ السجل');
     }
   };
 
@@ -145,53 +187,109 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
       setDeleteError(null);
       reload();
     } catch (err: any) {
-      setDeleteError(err?.message || 'حدث خطأ أثناء حذف الدين');
+      setDeleteError(err?.message || 'حدث خطأ أثناء حذف السجل');
     }
   };
 
-  // Open Repayment Modal
+  // Open Repayment Modal — strict 0 defaults!
   const handleOpenRepay = (d: OtherDebt) => {
+    const resolved = resolveOtherDebtAmounts(d);
     setRepayTargetDebt(d);
-    const rem = d.remainingAmount !== undefined ? d.remainingAmount : (d.amount - (d.paidAmount || 0));
-    setRepayAmount(rem > 0 ? rem : d.amount);
-    setRepayCurrency(d.currency);
+    setRepaySYP(0);
+    setRepayUSD(0);
+    setUseCrossCurrency(false);
+    setRepayCrossAmount(0);
+    setRepayCrossCurrency(resolved.remainingUSD > 0 ? 'SYP' : 'USD');
     setRepayExchangeRate(settings.exchangeRate || 15000);
-    setRepayDestination(d.source === 'business_cash' ? 'business_cash' : 'personal_cash');
+    setRepayDestination('business_cash');
     setRepaySource('business_cash');
     setRepayDate(new Date().toISOString().slice(0, 10));
     setRepayNotes('');
+    setRepayError(null);
     setIsRepayModalOpen(true);
   };
 
   const handleSaveRepayment = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!repayTargetDebt || repayAmount <= 0) return;
+    if (!repayTargetDebt) return;
+    setRepayError(null);
 
-    LocalDatabase.addOtherDebtPayment(repayTargetDebt.id, {
-      amount: repayAmount,
-      paymentCurrency: repayCurrency,
-      exchangeRate: repayExchangeRate,
-      destination: repayTargetDebt.type === 'receivable' ? repayDestination : undefined,
-      source: repayTargetDebt.type === 'payable' ? repaySource : undefined,
-      date: repayDate,
-      notes: repayNotes.trim() || undefined,
-    });
+    try {
+      if (useCrossCurrency) {
+        if (repayCrossAmount <= 0) {
+          setRepayError('يرجى إدخال مبلغ سداد أكبر من صفر');
+          return;
+        }
+        LocalDatabase.addOtherDebtPayment(repayTargetDebt.id, {
+          amount: repayCrossAmount,
+          paymentCurrency: repayCrossCurrency,
+          exchangeRate: repayExchangeRate,
+          destination: repayTargetDebt.type === 'receivable' ? repayDestination : undefined,
+          source: repayTargetDebt.type === 'payable' ? repaySource : undefined,
+          date: repayDate,
+          notes: repayNotes.trim() || undefined,
+        });
+      } else {
+        if (repaySYP <= 0 && repayUSD <= 0) {
+          setRepayError('يرجى إدخال مبلغ سداد بالليرة أو بالدولار (أكبر من صفر)');
+          return;
+        }
+        LocalDatabase.addOtherDebtDualPayment(repayTargetDebt.id, {
+          amountSYP: repaySYP,
+          amountUSD: repayUSD,
+          destination: repayTargetDebt.type === 'receivable' ? repayDestination : undefined,
+          source: repayTargetDebt.type === 'payable' ? repaySource : undefined,
+          date: repayDate,
+          notes: repayNotes.trim() || undefined,
+        });
+      }
 
-    setIsRepayModalOpen(false);
-    reload();
+      setIsRepayModalOpen(false);
+      reload();
+    } catch (err: any) {
+      setRepayError(err?.message || 'حدث خطأ أثناء تسجيل السداد');
+    }
   };
 
   // Filtered by active tab
   const filteredDebts = debts.filter((d) => d.type === activeTab);
 
-  // Totals for current tab
-  const totalSYP = filteredDebts
-    .filter((d) => d.currency === 'SYP')
-    .reduce((sum, d) => sum + (d.remainingAmount !== undefined ? d.remainingAmount : (d.amount - (d.paidAmount || 0))), 0);
+  // Independent totals for current tab across SYP and USD
+  const totalSYP = filteredDebts.reduce(
+    (sum, d) => sum + resolveOtherDebtAmounts(d).remainingSYP,
+    0
+  );
+  const totalUSD = Number(
+    filteredDebts
+      .reduce((sum, d) => sum + resolveOtherDebtAmounts(d).remainingUSD, 0)
+      .toFixed(2)
+  );
 
-  const totalUSD = filteredDebts
-    .filter((d) => d.currency === 'USD')
-    .reduce((sum, d) => sum + (d.remainingAmount !== undefined ? d.remainingAmount : (d.amount - (d.paidAmount || 0))), 0);
+  // Global summary totals (all obligations & receivables independently)
+  const allPayableSYP = debts
+    .filter((d) => d.type === 'payable')
+    .reduce((sum, d) => sum + resolveOtherDebtAmounts(d).remainingSYP, 0);
+  const allPayableUSD = Number(
+    debts
+      .filter((d) => d.type === 'payable')
+      .reduce((sum, d) => sum + resolveOtherDebtAmounts(d).remainingUSD, 0)
+      .toFixed(2)
+  );
+  const allReceivableSYP = debts
+    .filter((d) => d.type === 'receivable')
+    .reduce((sum, d) => sum + resolveOtherDebtAmounts(d).remainingSYP, 0);
+  const allReceivableUSD = Number(
+    debts
+      .filter((d) => d.type === 'receivable')
+      .reduce((sum, d) => sum + resolveOtherDebtAmounts(d).remainingUSD, 0)
+      .toFixed(2)
+  );
+
+  const repayResolved = repayTargetDebt ? resolveOtherDebtAmounts(repayTargetDebt) : null;
+  const repayIsSingleCurrency =
+    repayResolved !== null &&
+    ((repayResolved.remainingSYP > 0 && repayResolved.remainingUSD === 0) ||
+      (repayResolved.remainingUSD > 0 && repayResolved.remainingSYP === 0));
 
   return (
     <div className="space-y-6 font-display pb-20">
@@ -203,9 +301,11 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
               <Users className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-xl sm:text-2xl font-black">ديون أخرى</h2>
+              <h2 className="text-xl sm:text-2xl font-black">
+                الديون الشخصية والالتزامات الأخرى
+              </h2>
               <p className="text-xs text-slate-300 mt-0.5">
-                سجل مستقل تماماً عن العملاء والموردين (للأصدقاء، الأقارب، القروض الخاصة، والذمم المتفرقة)
+                قسم مستقل عن ديون الموردين والزبائن ورأس مال الشركاء والأرباح (يدعم الدولار والليرة معاً بشكل منفصل)
               </p>
             </div>
           </div>
@@ -217,46 +317,95 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
           className="px-4 py-2.5 bg-[#FFAA47] hover:bg-[#ff9f2c] text-slate-950 font-black rounded-xl text-xs sm:text-sm flex items-center gap-2 shadow-md transition active:scale-95 cursor-pointer shrink-0"
         >
           <Plus className="w-4 h-4 stroke-[3]" />
-          <span>{activeTab === 'receivable' ? 'إضافة دين لنا (إقراض)' : 'إضافة دين علينا (استدانة)'}</span>
+          <span>
+            {activeTab === 'payable'
+              ? 'إضافة التزام علينا (نحن مدينون)'
+              : 'إضافة ذمة لنا (مدينون لنا)'}
+          </span>
         </button>
       </div>
 
-      {/* Tabs Switcher: "ديون لنا" / "ديون علينا" */}
+      {/* Accounting Integration Notice */}
+      <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
+        <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+        <span>
+          <strong>الربط المحاسبي بالمشروع:</strong> الديون والالتزامات المسجلة هنا تخص <strong>مركز العطايا</strong>؛ فتدخل في الميزانية العامة وصافي قيمة المشروع، ولا تغيّر رصيد الصندوق عند التسجيل كرصيد افتتاحي أو التزام بدون صندوق، ولا تُحسب كمصاريف أو أرباح أو رأس مال أو ديون موردين/عملاء.
+        </span>
+      </div>
+
+      {/* Overall Independent Balances Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="p-3.5 rounded-2xl bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/50">
+          <span className="text-[11px] font-bold text-rose-700 dark:text-rose-300 block">
+            إجمالي الالتزامات (نحن مدينون) USD
+          </span>
+          <div className="text-lg font-black font-mono text-rose-700 dark:text-rose-400 mt-0.5">
+            ${allPayableUSD.toLocaleString('en-US')}
+          </div>
+        </div>
+        <div className="p-3.5 rounded-2xl bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/50">
+          <span className="text-[11px] font-bold text-rose-700 dark:text-rose-300 block">
+            إجمالي الالتزامات (نحن مدينون) ل.س
+          </span>
+          <div className="text-lg font-black font-mono text-rose-700 dark:text-rose-400 mt-0.5">
+            {allPayableSYP.toLocaleString('en-US')} <span className="text-[10px]">ل.س</span>
+          </div>
+        </div>
+        <div className="p-3.5 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/50">
+          <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 block">
+            إجمالي الذمم (مدينون لنا) USD
+          </span>
+          <div className="text-lg font-black font-mono text-emerald-700 dark:text-emerald-400 mt-0.5">
+            ${allReceivableUSD.toLocaleString('en-US')}
+          </div>
+        </div>
+        <div className="p-3.5 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/50">
+          <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 block">
+            إجمالي الذمم (مدينون لنا) ل.س
+          </span>
+          <div className="text-lg font-black font-mono text-emerald-700 dark:text-emerald-400 mt-0.5">
+            {allReceivableSYP.toLocaleString('en-US')} <span className="text-[10px]">ل.س</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Tabs Switcher */}
       <div className="flex p-1.5 bg-slate-200 dark:bg-slate-800 rounded-2xl gap-1">
         <button
           type="button"
-          onClick={() => setActiveTab('receivable')}
-          className={`flex-1 py-3 rounded-xl text-xs sm:text-sm font-black transition flex items-center justify-center gap-2 cursor-pointer ${
-            activeTab === 'receivable'
-              ? 'bg-emerald-600 text-white shadow-md'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <ArrowDownLeft className="w-4 h-4" />
-          <span>ديون لنا (مستحقات على الآخرين)</span>
-        </button>
-
-        <button
-          type="button"
           onClick={() => setActiveTab('payable')}
-          className={`flex-1 py-3 rounded-xl text-xs sm:text-sm font-black transition flex items-center justify-center gap-2 cursor-pointer ${
+          className={`flex-1 py-3 px-2 rounded-xl text-xs sm:text-sm font-black transition flex items-center justify-center gap-2 cursor-pointer ${
             activeTab === 'payable'
               ? 'bg-rose-600 text-white shadow-md'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
-          <ArrowUpRight className="w-4 h-4" />
-          <span>ديون علينا (التزامات ومطالبات متفرقة)</span>
+          <ArrowUpRight className="w-4 h-4 shrink-0" />
+          <span>شخص نحن مدينون له: التزام</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('receivable')}
+          className={`flex-1 py-3 px-2 rounded-xl text-xs sm:text-sm font-black transition flex items-center justify-center gap-2 cursor-pointer ${
+            activeTab === 'receivable'
+              ? 'bg-emerald-600 text-white shadow-md'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+          }`}
+        >
+          <ArrowDownLeft className="w-4 h-4 shrink-0" />
+          <span>شخص مدين لنا: ذمة مدينة</span>
         </button>
       </div>
 
-      {/* Summary Cards for Current Tab */}
+      {/* Summary Cards for Active Tab */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {/* SYP Total */}
         <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs flex items-center justify-between">
           <div>
             <span className="text-xs font-bold text-slate-500 dark:text-slate-400 block mb-1">
-              {activeTab === 'receivable' ? 'متبقي ديون لنا بالليرة' : 'متبقي ديون علينا بالليرة'}
+              {activeTab === 'payable'
+                ? 'المتبقي علينا في هذا التبويب (ل.س)'
+                : 'المتبقي لنا في هذا التبويب (ل.س)'}
             </span>
             <div className="text-2xl font-black font-mono text-slate-900 dark:text-white">
               {totalSYP.toLocaleString('en-US')}{' '}
@@ -268,11 +417,12 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
           </div>
         </div>
 
-        {/* USD Total */}
         <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs flex items-center justify-between">
           <div>
             <span className="text-xs font-bold text-slate-500 dark:text-slate-400 block mb-1">
-              {activeTab === 'receivable' ? 'متبقي ديون لنا بالدولار' : 'متبقي ديون علينا بالدولار'}
+              {activeTab === 'payable'
+                ? 'المتبقي علينا في هذا التبويب ($)'
+                : 'المتبقي لنا في هذا التبويب ($)'}
             </span>
             <div className="text-2xl font-black font-mono text-emerald-600 dark:text-emerald-400">
               ${totalUSD.toLocaleString('en-US')}{' '}
@@ -291,7 +441,10 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
           <h3 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
             <HandCoins className="w-4 h-4 text-[#FFAA47]" />
             <span>
-              {activeTab === 'receivable' ? 'قائمة ديون لنا (إقراض)' : 'قائمة ديون علينا (استدانة)'} ({filteredDebts.length})
+              {activeTab === 'payable'
+                ? 'سجل الالتزامات (أشخاص نحن مدينون لهم)'
+                : 'سجل الذمم المدينة (أشخاص مدينون لنا)'}{' '}
+              ({filteredDebts.length})
             </span>
           </h3>
         </div>
@@ -299,83 +452,68 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
         {filteredDebts.length === 0 ? (
           <div className="p-12 text-center text-slate-400 space-y-2">
             <Users className="w-10 h-10 mx-auto text-slate-300 dark:text-slate-600" />
-            <p className="text-sm font-bold">لا توجد ديون مسجلة في هذا القسم حالياً</p>
+            <p className="text-sm font-bold">لا توجد سجلات في هذا القسم حالياً</p>
           </div>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
             {filteredDebts.map((d) => {
-              const remaining = d.remainingAmount !== undefined ? d.remainingAmount : (d.amount - (d.paidAmount || 0));
-              const isSettled = remaining <= 0;
+              const resolved = resolveOtherDebtAmounts(d);
+              const isSettled = resolved.remainingSYP <= 0 && resolved.remainingUSD <= 0;
+              const isPartial =
+                !isSettled && (resolved.paidSYP > 0 || resolved.paidUSD > 0);
 
               return (
                 <div
                   key={d.id}
-                  className="p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition"
+                  className="p-4 flex flex-col gap-3 hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition"
                 >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-bold text-slate-900 dark:text-white text-sm">
                         {d.personName}
                       </span>
+
                       <span
                         className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
                           isSettled
                             ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                            : isPartial
+                            ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
                             : 'bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
                         }`}
                       >
-                        {isSettled ? 'مسدد بالكامل ✓' : `متبقي: ${remaining.toLocaleString('en-US')} ${d.currency}`}
+                        {isSettled
+                          ? 'مسدد بالكامل ✓'
+                          : isPartial
+                          ? 'مسدد جزئياً'
+                          : 'قائم'}
                       </span>
 
-                      {/* Display credit if overpayment happened */}
+                      {d.isOpeningBalance || d.entryMode === 'opening_balance' ? (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 flex items-center gap-1">
+                          <Building2 className="w-3 h-3" />
+                          <span>رصيد افتتاحي للمشروع</span>
+                        </span>
+                      ) : d.entryMode === 'business_cash' ||
+                        (d.type === 'receivable' ? d.source === 'business_cash' : d.destination === 'business_cash') ? (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center gap-1">
+                          <Building2 className="w-3 h-3 text-[#FFAA47]" />
+                          <span>
+                            {d.type === 'payable' ? 'دخل لصندوق المركز' : 'صرف من صندوق المركز'}
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center gap-1">
+                          <User className="w-3 h-3 text-slate-400" />
+                          <span>{d.isBusiness ? 'للمشروع (بدون صندوق)' : 'خارج ميزانية المشروع'}</span>
+                        </span>
+                      )}
+
                       {d.creditAmount && d.creditAmount > 0 ? (
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300">
                           فائض دائن: {d.creditAmount.toLocaleString('en-US')} {d.currency}
                         </span>
                       ) : null}
-
-                      {/* Source/Destination badge */}
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center gap-1">
-                        {d.source === 'business_cash' ? (
-                          <>
-                            <Building2 className="w-3 h-3 text-[#FFAA47]" />
-                            <span>من صندوق العمل (أصل للعمل)</span>
-                          </>
-                        ) : (
-                          <>
-                            <User className="w-3 h-3 text-slate-400" />
-                            <span>من مالي الشخصي</span>
-                          </>
-                        )}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
-                      <span className="flex items-center gap-1 font-mono">
-                        <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                        {new Date(d.date).toLocaleDateString('ar-SY')}
-                      </span>
-                      <span>• أصل المبلغ: {d.amount.toLocaleString('en-US')} {d.currency}</span>
-                      {(d.paidAmount || 0) > 0 && (
-                        <span className="text-emerald-600 font-bold">• المسدد: {d.paidAmount?.toLocaleString('en-US')} {d.currency}</span>
-                      )}
-                      {d.notes && <span>• {d.notes}</span>}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between sm:justify-end w-full sm:w-auto gap-3 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 dark:border-slate-800">
-                    <div className="text-left font-mono">
-                      <span
-                        className={`text-base font-black ${
-                          isSettled
-                            ? 'text-slate-400 line-through'
-                            : d.currency === 'USD'
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : 'text-slate-900 dark:text-white'
-                        }`}
-                      >
-                        {d.currency === 'USD' ? `$${remaining.toLocaleString('en-US')}` : `${remaining.toLocaleString('en-US')} ل.س`}
-                      </span>
                     </div>
 
                     <div className="flex items-center gap-1.5">
@@ -412,6 +550,75 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
                       </button>
                     </div>
                   </div>
+
+                  {/* Independent USD & SYP Details Row */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {resolved.amountUSD > 0 && (
+                      <div className="p-2.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200/70 dark:border-emerald-900/40 flex items-center justify-between text-xs font-mono">
+                        <div className="space-y-0.5">
+                          <div className="text-[10px] font-sans font-bold text-slate-500 dark:text-slate-400">
+                            حساب الدولار (USD)
+                          </div>
+                          <div>
+                            <span className="text-slate-600 dark:text-slate-300">
+                              الأصل: ${resolved.amountUSD.toLocaleString('en-US')}
+                            </span>
+                            {resolved.paidUSD > 0 && (
+                              <span className="text-emerald-700 dark:text-emerald-400 mr-2 font-bold">
+                                • المسدد: ${resolved.paidUSD.toLocaleString('en-US')}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div
+                          className={`font-black text-sm ${
+                            resolved.remainingUSD <= 0
+                              ? 'text-slate-400 line-through'
+                              : 'text-emerald-700 dark:text-emerald-400'
+                          }`}
+                        >
+                          المتبقي: ${resolved.remainingUSD.toLocaleString('en-US')}
+                        </div>
+                      </div>
+                    )}
+
+                    {resolved.amountSYP > 0 && (
+                      <div className="p-2.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-900/40 flex items-center justify-between text-xs font-mono">
+                        <div className="space-y-0.5">
+                          <div className="text-[10px] font-sans font-bold text-slate-500 dark:text-slate-400">
+                            حساب الليرة السورية (SYP)
+                          </div>
+                          <div>
+                            <span className="text-slate-600 dark:text-slate-300">
+                              الأصل: {resolved.amountSYP.toLocaleString('en-US')} ل.س
+                            </span>
+                            {resolved.paidSYP > 0 && (
+                              <span className="text-emerald-700 dark:text-emerald-400 mr-2 font-bold">
+                                • المسدد: {resolved.paidSYP.toLocaleString('en-US')} ل.س
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div
+                          className={`font-black text-sm ${
+                            resolved.remainingSYP <= 0
+                              ? 'text-slate-400 line-through'
+                              : 'text-amber-700 dark:text-amber-400'
+                          }`}
+                        >
+                          المتبقي: {resolved.remainingSYP.toLocaleString('en-US')} ل.س
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
+                    <span className="flex items-center gap-1 font-mono">
+                      <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                      {new Date(d.date).toLocaleDateString('ar-SY')}
+                    </span>
+                    {d.notes && <span>• {d.notes}</span>}
+                  </div>
                 </div>
               );
             })}
@@ -425,12 +632,10 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
         onClose={() => setIsAddModalOpen(false)}
         title={
           editingDebt
-            ? 'تعديل سجل الدين'
-            : activeTab === 'receivable'
-            ? 'تسجيل دين لنا (إقراض لشخص)'
-            : 'تسجيل دين علينا (استدانة)'
+            ? 'تعديل سجل الدين / الالتزام'
+            : 'إضافة دين شخصي أو التزام آخر'
         }
-        subtitle="حركة محاسبية مستقلة عن الزبائن والموردين"
+        subtitle="قسم مستقل عن الزبائن والموردين ورأس المال — يقبل الدولار أو الليرة أو كليهما معاً"
       >
         <form onSubmit={handleSave} className="space-y-4">
           {formError && (
@@ -439,6 +644,40 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
               <span>{formError}</span>
             </div>
           )}
+
+          {/* Direction Classification */}
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              تصنيف الحركة *
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setDebtType('payable')}
+                className={`py-2.5 px-3 rounded-xl text-xs font-black border transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                  debtType === 'payable'
+                    ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
+                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                }`}
+              >
+                <ArrowUpRight className="w-4 h-4" />
+                <span>شخص نحن مدينون له: التزام</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDebtType('receivable')}
+                className={`py-2.5 px-3 rounded-xl text-xs font-black border transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                  debtType === 'receivable'
+                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                }`}
+              >
+                <ArrowDownLeft className="w-4 h-4" />
+                <span>شخص مدين لنا: ذمة مدينة</span>
+              </button>
+            </div>
+          </div>
 
           <div>
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
@@ -449,143 +688,127 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
               required
               value={personName}
               onChange={(e) => setPersonName(e.target.value)}
-              placeholder="مثال: صديقي فادي، أبو سمير، شركة شحن..."
+              placeholder="مثال: صديقي فادي، أبو سمير، جهة أخرى..."
               className="w-full h-11 px-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-sm font-semibold text-slate-900 dark:text-white"
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                العملة *
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setCurrency('USD')}
-                  className={`py-2.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
-                    currency === 'USD'
-                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm font-black'
-                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
-                  }`}
-                >
-                  دولار (USD $)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCurrency('SYP')}
-                  className={`py-2.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
-                    currency === 'SYP'
-                      ? 'bg-amber-500 text-slate-950 border-amber-500 shadow-sm font-black'
-                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
-                  }`}
-                >
-                  ليرة سورية (SYP)
-                </button>
-              </div>
+          {/* Dual Currency Inputs (USD & SYP simultaneously or single) */}
+          <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl space-y-3">
+            <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
+              المبلغ (يمكنك إدخال الدولار فقط أو الليرة فقط أو كليهما معاً بدون تحويل):
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                المبلغ *
-              </label>
-              <NumberInput
-                value={amount}
-                onChange={setAmount}
-                min={0}
-                step={currency === 'USD' ? 5 : 10000}
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-emerald-700 dark:text-emerald-400 mb-1">
+                  المبلغ بالدولار الأمريكي (USD $)
+                </label>
+                <NumberInput
+                  value={amountUSD}
+                  onChange={setAmountUSD}
+                  min={0}
+                  step={5}
+                  placeholder="0"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-amber-700 dark:text-amber-400 mb-1">
+                  المبلغ بالليرة السورية (SYP ل.س)
+                </label>
+                <NumberInput
+                  value={amountSYP}
+                  onChange={setAmountSYP}
+                  min={0}
+                  step={10000}
+                  placeholder="0"
+                />
+              </div>
             </div>
           </div>
 
-          {/* Requirement 3: مصدر المبلغ في حال "دين لنا" */}
-          {activeTab === 'receivable' ? (
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                مصدر المبلغ *
-              </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setSource('business_cash')}
-                  className={`p-3 rounded-xl border text-right transition cursor-pointer ${
-                    source === 'business_cash'
-                      ? 'bg-[#153243] text-white border-[#153243] shadow-sm'
-                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+          {/* Accounting Mode Selector: Opening Balance / Business Cash / Non-Cash Project */}
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              {debtType === 'receivable'
+                ? 'تصنيف الذمة وتأثيرها على الصندوق *'
+                : 'تصنيف الالتزام وتأثيره على الصندوق *'}
+            </label>
+            <div className="grid grid-cols-1 gap-2">
+              <button
+                type="button"
+                onClick={() => setEntryMode('opening_balance')}
+                className={`p-3 rounded-xl border text-right transition cursor-pointer ${
+                  entryMode === 'opening_balance'
+                    ? 'bg-[#153243] text-white border-[#153243] shadow-sm'
+                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                }`}
+              >
+                <div className="font-bold text-xs flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-[#FFAA47]" />
+                  <span>رصيد افتتاحي بدون حركة صندوق</span>
+                </div>
+                <p
+                  className={`text-[10px] mt-1 ${
+                    entryMode === 'opening_balance' ? 'text-slate-200' : 'text-slate-500'
                   }`}
                 >
-                  <div className="font-bold text-xs flex items-center gap-1.5">
-                    <Building2 className="w-3.5 h-3.5 text-[#FFAA47]" />
-                    <span>من صندوق العمل</span>
-                  </div>
-                  <p className="text-[10px] text-slate-300 mt-1">
-                    يخرج من كاش الصندوق ويثبت كـ (أصل للمشروع: ديون أخرى لنا)
-                  </p>
-                </button>
+                  يدخل في الميزانية العامة وتقرير الأرصدة الافتتاحية وصافي القيمة دون تعديل رصيد الصندوق
+                </p>
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() => setSource('personal_cash')}
-                  className={`p-3 rounded-xl border text-right transition cursor-pointer ${
-                    source === 'personal_cash'
-                      ? 'bg-[#153243] text-white border-[#153243] shadow-sm'
-                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+              <button
+                type="button"
+                onClick={() => setEntryMode('business_cash')}
+                className={`p-3 rounded-xl border text-right transition cursor-pointer ${
+                  entryMode === 'business_cash'
+                    ? 'bg-[#153243] text-white border-[#153243] shadow-sm'
+                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                }`}
+              >
+                <div className="font-bold text-xs flex items-center gap-1.5">
+                  <Building2 className="w-3.5 h-3.5 text-[#FFAA47]" />
+                  <span>
+                    {debtType === 'receivable'
+                      ? 'حركة نقدية عبر صندوق المركز (إقراض من الصندوق)'
+                      : 'حركة نقدية عبر صندوق المركز (دخل إلى الصندوق)'}
+                  </span>
+                </div>
+                <p
+                  className={`text-[10px] mt-1 ${
+                    entryMode === 'business_cash' ? 'text-slate-200' : 'text-slate-500'
                   }`}
                 >
-                  <div className="font-bold text-xs flex items-center gap-1.5">
-                    <User className="w-3.5 h-3.5 text-amber-400" />
-                    <span>من مالي الشخصي</span>
-                  </div>
-                  <p className="text-[10px] text-slate-300 mt-1">
-                    لا يمس كاش أو أرباح أو أصول العمل إطلاقاً
-                  </p>
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                وجهة المبلغ المستدان *
-              </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setDestination('business_cash')}
-                  className={`p-3 rounded-xl border text-right transition cursor-pointer ${
-                    destination === 'business_cash'
-                      ? 'bg-[#153243] text-white border-[#153243] shadow-sm'
-                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
-                  }`}
-                >
-                  <div className="font-bold text-xs flex items-center gap-1.5">
-                    <Building2 className="w-3.5 h-3.5 text-[#FFAA47]" />
-                    <span>إلى صندوق العمل</span>
-                  </div>
-                  <p className="text-[10px] text-slate-300 mt-1">
-                    يدخل كاش الصندوق ويثبت كـ (التزامات أخرى علينا للمشروع)
-                  </p>
-                </button>
+                  {debtType === 'receivable'
+                    ? 'يخصم من الصندوق الفعلي ويثبت كذمة مدينة لصالح المشروع'
+                    : 'يدخل إلى الصندوق الفعلي كالتزام على المشروع وليس رأس مال ولا ربحاً'}
+                </p>
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() => setDestination('personal_cash')}
-                  className={`p-3 rounded-xl border text-right transition cursor-pointer ${
-                    destination === 'personal_cash'
-                      ? 'bg-[#153243] text-white border-[#153243] shadow-sm'
-                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+              <button
+                type="button"
+                onClick={() => setEntryMode('non_cash_project')}
+                className={`p-3 rounded-xl border text-right transition cursor-pointer ${
+                  entryMode === 'non_cash_project'
+                    ? 'bg-[#153243] text-white border-[#153243] shadow-sm'
+                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                }`}
+              >
+                <div className="font-bold text-xs flex items-center gap-1.5">
+                  <User className="w-3.5 h-3.5 text-amber-400" />
+                  <span>التزام / ذمة مشروع بدون حركة صندوق (حساب آخر)</span>
+                </div>
+                <p
+                  className={`text-[10px] mt-1 ${
+                    entryMode === 'non_cash_project' ? 'text-slate-200' : 'text-slate-500'
                   }`}
                 >
-                  <div className="font-bold text-xs flex items-center gap-1.5">
-                    <User className="w-3.5 h-3.5 text-amber-400" />
-                    <span>التزام تجاري مباشر (دون دخول الصندوق)</span>
-                  </div>
-                  <p className="text-[10px] text-slate-300 mt-1">
-                    التزام على العمل دون تغيير فوري في نقدية الصندوق
-                  </p>
-                </button>
-              </div>
+                  يُسجّل ضمن موجودات أو التزامات المشروع في الميزانية وصافي القيمة دون تعديل الصندوق
+                </p>
+              </button>
             </div>
-          )}
+          </div>
 
           <div>
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
@@ -623,73 +846,173 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
         </form>
       </Modal>
 
-      {/* Loan Repayment Modal (Requirement 5) */}
+      {/* Loan Repayment Modal (Inputs strictly start at 0) */}
       <Modal
         isOpen={isRepayModalOpen}
         onClose={() => setIsRepayModalOpen(false)}
-        title="تسجيل سداد دفعة من الدين"
-        subtitle={`تسجيل سداد لصالح: ${repayTargetDebt?.personName}`}
+        title="تسجيل سداد جزئي أو كلي"
+        subtitle={`الشخص: ${repayTargetDebt?.personName}`}
       >
         <form onSubmit={handleSaveRepayment} className="space-y-4">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                عملة السداد *
-              </label>
-              <div className="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
-                <button
-                  type="button"
-                  onClick={() => setRepayCurrency('USD')}
-                  className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    repayCurrency === 'USD'
-                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                      : 'text-slate-500'
-                  }`}
-                >
-                  USD ($)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRepayCurrency('SYP')}
-                  className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    repayCurrency === 'SYP'
-                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                      : 'text-slate-500'
-                  }`}
-                >
-                  SYP (ل.س)
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                المبلغ المسدد ({repayCurrency}) *
-              </label>
-              <NumberInput
-                value={repayAmount}
-                onChange={setRepayAmount}
-                min={0}
-                step={repayCurrency === 'USD' ? 5 : 10000}
-              />
-            </div>
-          </div>
-
-          {repayTargetDebt && repayTargetDebt.currency !== repayCurrency && (
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                سعر صرف السداد (ل.س / USD) *
-              </label>
-              <NumberInput
-                value={repayExchangeRate}
-                onChange={setRepayExchangeRate}
-                min={1}
-                step={100}
-              />
+          {repayError && (
+            <div className="p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 rounded-xl text-xs font-bold flex items-center gap-2">
+              <span>⚠️</span>
+              <span>{repayError}</span>
             </div>
           )}
 
-          {/* Requirement 5: وجهة مبلغ السداد */}
+          {repayResolved && (
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs space-y-1">
+              <div className="font-bold text-slate-700 dark:text-slate-200">
+                الرصيد المتبقي قبل هذه الدفعة:
+              </div>
+              <div className="flex flex-wrap gap-3 font-mono font-black">
+                {repayResolved.remainingUSD > 0 && (
+                  <span className="text-emerald-600 dark:text-emerald-400">
+                    ${repayResolved.remainingUSD.toLocaleString('en-US')} USD
+                  </span>
+                )}
+                {repayResolved.remainingSYP > 0 && (
+                  <span className="text-amber-600 dark:text-amber-400">
+                    {repayResolved.remainingSYP.toLocaleString('en-US')} ل.س
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
+          {!useCrossCurrency ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {(!repayResolved || repayResolved.remainingUSD > 0 || repayResolved.amountUSD > 0) && (
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                      المبلغ المسدد (USD $)
+                    </label>
+                    {repayResolved && repayResolved.remainingUSD > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setRepayUSD(repayResolved.remainingUSD)}
+                        className="text-[10px] font-bold text-emerald-600 hover:underline cursor-pointer"
+                      >
+                        كامل المتبقي
+                      </button>
+                    )}
+                  </div>
+                  <NumberInput
+                    value={repayUSD}
+                    onChange={setRepayUSD}
+                    min={0}
+                    step={5}
+                    placeholder="0"
+                  />
+                </div>
+              )}
+
+              {(!repayResolved || repayResolved.remainingSYP > 0 || repayResolved.amountSYP > 0) && (
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-bold text-amber-700 dark:text-amber-400">
+                      المبلغ المسدد (ل.س SYP)
+                    </label>
+                    {repayResolved && repayResolved.remainingSYP > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setRepaySYP(repayResolved.remainingSYP)}
+                        className="text-[10px] font-bold text-amber-600 hover:underline cursor-pointer"
+                      >
+                        كامل المتبقي
+                      </button>
+                    )}
+                  </div>
+                  <NumberInput
+                    value={repaySYP}
+                    onChange={setRepaySYP}
+                    min={0}
+                    step={10000}
+                    placeholder="0"
+                  />
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    عملة السداد *
+                  </label>
+                  <div className="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => setRepayCrossCurrency('USD')}
+                      className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                        repayCrossCurrency === 'USD'
+                          ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      USD ($)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRepayCrossCurrency('SYP')}
+                      className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                        repayCrossCurrency === 'SYP'
+                          ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      SYP (ل.س)
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    المبلغ المسدد *
+                  </label>
+                  <NumberInput
+                    value={repayCrossAmount}
+                    onChange={setRepayCrossAmount}
+                    min={0}
+                    step={repayCrossCurrency === 'USD' ? 5 : 10000}
+                    placeholder="0"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  سعر صرف السداد (ل.س / USD) *
+                </label>
+                <NumberInput
+                  value={repayExchangeRate}
+                  onChange={setRepayExchangeRate}
+                  min={1}
+                  step={100}
+                />
+              </div>
+            </div>
+          )}
+
+          {repayIsSingleCurrency && (
+            <button
+              type="button"
+              onClick={() => {
+                setUseCrossCurrency(!useCrossCurrency);
+                setRepaySYP(0);
+                setRepayUSD(0);
+                setRepayCrossAmount(0);
+              }}
+              className="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+            >
+              {useCrossCurrency
+                ? '← العودة للسداد المباشر بنفس العملة'
+                : 'سداد بالعملة المقابلة بسعر الصرف؟'}
+            </button>
+          )}
+
           {repayTargetDebt?.type === 'receivable' ? (
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
@@ -709,26 +1032,26 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
                     <Building2 className="w-3.5 h-3.5 text-[#FFAA47]" />
                     <span>إلى صندوق العمل</span>
                   </div>
-                  <p className="text-[10px] text-emerald-100 mt-1">
+                  <p className="text-[10px] opacity-80 mt-1">
                     يدخل كاش الصندوق وينخفض دين العمل لنا
                   </p>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => setRepayDestination('personal_cash')}
+                  onClick={() => setRepayDestination('other_project_account')}
                   className={`p-3 rounded-xl border text-right transition cursor-pointer ${
-                    repayDestination === 'personal_cash'
+                    repayDestination === 'other_project_account' || repayDestination === 'personal_cash'
                       ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
                       : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
                   }`}
                 >
                   <div className="font-bold text-xs flex items-center gap-1.5">
                     <User className="w-3.5 h-3.5 text-amber-400" />
-                    <span>إلى مالي الشخصي</span>
+                    <span>حساب مشروع آخر / تسوية بدون صندوق</span>
                   </div>
-                  <p className="text-[10px] text-slate-300 mt-1">
-                    لا يدخل صندوق العمل ولا يغير رصيد الكاش
+                  <p className="text-[10px] opacity-80 mt-1">
+                    تنخفض الذمة ولا يدخل صندوق المركز ولا تتغير النقدية
                   </p>
                 </button>
               </div>
@@ -750,28 +1073,28 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
                 >
                   <div className="font-bold text-xs flex items-center gap-1.5">
                     <Building2 className="w-3.5 h-3.5 text-white" />
-                    <span>من صندوق العمل</span>
+                    <span>من صندوق المركز</span>
                   </div>
-                  <p className="text-[10px] text-rose-100 mt-1">
-                    يخرج من كاش الصندوق وينخفض التزام العمل
+                  <p className="text-[10px] opacity-80 mt-1">
+                    يخرج من كاش الصندوق وينخفض الالتزام (صافي القيمة ثابت)
                   </p>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => setRepaySource('personal_cash')}
+                  onClick={() => setRepaySource('other_project_account')}
                   className={`p-3 rounded-xl border text-right transition cursor-pointer ${
-                    repaySource === 'personal_cash'
+                    repaySource === 'other_project_account' || repaySource === 'personal_cash'
                       ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
                       : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
                   }`}
                 >
                   <div className="font-bold text-xs flex items-center gap-1.5">
                     <User className="w-3.5 h-3.5 text-amber-400" />
-                    <span>من مالي الشخصي</span>
+                    <span>حساب مشروع آخر / تسوية بدون صندوق</span>
                   </div>
-                  <p className="text-[10px] text-slate-300 mt-1">
-                    سداد من مال شخصي دون التأثير على كاش الصندوق
+                  <p className="text-[10px] opacity-80 mt-1">
+                    ينخفض الالتزام دون تعديل كاش الصندوق أو إنشاء حركة وهمية
                   </p>
                 </button>
               </div>
@@ -822,10 +1145,16 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
           setDeleteError(null);
         }}
         onConfirm={handleConfirmDelete}
-        title={deleteTargetDebt?.type === 'receivable' ? 'تأكيد حذف دين لنا' : 'تأكيد حذف دين علينا'}
+        title={deleteTargetDebt?.type === 'receivable' ? 'تأكيد حذف ذمة مدينة' : 'تأكيد حذف التزام'}
         itemName={
           deleteTargetDebt
-            ? `${deleteTargetDebt.personName} (${deleteTargetDebt.amount.toLocaleString('en-US')} ${deleteTargetDebt.currency})`
+            ? (() => {
+                const res = resolveOtherDebtAmounts(deleteTargetDebt);
+                const parts: string[] = [];
+                if (res.amountUSD > 0) parts.push(`$${res.amountUSD.toLocaleString('en-US')}`);
+                if (res.amountSYP > 0) parts.push(`${res.amountSYP.toLocaleString('en-US')} ل.س`);
+                return `${deleteTargetDebt.personName} (${parts.join(' و ')})`;
+              })()
             : undefined
         }
         warningDetails={
@@ -835,7 +1164,7 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
             ? 'سيتم حذف هذا السجل نهائياً. وإذا كان الإقراض قد تم من صندوق العمل، فسيتم إرجاع المبلغ إلى رصيد الصندوق تلقائياً وعكس أي سدادات مرتبطة به.'
             : 'سيتم حذف هذا السجل نهائياً وعكس أي حركات مرتبطة به في الصندوق.'
         }
-        confirmButtonText="نعم، احذف الدين"
+        confirmButtonText="نعم، احذف السجل"
       />
     </div>
   );

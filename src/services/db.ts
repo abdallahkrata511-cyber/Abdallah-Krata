@@ -28,6 +28,12 @@ import {
   OtherDebt,
   OtherDebtPayment,
   PersonalDebt,
+  PersonalDebtPayment,
+  DebtSource,
+  DebtDestination,
+  DebtEntryMode,
+  OpeningDebtReportEntry,
+  OpeningBalancesReport,
   CustomerCredit,
   CustomerCreditAllocation,
   InventoryReconciliationDiscrepancy,
@@ -45,6 +51,13 @@ import {
   normalizeSupplierRecord,
   calculateSupplierDualBalances,
 } from './supplierHelpers';
+import {
+  resolveOtherDebtAmounts,
+  normalizeOtherDebtRecord,
+  resolvePersonalDebtAmounts,
+  normalizePersonalDebtRecord,
+  computeDualDebtStatus,
+} from './debtHelpers';
 import {
   initialSettings,
   initialProducts,
@@ -2680,48 +2693,581 @@ export class LocalDatabase {
     this.saveExpenses(expenses);
   }
 
-  // ================= Personal Debts (ديوني الشخصية - معزولة تماماً عن حسابات العمل) =================
+  // ================= Personal Debts (ديون شخصية والتزامات تخص المشروع - ثنائية العملة) =================
   static getPersonalDebts(): PersonalDebt[] {
-    return loadItem<PersonalDebt[]>(STORAGE_KEYS.PERSONAL_DEBTS, []);
+    const list = loadItem<PersonalDebt[]>(STORAGE_KEYS.PERSONAL_DEBTS, []);
+    let changed = false;
+    const normalized = list.map((d) => {
+      if (
+        d.amountSYP === undefined ||
+        d.amountUSD === undefined ||
+        d.remainingSYP === undefined ||
+        d.isBusiness === undefined ||
+        d.entryMode === undefined ||
+        d.isOpeningBalance === undefined
+      ) {
+        changed = true;
+        return normalizePersonalDebtRecord(d);
+      }
+      return d;
+    });
+    if (changed) {
+      saveItem(STORAGE_KEYS.PERSONAL_DEBTS, normalized);
+    }
+    return normalized;
   }
 
   static savePersonalDebts(debts: PersonalDebt[]): void {
-    saveItem(STORAGE_KEYS.PERSONAL_DEBTS, debts);
+    saveItem(STORAGE_KEYS.PERSONAL_DEBTS, debts.map(normalizePersonalDebtRecord));
   }
 
-  static addPersonalDebt(data: Omit<PersonalDebt, 'id' | 'createdAt' | 'updatedAt'>): PersonalDebt {
-    const debts = this.getPersonalDebts();
-    const newDebt: PersonalDebt = {
-      ...data,
-      id: 'pdebt_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
-      status: data.status || 'active',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-    debts.unshift(newDebt);
-    this.savePersonalDebts(debts);
-    return newDebt;
+  static addPersonalDebt(
+    data: Omit<PersonalDebt, 'id' | 'createdAt' | 'updatedAt' | 'amount' | 'currency'> & {
+      amount?: number;
+      currency?: Currency;
+      amountSYP?: number;
+      amountUSD?: number;
+    }
+  ): PersonalDebt {
+    return this.atomic(() => {
+      const debts = this.getPersonalDebts();
+      const hasDual = data.amountSYP !== undefined || data.amountUSD !== undefined;
+      const amountSYP = hasDual
+        ? Math.max(0, Math.round(Number(data.amountSYP || 0)))
+        : data.currency === 'USD'
+        ? 0
+        : Math.max(0, Math.round(Number(data.amount || 0)));
+      const amountUSD = hasDual
+        ? Math.max(0, Number(Number(data.amountUSD || 0).toFixed(4)))
+        : data.currency === 'USD'
+        ? Math.max(0, Number(Number(data.amount || 0).toFixed(4)))
+        : 0;
+
+      if (amountSYP <= 0 && amountUSD <= 0) {
+        throw new Error('يرجى إدخال مبلغ بالليرة السورية أو بالدولار الأمريكي (أو بكليهما معاً)');
+      }
+
+      const debtType = data.type || 'payable';
+      const isOpeningBalance = Boolean(
+        data.isOpeningBalance ||
+          data.entryMode === 'opening_balance' ||
+          data.source === 'opening_balance' ||
+          data.destination === 'opening_balance'
+      );
+      const usesBusinessCash =
+        !isOpeningBalance &&
+        (data.entryMode === 'business_cash' ||
+          (debtType === 'receivable'
+            ? data.source === 'business_cash'
+            : data.destination === 'business_cash'));
+      const entryMode: DebtEntryMode = isOpeningBalance
+        ? 'opening_balance'
+        : usesBusinessCash
+        ? 'business_cash'
+        : data.entryMode || 'non_cash_project';
+      const resolvedSource: DebtSource = isOpeningBalance
+        ? 'opening_balance'
+        : data.source || (usesBusinessCash ? 'business_cash' : 'other_project_account');
+      const resolvedDestination: DebtDestination = isOpeningBalance
+        ? 'opening_balance'
+        : data.destination || (usesBusinessCash ? 'business_cash' : 'other_project_account');
+      const isBusiness =
+        isOpeningBalance || usesBusinessCash ? true : data.isBusiness !== undefined ? data.isBusiness : true;
+
+      if (!isOpeningBalance && debtType === 'receivable' && resolvedSource === 'business_cash') {
+        const cashSummary = this.getCashBoxSummary();
+        if (amountUSD > 0 && amountUSD > cashSummary.expectedCashUSD + 0.0001) {
+          throw new Error(
+            `رصيد الصندوق الحالي بالدولار هو (${cashSummary.expectedCashUSD.toLocaleString('en-US')} $) فقط، ولا يكفي لإقراض (${amountUSD.toLocaleString('en-US')} $).`
+          );
+        }
+        if (amountSYP > 0 && amountSYP > cashSummary.expectedCashSYP + 1) {
+          throw new Error(
+            `رصيد الصندوق الحالي بالليرة هو (${cashSummary.expectedCashSYP.toLocaleString('en-US')} ل.س) فقط، ولا يكفي لإقراض (${amountSYP.toLocaleString('en-US')} ل.س).`
+          );
+        }
+      }
+
+      const paidSYP = Math.max(0, Math.round(Number(data.paidSYP || 0)));
+      const paidUSD = Math.max(0, Number(Number(data.paidUSD || 0).toFixed(4)));
+      const remainingSYP =
+        data.remainingSYP !== undefined
+          ? Math.max(0, Math.round(Number(data.remainingSYP)))
+          : Math.max(0, amountSYP - paidSYP);
+      const remainingUSD =
+        data.remainingUSD !== undefined
+          ? Math.max(0, Number(Number(data.remainingUSD).toFixed(4)))
+          : Math.max(0, Number((amountUSD - paidUSD).toFixed(4)));
+
+      const newDebt: PersonalDebt = normalizePersonalDebtRecord({
+        ...data,
+        id: 'pdebt_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+        type: debtType,
+        currency: data.currency || (amountUSD > 0 ? 'USD' : 'SYP'),
+        amount: (data.currency || (amountUSD > 0 ? 'USD' : 'SYP')) === 'USD' ? amountUSD : amountSYP,
+        amountSYP,
+        amountUSD,
+        paidSYP,
+        paidUSD,
+        remainingSYP,
+        remainingUSD,
+        isBusiness,
+        isOpeningBalance,
+        entryMode,
+        source: resolvedSource,
+        destination: resolvedDestination,
+        payments: Array.isArray(data.payments) ? data.payments : [],
+        status:
+          data.status ||
+          computeDualDebtStatus(remainingSYP, remainingUSD, paidSYP, paidUSD, amountSYP, amountUSD),
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+      debts.unshift(newDebt);
+      this.savePersonalDebts(debts);
+
+      if (!isOpeningBalance && usesBusinessCash) {
+        if (debtType === 'receivable' && resolvedSource === 'business_cash') {
+          if (amountUSD > 0) {
+            this.addCashTransaction({
+              type: 'out',
+              category: 'other_loan_given',
+              title: `إقراض من صندوق المركز: ${newDebt.personName}`,
+              amount: amountUSD,
+              currency: 'USD',
+              date: newDebt.date || new Date().toISOString(),
+              person: newDebt.personName,
+              relatedEntityId: newDebt.id,
+              relatedDebtId: newDebt.id,
+              notes: newDebt.notes,
+            });
+          }
+          if (amountSYP > 0) {
+            this.addCashTransaction({
+              type: 'out',
+              category: 'other_loan_given',
+              title: `إقراض من صندوق المركز: ${newDebt.personName}`,
+              amount: amountSYP,
+              currency: 'SYP',
+              date: newDebt.date || new Date().toISOString(),
+              person: newDebt.personName,
+              relatedEntityId: newDebt.id,
+              relatedDebtId: newDebt.id,
+              notes: newDebt.notes,
+            });
+          }
+        } else if (debtType === 'payable' && resolvedDestination === 'business_cash') {
+          if (amountUSD > 0) {
+            this.addCashTransaction({
+              type: 'in',
+              category: 'other_loan_received',
+              title: `استدانة لصالح المركز بالصندوق: ${newDebt.personName}`,
+              amount: amountUSD,
+              currency: 'USD',
+              date: newDebt.date || new Date().toISOString(),
+              person: newDebt.personName,
+              relatedEntityId: newDebt.id,
+              relatedDebtId: newDebt.id,
+              notes: newDebt.notes,
+            });
+          }
+          if (amountSYP > 0) {
+            this.addCashTransaction({
+              type: 'in',
+              category: 'other_loan_received',
+              title: `استدانة لصالح المركز بالصندوق: ${newDebt.personName}`,
+              amount: amountSYP,
+              currency: 'SYP',
+              date: newDebt.date || new Date().toISOString(),
+              person: newDebt.personName,
+              relatedEntityId: newDebt.id,
+              relatedDebtId: newDebt.id,
+              notes: newDebt.notes,
+            });
+          }
+        }
+      }
+
+      return newDebt;
+    });
   }
 
   static updatePersonalDebt(updated: PersonalDebt): void {
-    const debts = this.getPersonalDebts().map((d) =>
-      d.id === updated.id ? { ...updated, updatedAt: new Date().toISOString() } : d
-    );
-    this.savePersonalDebts(debts);
+    this.atomic(() => {
+      const debts = this.getPersonalDebts();
+      const oldIdx = debts.findIndex((d) => d.id === updated.id);
+      if (oldIdx === -1) throw new Error('السجل غير موجود');
+      const existing = debts[oldIdx];
+      const oldResolved = resolvePersonalDebtAmounts(existing);
+
+      const hasDualEdit = updated.amountSYP !== undefined || updated.amountUSD !== undefined;
+      const amountSYP = hasDualEdit
+        ? Math.max(0, Math.round(Number(updated.amountSYP || 0)))
+        : updated.currency === 'USD'
+        ? 0
+        : Math.max(0, Math.round(Number(updated.amount || 0)));
+      const amountUSD = hasDualEdit
+        ? Math.max(0, Number(Number(updated.amountUSD || 0).toFixed(4)))
+        : updated.currency === 'USD'
+        ? Math.max(0, Number(Number(updated.amount || 0).toFixed(4)))
+        : 0;
+      if (amountSYP <= 0 && amountUSD <= 0) {
+        throw new Error('يرجى إدخال مبلغ بالليرة السورية أو بالدولار الأمريكي');
+      }
+
+      const paidSYP =
+        updated.paidSYP !== undefined
+          ? Math.min(amountSYP, Math.max(0, Math.round(updated.paidSYP)))
+          : Math.min(amountSYP, oldResolved.paidSYP);
+      const paidUSD =
+        updated.paidUSD !== undefined
+          ? Math.min(amountUSD, Math.max(0, Number(updated.paidUSD.toFixed(4))))
+          : Math.min(amountUSD, oldResolved.paidUSD);
+      const remainingSYP =
+        updated.status === 'settled' && updated.remainingSYP === undefined
+          ? 0
+          : Math.max(0, amountSYP - paidSYP);
+      const remainingUSD =
+        updated.status === 'settled' && updated.remainingUSD === undefined
+          ? 0
+          : Math.max(0, Number((amountUSD - paidUSD).toFixed(4)));
+
+      const debtType = updated.type || existing.type || 'payable';
+      const isOpeningBalance = Boolean(
+        updated.isOpeningBalance ||
+          updated.entryMode === 'opening_balance' ||
+          updated.source === 'opening_balance' ||
+          updated.destination === 'opening_balance'
+      );
+      const usesBusinessCash =
+        !isOpeningBalance &&
+        (updated.entryMode === 'business_cash' ||
+          (debtType === 'receivable'
+            ? updated.source === 'business_cash'
+            : updated.destination === 'business_cash'));
+      const entryMode: DebtEntryMode = isOpeningBalance
+        ? 'opening_balance'
+        : usesBusinessCash
+        ? 'business_cash'
+        : updated.entryMode || 'non_cash_project';
+      const resolvedSource: DebtSource = isOpeningBalance
+        ? 'opening_balance'
+        : updated.source || (usesBusinessCash ? 'business_cash' : 'other_project_account');
+      const resolvedDestination: DebtDestination = isOpeningBalance
+        ? 'opening_balance'
+        : updated.destination || (usesBusinessCash ? 'business_cash' : 'other_project_account');
+      const isBusiness =
+        isOpeningBalance || usesBusinessCash ? true : updated.isBusiness !== false;
+
+      const normalizedUpdated = normalizePersonalDebtRecord({
+        ...existing,
+        ...updated,
+        type: debtType,
+        amountSYP,
+        amountUSD,
+        paidSYP,
+        paidUSD,
+        remainingSYP,
+        remainingUSD,
+        isBusiness,
+        isOpeningBalance,
+        entryMode,
+        source: resolvedSource,
+        destination: resolvedDestination,
+        updatedAt: new Date().toISOString(),
+      });
+
+      debts[oldIdx] = normalizedUpdated;
+      this.savePersonalDebts(debts);
+
+      // Rebuild initial cashbox transactions atomically
+      const cashTxs = this.getCashTransactions().filter(
+        (c) =>
+          !(
+            c.relatedEntityId === updated.id &&
+            (c.category === 'other_loan_given' || c.category === 'other_loan_received')
+          )
+      );
+      this.saveCashTransactions(cashTxs);
+
+      if (!isOpeningBalance && debtType === 'receivable' && resolvedSource === 'business_cash') {
+        const cashSummary = this.getCashBoxSummary();
+        if (amountUSD > 0 && amountUSD > cashSummary.expectedCashUSD + 0.0001) {
+          throw new Error(
+            `رصيد الصندوق الحالي بالدولار هو (${cashSummary.expectedCashUSD.toLocaleString('en-US')} $) فقط، ولا يكفي لإقراض (${amountUSD.toLocaleString('en-US')} $).`
+          );
+        }
+        if (amountSYP > 0 && amountSYP > cashSummary.expectedCashSYP + 1) {
+          throw new Error(
+            `رصيد الصندوق الحالي بالليرة هو (${cashSummary.expectedCashSYP.toLocaleString('en-US')} ل.س) فقط، ولا يكفي لإقراض (${amountSYP.toLocaleString('en-US')} ل.س).`
+          );
+        }
+      }
+
+      if (!isOpeningBalance && usesBusinessCash) {
+        if (debtType === 'receivable' && resolvedSource === 'business_cash') {
+          if (amountUSD > 0) {
+            this.addCashTransaction({
+              type: 'out',
+              category: 'other_loan_given',
+              title: `إقراض من صندوق المركز: ${normalizedUpdated.personName}`,
+              amount: amountUSD,
+              currency: 'USD',
+              date: normalizedUpdated.date || new Date().toISOString(),
+              person: normalizedUpdated.personName,
+              relatedEntityId: normalizedUpdated.id,
+              relatedDebtId: normalizedUpdated.id,
+              notes: normalizedUpdated.notes,
+            });
+          }
+          if (amountSYP > 0) {
+            this.addCashTransaction({
+              type: 'out',
+              category: 'other_loan_given',
+              title: `إقراض من صندوق المركز: ${normalizedUpdated.personName}`,
+              amount: amountSYP,
+              currency: 'SYP',
+              date: normalizedUpdated.date || new Date().toISOString(),
+              person: normalizedUpdated.personName,
+              relatedEntityId: normalizedUpdated.id,
+              relatedDebtId: normalizedUpdated.id,
+              notes: normalizedUpdated.notes,
+            });
+          }
+        } else if (debtType === 'payable' && resolvedDestination === 'business_cash') {
+          if (amountUSD > 0) {
+            this.addCashTransaction({
+              type: 'in',
+              category: 'other_loan_received',
+              title: `استدانة لصالح المركز بالصندوق: ${normalizedUpdated.personName}`,
+              amount: amountUSD,
+              currency: 'USD',
+              date: normalizedUpdated.date || new Date().toISOString(),
+              person: normalizedUpdated.personName,
+              relatedEntityId: normalizedUpdated.id,
+              relatedDebtId: normalizedUpdated.id,
+              notes: normalizedUpdated.notes,
+            });
+          }
+          if (amountSYP > 0) {
+            this.addCashTransaction({
+              type: 'in',
+              category: 'other_loan_received',
+              title: `استدانة لصالح المركز بالصندوق: ${normalizedUpdated.personName}`,
+              amount: amountSYP,
+              currency: 'SYP',
+              date: normalizedUpdated.date || new Date().toISOString(),
+              person: normalizedUpdated.personName,
+              relatedEntityId: normalizedUpdated.id,
+              relatedDebtId: normalizedUpdated.id,
+              notes: normalizedUpdated.notes,
+            });
+          }
+        }
+      }
+    });
+  }
+
+  static addPersonalDebtPayment(
+    debtId: string,
+    paymentData: {
+      amountSYP?: number;
+      amountUSD?: number;
+      source?: DebtSource;
+      destination?: DebtDestination;
+      date?: string;
+      notes?: string;
+    }
+  ): PersonalDebt {
+    return this.atomic(() => {
+      const debts = this.getPersonalDebts();
+      const idx = debts.findIndex((d) => d.id === debtId);
+      if (idx === -1) throw new Error('السجل غير موجود');
+
+      const debt = normalizePersonalDebtRecord(debts[idx]);
+      const resolved = resolvePersonalDebtAmounts(debt);
+      const paySYP = Math.max(0, Math.round(Number(paymentData.amountSYP || 0)));
+      const payUSD = Math.max(0, Number(Number(paymentData.amountUSD || 0).toFixed(4)));
+
+      if (paySYP <= 0 && payUSD <= 0) {
+        throw new Error('يرجى إدخال مبلغ سداد أكبر من صفر');
+      }
+
+      const appliedSYP = Math.min(paySYP, resolved.remainingSYP);
+      const appliedUSD = Math.min(payUSD, resolved.remainingUSD);
+      if (appliedSYP <= 0 && appliedUSD <= 0) {
+        throw new Error('الدين مسدد بالكامل بالفعل في العملة المحددة');
+      }
+
+      const debtType = debt.type || 'payable';
+      const resolvedSource: DebtSource = paymentData.source || 'other_project_account';
+      const resolvedDestination: DebtDestination = paymentData.destination || 'other_project_account';
+
+      if (debtType === 'payable' && resolvedSource === 'business_cash') {
+        const cashSummary = this.getCashBoxSummary();
+        if (appliedUSD > 0 && appliedUSD > cashSummary.expectedCashUSD + 0.0001) {
+          throw new Error(
+            `رصيد الصندوق الحالي بالدولار هو (${cashSummary.expectedCashUSD.toLocaleString('en-US')} $) فقط، ولا يكفي لسداد (${appliedUSD.toLocaleString('en-US')} $).`
+          );
+        }
+        if (appliedSYP > 0 && appliedSYP > cashSummary.expectedCashSYP + 1) {
+          throw new Error(
+            `رصيد الصندوق الحالي بالليرة هو (${cashSummary.expectedCashSYP.toLocaleString('en-US')} ل.س) فقط، ولا يكفي لسداد (${appliedSYP.toLocaleString('en-US')} ل.س).`
+          );
+        }
+      }
+
+      const newPaidSYP = resolved.paidSYP + appliedSYP;
+      const newPaidUSD = Number((resolved.paidUSD + appliedUSD).toFixed(4));
+      const newRemainingSYP = Math.max(0, resolved.remainingSYP - appliedSYP);
+      const newRemainingUSD = Math.max(0, Number((resolved.remainingUSD - appliedUSD).toFixed(4)));
+
+      const payDate = paymentData.date || new Date().toISOString();
+      const paymentEntry: PersonalDebtPayment = {
+        id: 'ppay_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+        debtId: debt.id,
+        amountSYP: appliedSYP,
+        amountUSD: appliedUSD,
+        source: debtType === 'payable' ? resolvedSource : undefined,
+        destination: debtType === 'receivable' ? resolvedDestination : undefined,
+        date: payDate,
+        notes: paymentData.notes,
+        createdAt: new Date().toISOString(),
+      };
+
+      const existingPayments = Array.isArray(debt.payments) ? debt.payments : [];
+      const updated = normalizePersonalDebtRecord({
+        ...debt,
+        paidSYP: newPaidSYP,
+        paidUSD: newPaidUSD,
+        remainingSYP: newRemainingSYP,
+        remainingUSD: newRemainingUSD,
+        payments: [paymentEntry, ...existingPayments],
+        status: computeDualDebtStatus(
+          newRemainingSYP,
+          newRemainingUSD,
+          newPaidSYP,
+          newPaidUSD,
+          resolved.amountSYP,
+          resolved.amountUSD
+        ),
+        updatedAt: new Date().toISOString(),
+      });
+      debts[idx] = updated;
+      this.savePersonalDebts(debts);
+
+      const rate = this.getSettings().exchangeRate || 15000;
+      if (debtType === 'receivable' && resolvedDestination === 'business_cash') {
+        if (appliedUSD > 0) {
+          this.addCashTransaction({
+            type: 'in',
+            category: 'other_loan_repayment_in',
+            title: `تحصيل ذمة إلى الصندوق: ${debt.personName}`,
+            amount: appliedUSD,
+            currency: 'USD',
+            date: payDate,
+            person: debt.personName,
+            relatedEntityId: paymentEntry.id,
+            relatedDebtId: debt.id,
+            notes: paymentData.notes,
+            exchangeRate: rate,
+          });
+        }
+        if (appliedSYP > 0) {
+          this.addCashTransaction({
+            type: 'in',
+            category: 'other_loan_repayment_in',
+            title: `تحصيل ذمة إلى الصندوق: ${debt.personName}`,
+            amount: appliedSYP,
+            currency: 'SYP',
+            date: payDate,
+            person: debt.personName,
+            relatedEntityId: paymentEntry.id,
+            relatedDebtId: debt.id,
+            notes: paymentData.notes,
+            exchangeRate: rate,
+          });
+        }
+      } else if (debtType === 'payable' && resolvedSource === 'business_cash') {
+        if (appliedUSD > 0) {
+          this.addCashTransaction({
+            type: 'out',
+            category: 'other_loan_repayment_out',
+            title: `سداد التزام من الصندوق: ${debt.personName}`,
+            amount: appliedUSD,
+            currency: 'USD',
+            date: payDate,
+            person: debt.personName,
+            relatedEntityId: paymentEntry.id,
+            relatedDebtId: debt.id,
+            notes: paymentData.notes,
+            exchangeRate: rate,
+          });
+        }
+        if (appliedSYP > 0) {
+          this.addCashTransaction({
+            type: 'out',
+            category: 'other_loan_repayment_out',
+            title: `سداد التزام من الصندوق: ${debt.personName}`,
+            amount: appliedSYP,
+            currency: 'SYP',
+            date: payDate,
+            person: debt.personName,
+            relatedEntityId: paymentEntry.id,
+            relatedDebtId: debt.id,
+            notes: paymentData.notes,
+            exchangeRate: rate,
+          });
+        }
+      }
+
+      return updated;
+    });
   }
 
   static deletePersonalDebt(id: string): void {
-    const debts = this.getPersonalDebts().filter((d) => d.id !== id);
-    this.savePersonalDebts(debts);
+    this.atomic(() => {
+      const target = this.getPersonalDebts().find((d) => d.id === id);
+      const paymentIds = new Set((target?.payments || []).map((p) => p.id));
+
+      const debts = this.getPersonalDebts().filter((d) => d.id !== id);
+      this.savePersonalDebts(debts);
+
+      const cashTxs = this.getCashTransactions().filter(
+        (c) =>
+          c.relatedEntityId !== id &&
+          c.relatedDebtId !== id &&
+          (!c.relatedEntityId || !paymentIds.has(c.relatedEntityId))
+      );
+      this.saveCashTransactions(cashTxs);
+    });
   }
 
-  // ================= Other Debts (ديون أخرى - ديون لنا / ديون علينا) =================
+  // ================= Other Debts (الديون الشخصية والالتزامات الأخرى للمشروع) =================
   static getOtherDebts(): OtherDebt[] {
-    return loadItem<OtherDebt[]>(STORAGE_KEYS.OTHER_DEBTS, []);
+    const list = loadItem<OtherDebt[]>(STORAGE_KEYS.OTHER_DEBTS, []);
+    let changed = false;
+    const normalized = list.map((d) => {
+      if (
+        d.amountSYP === undefined ||
+        d.amountUSD === undefined ||
+        d.remainingSYP === undefined ||
+        d.entryMode === undefined ||
+        d.isOpeningBalance === undefined
+      ) {
+        changed = true;
+        return normalizeOtherDebtRecord(d);
+      }
+      return d;
+    });
+    if (changed) {
+      saveItem(STORAGE_KEYS.OTHER_DEBTS, normalized);
+    }
+    return normalized;
   }
 
   static saveOtherDebts(debts: OtherDebt[]): void {
-    saveItem(STORAGE_KEYS.OTHER_DEBTS, debts);
+    saveItem(STORAGE_KEYS.OTHER_DEBTS, debts.map(normalizeOtherDebtRecord));
   }
 
   static getOtherDebtPayments(): OtherDebtPayment[] {
@@ -2732,81 +3278,185 @@ export class LocalDatabase {
     saveItem(STORAGE_KEYS.OTHER_DEBT_PAYMENTS, payments);
   }
 
-  static addOtherDebt(data: Omit<OtherDebt, 'id' | 'createdAt' | 'updatedAt'>): OtherDebt {
+  static addOtherDebt(
+    data: Omit<OtherDebt, 'id' | 'createdAt' | 'updatedAt' | 'amount' | 'currency'> & {
+      amount?: number;
+      currency?: Currency;
+      amountSYP?: number;
+      amountUSD?: number;
+    }
+  ): OtherDebt {
     return this.atomic(() => {
-      const isBusiness =
-        data.source === 'business_cash' ||
-        data.destination === 'business_cash' ||
-        (data.type === 'payable' && data.isBusiness !== false);
+      const hasDual = data.amountSYP !== undefined || data.amountUSD !== undefined;
+      const amountSYP = hasDual
+        ? Math.max(0, Math.round(Number(data.amountSYP || 0)))
+        : data.currency === 'USD'
+        ? 0
+        : Math.max(0, Math.round(Number(data.amount || 0)));
+      const amountUSD = hasDual
+        ? Math.max(0, Number(Number(data.amountUSD || 0).toFixed(4)))
+        : data.currency === 'USD'
+        ? Math.max(0, Number(Number(data.amount || 0).toFixed(4)))
+        : 0;
 
-      // Validate cash balance when loaning out from business cashbox
-      if (data.type === 'receivable' && data.source === 'business_cash') {
+      if (amountSYP <= 0 && amountUSD <= 0) {
+        throw new Error('يرجى إدخال مبلغ بالليرة السورية أو بالدولار الأمريكي (أو بكليهما معاً)');
+      }
+
+      const isOpeningBalance = Boolean(
+        data.isOpeningBalance ||
+          data.entryMode === 'opening_balance' ||
+          data.source === 'opening_balance' ||
+          data.destination === 'opening_balance'
+      );
+      const usesBusinessCash =
+        !isOpeningBalance &&
+        (data.entryMode === 'business_cash' ||
+          (data.type === 'receivable'
+            ? data.source === 'business_cash'
+            : data.destination === 'business_cash'));
+      const entryMode: DebtEntryMode = isOpeningBalance
+        ? 'opening_balance'
+        : usesBusinessCash
+        ? 'business_cash'
+        : data.entryMode || 'non_cash_project';
+      const resolvedSource: DebtSource = isOpeningBalance
+        ? 'opening_balance'
+        : data.source || (usesBusinessCash ? 'business_cash' : 'other_project_account');
+      const resolvedDestination: DebtDestination = isOpeningBalance
+        ? 'opening_balance'
+        : data.destination || (usesBusinessCash ? 'business_cash' : 'other_project_account');
+      const isBusiness =
+        isOpeningBalance || usesBusinessCash
+          ? true
+          : data.isBusiness !== undefined
+          ? data.isBusiness
+          : true;
+
+      // Validate cash balance per currency independently when loaning out from business cashbox
+      if (!isOpeningBalance && data.type === 'receivable' && resolvedSource === 'business_cash') {
         const cashSummary = this.getCashBoxSummary();
-        const availableInBox = data.currency === 'USD' ? cashSummary.expectedCashUSD : cashSummary.expectedCashSYP;
-        if (data.amount > availableInBox) {
-          const formattedAvailable = availableInBox.toLocaleString('en-US');
-          const formattedRequested = data.amount.toLocaleString('en-US');
-          const currLabel = data.currency === 'USD' ? '$' : 'ل.س';
+        if (amountUSD > 0 && amountUSD > cashSummary.expectedCashUSD + 0.0001) {
           throw new Error(
-            `رصيد الصندوق الحالي هو (${formattedAvailable} ${currLabel}) فقط، ولا يكفي لإقراض (${formattedRequested} ${currLabel}). لا يمكن إخراج مبالغ من الصندوق تتجاوز الرصيد المتوفر.`
+            `رصيد الصندوق الحالي بالدولار هو (${cashSummary.expectedCashUSD.toLocaleString('en-US')} $) فقط، ولا يكفي لإقراض (${amountUSD.toLocaleString('en-US')} $). لا يمكن إخراج مبالغ من الصندوق تتجاوز الرصيد المتوفر.`
+          );
+        }
+        if (amountSYP > 0 && amountSYP > cashSummary.expectedCashSYP + 1) {
+          throw new Error(
+            `رصيد الصندوق الحالي بالليرة هو (${cashSummary.expectedCashSYP.toLocaleString('en-US')} ل.س) فقط، ولا يكفي لإقراض (${amountSYP.toLocaleString('en-US')} ل.س). لا يمكن إخراج مبالغ من الصندوق تتجاوز الرصيد المتوفر.`
           );
         }
       }
 
+      const primaryCurrency: Currency =
+        data.currency ||
+        (amountUSD > 0 && amountSYP === 0
+          ? 'USD'
+          : amountSYP > 0 && amountUSD === 0
+          ? 'SYP'
+          : amountUSD > 0
+          ? 'USD'
+          : 'SYP');
+      const compatAmount = primaryCurrency === 'USD' ? amountUSD : amountSYP;
+
       const debts = this.getOtherDebts();
-      const newDebt: OtherDebt = {
+      const newDebt: OtherDebt = normalizeOtherDebtRecord({
         ...data,
         id: 'odebt_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+        currency: primaryCurrency,
+        amount: compatAmount,
+        amountSYP,
+        amountUSD,
+        paidSYP: 0,
+        paidUSD: 0,
+        remainingSYP: amountSYP,
+        remainingUSD: amountUSD,
+        source: resolvedSource,
+        destination: resolvedDestination,
         isBusiness,
-        status: data.status || 'active',
-        paidAmount: data.paidAmount || 0,
-        remainingAmount: data.remainingAmount !== undefined ? data.remainingAmount : data.amount,
+        isOpeningBalance,
+        entryMode,
+        status: 'active',
+        paidAmount: 0,
+        remainingAmount: compatAmount,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
-      };
+      });
       debts.unshift(newDebt);
       this.saveOtherDebts(debts);
 
-      // Requirement 3: Loan from business cash
-      if (newDebt.type === 'receivable' && newDebt.source === 'business_cash') {
-        this.addCashTransaction({
-          type: 'out',
-          category: 'other_loan_given',
-          title: `إقراض من صندوق العمل: ${newDebt.personName}`,
-          amount: newDebt.amount,
-          currency: newDebt.currency,
-          date: newDebt.date || new Date().toISOString(),
-          person: newDebt.personName,
-          relatedEntityId: newDebt.id,
-          notes: newDebt.notes,
-        });
-      } else if (newDebt.type === 'payable' && newDebt.destination === 'business_cash') {
-        // Loan received into business cashbox
-        this.addCashTransaction({
-          type: 'in',
-          category: 'other_loan_received',
-          title: `استدانة لصالح العمل بالصندوق: ${newDebt.personName}`,
-          amount: newDebt.amount,
-          currency: newDebt.currency,
-          date: newDebt.date || new Date().toISOString(),
-          person: newDebt.personName,
-          relatedEntityId: newDebt.id,
-          notes: newDebt.notes,
-        });
+      // Record independent CashBox transactions per active currency ONLY when business_cash and not opening balance
+      if (!isOpeningBalance && newDebt.type === 'receivable' && newDebt.source === 'business_cash') {
+        if (amountUSD > 0) {
+          this.addCashTransaction({
+            type: 'out',
+            category: 'other_loan_given',
+            title: `إقراض من صندوق العمل: ${newDebt.personName}`,
+            amount: amountUSD,
+            currency: 'USD',
+            date: newDebt.date || new Date().toISOString(),
+            person: newDebt.personName,
+            relatedEntityId: newDebt.id,
+            relatedDebtId: newDebt.id,
+            notes: newDebt.notes,
+          });
+        }
+        if (amountSYP > 0) {
+          this.addCashTransaction({
+            type: 'out',
+            category: 'other_loan_given',
+            title: `إقراض من صندوق العمل: ${newDebt.personName}`,
+            amount: amountSYP,
+            currency: 'SYP',
+            date: newDebt.date || new Date().toISOString(),
+            person: newDebt.personName,
+            relatedEntityId: newDebt.id,
+            relatedDebtId: newDebt.id,
+            notes: newDebt.notes,
+          });
+        }
+      } else if (!isOpeningBalance && newDebt.type === 'payable' && newDebt.destination === 'business_cash') {
+        if (amountUSD > 0) {
+          this.addCashTransaction({
+            type: 'in',
+            category: 'other_loan_received',
+            title: `استدانة لصالح العمل بالصندوق: ${newDebt.personName}`,
+            amount: amountUSD,
+            currency: 'USD',
+            date: newDebt.date || new Date().toISOString(),
+            person: newDebt.personName,
+            relatedEntityId: newDebt.id,
+            relatedDebtId: newDebt.id,
+            notes: newDebt.notes,
+          });
+        }
+        if (amountSYP > 0) {
+          this.addCashTransaction({
+            type: 'in',
+            category: 'other_loan_received',
+            title: `استدانة لصالح العمل بالصندوق: ${newDebt.personName}`,
+            amount: amountSYP,
+            currency: 'SYP',
+            date: newDebt.date || new Date().toISOString(),
+            person: newDebt.personName,
+            relatedEntityId: newDebt.id,
+            relatedDebtId: newDebt.id,
+            notes: newDebt.notes,
+          });
+        }
       }
 
       return newDebt;
     });
   }
 
-  static addOtherDebtPayment(
+  static addOtherDebtDualPayment(
     debtId: string,
     paymentData: {
-      amount: number;
-      paymentCurrency?: Currency;
-      exchangeRate?: number;
-      destination?: 'business_cash' | 'personal_cash';
-      source?: 'business_cash' | 'personal_cash';
+      amountSYP?: number;
+      amountUSD?: number;
+      destination?: DebtDestination;
+      source?: DebtSource;
       date: string;
       notes?: string;
     }
@@ -2816,12 +3466,206 @@ export class LocalDatabase {
       const debtIndex = debts.findIndex((d) => d.id === debtId);
       if (debtIndex === -1) throw new Error('الذمة غير موجودة');
 
-      const debt = debts[debtIndex];
+      const debt = normalizeOtherDebtRecord(debts[debtIndex]);
+      const resolved = resolveOtherDebtAmounts(debt);
+
+      const paySYP = Math.max(0, Math.round(Number(paymentData.amountSYP || 0)));
+      const payUSD = Math.max(0, Number(Number(paymentData.amountUSD || 0).toFixed(4)));
+      if (paySYP <= 0 && payUSD <= 0) {
+        throw new Error('يرجى إدخال مبلغ سداد بالليرة السورية أو بالدولار الأمريكي');
+      }
+
+      const appliedSYP = Math.min(paySYP, resolved.remainingSYP);
+      const appliedUSD = Math.min(payUSD, resolved.remainingUSD);
+      if (appliedSYP <= 0 && appliedUSD <= 0) {
+        throw new Error('هذا الالتزام أو الذمة مسدد بالكامل بالفعل في العملة المحددة');
+      }
+
+      const resolvedDestination: DebtDestination = paymentData.destination || 'business_cash';
+      const resolvedSource: DebtSource = paymentData.source || 'business_cash';
+
+      if (debt.type === 'payable' && resolvedSource === 'business_cash') {
+        const cashSummary = this.getCashBoxSummary();
+        if (appliedUSD > 0 && appliedUSD > cashSummary.expectedCashUSD + 0.0001) {
+          throw new Error(
+            `رصيد الصندوق الحالي بالدولار هو (${cashSummary.expectedCashUSD.toLocaleString('en-US')} $) فقط، ولا يكفي لسداد (${appliedUSD.toLocaleString('en-US')} $).`
+          );
+        }
+        if (appliedSYP > 0 && appliedSYP > cashSummary.expectedCashSYP + 1) {
+          throw new Error(
+            `رصيد الصندوق الحالي بالليرة هو (${cashSummary.expectedCashSYP.toLocaleString('en-US')} ل.س) فقط، ولا يكفي لسداد (${appliedSYP.toLocaleString('en-US')} ل.س).`
+          );
+        }
+      }
+
+      const newPaidSYP = resolved.paidSYP + appliedSYP;
+      const newPaidUSD = Number((resolved.paidUSD + appliedUSD).toFixed(4));
+      const newRemainingSYP = Math.max(0, resolved.remainingSYP - appliedSYP);
+      const newRemainingUSD = Math.max(0, Number((resolved.remainingUSD - appliedUSD).toFixed(4)));
+
+      const updatedDebt = normalizeOtherDebtRecord({
+        ...debt,
+        paidSYP: newPaidSYP,
+        paidUSD: newPaidUSD,
+        remainingSYP: newRemainingSYP,
+        remainingUSD: newRemainingUSD,
+        status: computeDualDebtStatus(
+          newRemainingSYP,
+          newRemainingUSD,
+          newPaidSYP,
+          newPaidUSD,
+          resolved.amountSYP,
+          resolved.amountUSD
+        ),
+        updatedAt: new Date().toISOString(),
+      });
+      debts[debtIndex] = updatedDebt;
+      this.saveOtherDebts(debts);
+
+      const primaryCurrency: Currency = appliedUSD > 0 ? 'USD' : 'SYP';
+      const primaryAmount = appliedUSD > 0 ? appliedUSD : appliedSYP;
+      const paymentId = 'opay_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+      const payment: OtherDebtPayment = {
+        id: paymentId,
+        debtId: debt.id,
+        personName: debt.personName,
+        amount: primaryAmount,
+        currency: primaryCurrency,
+        paidSYP: appliedSYP,
+        paidUSD: appliedUSD,
+        paymentCurrency: primaryCurrency,
+        paymentAmount: primaryAmount,
+        allocatedAmount: appliedUSD > 0 ? appliedUSD : appliedSYP,
+        allocatedCurrency: primaryCurrency,
+        destination: resolvedDestination,
+        source: resolvedSource,
+        date: paymentData.date || new Date().toISOString(),
+        notes: paymentData.notes,
+        createdAt: new Date().toISOString(),
+      };
+      const payments = this.getOtherDebtPayments();
+      payments.unshift(payment);
+      this.saveOtherDebtPayments(payments);
+
+      const rate = this.getSettings().exchangeRate || 15000;
+      if (debt.type === 'receivable' && payment.destination === 'business_cash') {
+        if (appliedUSD > 0) {
+          this.addCashTransaction({
+            type: 'in',
+            category: 'other_loan_repayment_in',
+            title: `تحصيل سداد دين: ${debt.personName}`,
+            amount: appliedUSD,
+            currency: 'USD',
+            date: payment.date,
+            person: debt.personName,
+            relatedEntityId: payment.id,
+            relatedDebtId: debt.id,
+            notes: payment.notes,
+            exchangeRate: rate,
+          });
+        }
+        if (appliedSYP > 0) {
+          this.addCashTransaction({
+            type: 'in',
+            category: 'other_loan_repayment_in',
+            title: `تحصيل سداد دين: ${debt.personName}`,
+            amount: appliedSYP,
+            currency: 'SYP',
+            date: payment.date,
+            person: debt.personName,
+            relatedEntityId: payment.id,
+            relatedDebtId: debt.id,
+            notes: payment.notes,
+            exchangeRate: rate,
+          });
+        }
+      } else if (debt.type === 'payable' && payment.source === 'business_cash') {
+        if (appliedUSD > 0) {
+          this.addCashTransaction({
+            type: 'out',
+            category: 'other_loan_repayment_out',
+            title: `سداد التزام من الصندوق: ${debt.personName}`,
+            amount: appliedUSD,
+            currency: 'USD',
+            date: payment.date,
+            person: debt.personName,
+            relatedEntityId: payment.id,
+            relatedDebtId: debt.id,
+            notes: payment.notes,
+            exchangeRate: rate,
+          });
+        }
+        if (appliedSYP > 0) {
+          this.addCashTransaction({
+            type: 'out',
+            category: 'other_loan_repayment_out',
+            title: `سداد التزام من الصندوق: ${debt.personName}`,
+            amount: appliedSYP,
+            currency: 'SYP',
+            date: payment.date,
+            person: debt.personName,
+            relatedEntityId: payment.id,
+            relatedDebtId: debt.id,
+            notes: payment.notes,
+            exchangeRate: rate,
+          });
+        }
+      }
+
+      return { debt: updatedDebt, payment };
+    });
+  }
+
+  static addOtherDebtPayment(
+    debtId: string,
+    paymentData: {
+      amount: number;
+      paymentCurrency?: Currency;
+      exchangeRate?: number;
+      destination?: DebtDestination;
+      source?: DebtSource;
+      date: string;
+      notes?: string;
+    }
+  ): { debt: OtherDebt; payment: OtherDebtPayment } {
+    return this.atomic(() => {
+      const debts = this.getOtherDebts();
+      const debtIndex = debts.findIndex((d) => d.id === debtId);
+      if (debtIndex === -1) throw new Error('الذمة غير موجودة');
+
+      const debt = normalizeOtherDebtRecord(debts[debtIndex]);
+      const resolved = resolveOtherDebtAmounts(debt);
       const settings = this.getSettings();
       const pCurrency = paymentData.paymentCurrency || debt.currency;
       const rate = paymentData.exchangeRate || debt.exchangeRate || settings.exchangeRate || 15000;
 
-      // Use calculateOtherDebtPaymentAllocation (Requirement 4)
+      // Dual-currency debt pays directly in its matching currency without cross-currency merging
+      if (resolved.amountSYP > 0 && resolved.amountUSD > 0) {
+        return this.addOtherDebtDualPayment(debtId, {
+          amountSYP: pCurrency === 'SYP' ? paymentData.amount : 0,
+          amountUSD: pCurrency === 'USD' ? paymentData.amount : 0,
+          destination: paymentData.destination,
+          source: paymentData.source,
+          date: paymentData.date,
+          notes: paymentData.notes,
+        });
+      }
+
+      if (debt.type === 'payable' && paymentData.source === 'business_cash') {
+        const cashSummary = this.getCashBoxSummary();
+        if (pCurrency === 'USD' && paymentData.amount > cashSummary.expectedCashUSD + 0.0001) {
+          throw new Error(
+            `رصيد الصندوق الحالي بالدولار هو (${cashSummary.expectedCashUSD.toLocaleString('en-US')} $) فقط، ولا يكفي لسداد (${paymentData.amount.toLocaleString('en-US')} $).`
+          );
+        }
+        if (pCurrency === 'SYP' && paymentData.amount > cashSummary.expectedCashSYP + 1) {
+          throw new Error(
+            `رصيد الصندوق الحالي بالليرة هو (${cashSummary.expectedCashSYP.toLocaleString('en-US')} ل.س) فقط، ولا يكفي لسداد (${paymentData.amount.toLocaleString('en-US')} ل.س).`
+          );
+        }
+      }
+
+      // Single-currency debt: use exact legacy allocation behavior (including cross-currency single-debt settlement)
       const allocation = calculateOtherDebtPaymentAllocation({
         debtAmount: debt.amount,
         debtCurrency: debt.currency,
@@ -2834,19 +3678,21 @@ export class LocalDatabase {
       const newPaidAmount = Number(((debt.paidAmount || 0) + allocation.allocatedAmount).toFixed(4));
       const newRemainingAmount = allocation.remainingDebt;
       const newStatus = newRemainingAmount === 0 ? 'settled' : 'partially_paid';
-
-      // Keep cumulative credit if any overpayment occurred
       const newCreditAmount = Number(((debt.creditAmount || 0) + allocation.excessAmount).toFixed(4));
 
-      const updatedDebt: OtherDebt = {
+      const updatedDebt: OtherDebt = normalizeOtherDebtRecord({
         ...debt,
         paidAmount: newPaidAmount,
         remainingAmount: newRemainingAmount,
+        paidSYP: debt.currency === 'SYP' ? newPaidAmount : resolved.paidSYP,
+        paidUSD: debt.currency === 'USD' ? newPaidAmount : resolved.paidUSD,
+        remainingSYP: debt.currency === 'SYP' ? newRemainingAmount : resolved.remainingSYP,
+        remainingUSD: debt.currency === 'USD' ? newRemainingAmount : resolved.remainingUSD,
         creditAmount: newCreditAmount > 0 ? newCreditAmount : undefined,
         status: newStatus as any,
         isSettled: newRemainingAmount === 0,
         updatedAt: new Date().toISOString(),
-      };
+      });
       debts[debtIndex] = updatedDebt;
       this.saveOtherDebts(debts);
 
@@ -2857,6 +3703,8 @@ export class LocalDatabase {
         personName: debt.personName,
         amount: paymentData.amount,
         currency: pCurrency,
+        paidSYP: pCurrency === 'SYP' ? paymentData.amount : 0,
+        paidUSD: pCurrency === 'USD' ? paymentData.amount : 0,
         paymentCurrency: pCurrency,
         paymentAmount: paymentData.amount,
         allocatedAmount: allocation.allocatedAmount,
@@ -2874,8 +3722,6 @@ export class LocalDatabase {
       payments.unshift(payment);
       this.saveOtherDebtPayments(payments);
 
-      // Cash transaction receives the payment in its ORIGINAL currency (Requirement 4)
-      // and links via relatedEntityId = payment.id and relatedDebtId = debt.id
       if (debt.type === 'receivable') {
         if (payment.destination === 'business_cash') {
           this.addCashTransaction({
@@ -2893,7 +3739,6 @@ export class LocalDatabase {
           });
         }
       } else {
-        // payable repayment
         if (payment.source === 'business_cash') {
           this.addCashTransaction({
             type: 'out',
@@ -2921,60 +3766,161 @@ export class LocalDatabase {
       const oldIndex = debts.findIndex((d) => d.id === updated.id);
       if (oldIndex === -1) throw new Error('الذمة غير موجودة');
       const oldDebt = debts[oldIndex];
+      const oldResolved = resolveOtherDebtAmounts(oldDebt);
 
-      const fullUpdated: OtherDebt = {
+      const hasDualEdit = updated.amountSYP !== undefined || updated.amountUSD !== undefined;
+      const amountSYP = hasDualEdit
+        ? Math.max(0, Math.round(Number(updated.amountSYP || 0)))
+        : updated.currency === 'USD'
+        ? 0
+        : Math.max(0, Math.round(Number(updated.amount || 0)));
+      const amountUSD = hasDualEdit
+        ? Math.max(0, Number(Number(updated.amountUSD || 0).toFixed(4)))
+        : updated.currency === 'USD'
+        ? Math.max(0, Number(Number(updated.amount || 0).toFixed(4)))
+        : 0;
+
+      if (amountSYP <= 0 && amountUSD <= 0) {
+        throw new Error('يرجى إدخال مبلغ بالليرة السورية أو بالدولار الأمريكي');
+      }
+
+      const paidSYP =
+        updated.paidSYP !== undefined ? Math.max(0, Math.round(updated.paidSYP)) : oldResolved.paidSYP;
+      const paidUSD =
+        updated.paidUSD !== undefined
+          ? Math.max(0, Number(updated.paidUSD.toFixed(4)))
+          : oldResolved.paidUSD;
+      const remainingSYP = Math.max(0, amountSYP - paidSYP);
+      const remainingUSD = Math.max(0, Number((amountUSD - paidUSD).toFixed(4)));
+
+      const isOpeningBalance = Boolean(
+        updated.isOpeningBalance ||
+          updated.entryMode === 'opening_balance' ||
+          updated.source === 'opening_balance' ||
+          updated.destination === 'opening_balance'
+      );
+      const usesBusinessCash =
+        !isOpeningBalance &&
+        (updated.entryMode === 'business_cash' ||
+          (updated.type === 'receivable'
+            ? updated.source === 'business_cash'
+            : updated.destination === 'business_cash'));
+      const entryMode: DebtEntryMode = isOpeningBalance
+        ? 'opening_balance'
+        : usesBusinessCash
+        ? 'business_cash'
+        : updated.entryMode || 'non_cash_project';
+      const isBusiness =
+        isOpeningBalance || usesBusinessCash
+          ? true
+          : updated.isBusiness !== undefined
+          ? updated.isBusiness
+          : true;
+
+      const fullUpdated: OtherDebt = normalizeOtherDebtRecord({
         ...updated,
+        amountSYP,
+        amountUSD,
+        paidSYP,
+        paidUSD,
+        remainingSYP,
+        remainingUSD,
+        source: isOpeningBalance ? 'opening_balance' : updated.source,
+        destination: isOpeningBalance ? 'opening_balance' : updated.destination,
+        isBusiness,
+        isOpeningBalance,
+        entryMode,
         updatedAt: new Date().toISOString(),
-      };
+      });
       debts[oldIndex] = fullUpdated;
       this.saveOtherDebts(debts);
 
-      // Rebuild initial cash effect atomically (Requirement 5)
-      // 1. Remove existing cash transactions originating from this debt's creation
+      // Rebuild initial cash effect atomically for both currencies
       const cashTxs = this.getCashTransactions().filter(
-        (c) => !(c.relatedEntityId === updated.id && (c.category === 'other_loan_given' || c.category === 'other_loan_received'))
+        (c) =>
+          !(
+            c.relatedEntityId === updated.id &&
+            (c.category === 'other_loan_given' || c.category === 'other_loan_received')
+          )
       );
       this.saveCashTransactions(cashTxs);
 
-      // Validate cash balance when loaning out from business cashbox
-      if (fullUpdated.type === 'receivable' && fullUpdated.source === 'business_cash') {
+      if (!isOpeningBalance && fullUpdated.type === 'receivable' && fullUpdated.source === 'business_cash') {
         const cashSummary = this.getCashBoxSummary();
-        const availableInBox = fullUpdated.currency === 'USD' ? cashSummary.expectedCashUSD : cashSummary.expectedCashSYP;
-        if (fullUpdated.amount > availableInBox) {
-          const formattedAvailable = availableInBox.toLocaleString('en-US');
-          const formattedRequested = fullUpdated.amount.toLocaleString('en-US');
-          const currLabel = fullUpdated.currency === 'USD' ? '$' : 'ل.س';
+        if (amountUSD > 0 && amountUSD > cashSummary.expectedCashUSD + 0.0001) {
           throw new Error(
-            `رصيد الصندوق الحالي هو (${formattedAvailable} ${currLabel}) فقط، ولا يكفي لإقراض (${formattedRequested} ${currLabel}). لا يمكن إخراج مبالغ من الصندوق تتجاوز الرصيد المتوفر.`
+            `رصيد الصندوق الحالي بالدولار هو (${cashSummary.expectedCashUSD.toLocaleString('en-US')} $) فقط، ولا يكفي لإقراض (${amountUSD.toLocaleString('en-US')} $).`
+          );
+        }
+        if (amountSYP > 0 && amountSYP > cashSummary.expectedCashSYP + 1) {
+          throw new Error(
+            `رصيد الصندوق الحالي بالليرة هو (${cashSummary.expectedCashSYP.toLocaleString('en-US')} ل.س) فقط، ولا يكفي لإقراض (${amountSYP.toLocaleString('en-US')} ل.س).`
           );
         }
       }
 
-      // 2. Re-create new cash transaction if it affects business cash
-      if (fullUpdated.type === 'receivable' && fullUpdated.source === 'business_cash') {
-        this.addCashTransaction({
-          type: 'out',
-          category: 'other_loan_given',
-          title: `إقراض من صندوق العمل: ${fullUpdated.personName}`,
-          amount: fullUpdated.amount,
-          currency: fullUpdated.currency,
-          date: fullUpdated.date || new Date().toISOString(),
-          person: fullUpdated.personName,
-          relatedEntityId: fullUpdated.id,
-          notes: fullUpdated.notes,
-        });
-      } else if (fullUpdated.type === 'payable' && fullUpdated.destination === 'business_cash') {
-        this.addCashTransaction({
-          type: 'in',
-          category: 'other_loan_received',
-          title: `استدانة لصالح العمل بالصندوق: ${fullUpdated.personName}`,
-          amount: fullUpdated.amount,
-          currency: fullUpdated.currency,
-          date: fullUpdated.date || new Date().toISOString(),
-          person: fullUpdated.personName,
-          relatedEntityId: fullUpdated.id,
-          notes: fullUpdated.notes,
-        });
+      if (!isOpeningBalance && fullUpdated.type === 'receivable' && fullUpdated.source === 'business_cash') {
+        if (amountUSD > 0) {
+          this.addCashTransaction({
+            type: 'out',
+            category: 'other_loan_given',
+            title: `إقراض من صندوق العمل: ${fullUpdated.personName}`,
+            amount: amountUSD,
+            currency: 'USD',
+            date: fullUpdated.date || new Date().toISOString(),
+            person: fullUpdated.personName,
+            relatedEntityId: fullUpdated.id,
+            relatedDebtId: fullUpdated.id,
+            notes: fullUpdated.notes,
+          });
+        }
+        if (amountSYP > 0) {
+          this.addCashTransaction({
+            type: 'out',
+            category: 'other_loan_given',
+            title: `إقراض من صندوق العمل: ${fullUpdated.personName}`,
+            amount: amountSYP,
+            currency: 'SYP',
+            date: fullUpdated.date || new Date().toISOString(),
+            person: fullUpdated.personName,
+            relatedEntityId: fullUpdated.id,
+            relatedDebtId: fullUpdated.id,
+            notes: fullUpdated.notes,
+          });
+        }
+      } else if (
+        !isOpeningBalance &&
+        fullUpdated.type === 'payable' &&
+        fullUpdated.destination === 'business_cash'
+      ) {
+        if (amountUSD > 0) {
+          this.addCashTransaction({
+            type: 'in',
+            category: 'other_loan_received',
+            title: `استدانة لصالح العمل بالصندوق: ${fullUpdated.personName}`,
+            amount: amountUSD,
+            currency: 'USD',
+            date: fullUpdated.date || new Date().toISOString(),
+            person: fullUpdated.personName,
+            relatedEntityId: fullUpdated.id,
+            relatedDebtId: fullUpdated.id,
+            notes: fullUpdated.notes,
+          });
+        }
+        if (amountSYP > 0) {
+          this.addCashTransaction({
+            type: 'in',
+            category: 'other_loan_received',
+            title: `استدانة لصالح العمل بالصندوق: ${fullUpdated.personName}`,
+            amount: amountSYP,
+            currency: 'SYP',
+            date: fullUpdated.date || new Date().toISOString(),
+            person: fullUpdated.personName,
+            relatedEntityId: fullUpdated.id,
+            relatedDebtId: fullUpdated.id,
+            notes: fullUpdated.notes,
+          });
+        }
       }
     });
   }
@@ -2993,7 +3939,10 @@ export class LocalDatabase {
 
       // Clean up cashbox transactions linked via relatedEntityId === id OR relatedDebtId === id OR related to debt payments (Requirement 6)
       const cashTxs = this.getCashTransactions().filter(
-        (c) => c.relatedEntityId !== id && c.relatedDebtId !== id && (!c.relatedEntityId || !paymentIds.has(c.relatedEntityId))
+        (c) =>
+          c.relatedEntityId !== id &&
+          c.relatedDebtId !== id &&
+          (!c.relatedEntityId || !paymentIds.has(c.relatedEntityId))
       );
       this.saveCashTransactions(cashTxs);
     });
@@ -4368,28 +5317,123 @@ export class LocalDatabase {
     }
     const customerReceivablesInUSD = customerReceivablesUSD + (rate > 0 ? customerReceivablesSYP / rate : 0);
 
-    // 5. Other Business Receivables SYP & 6. Other Business Receivables USD
+    // 5. Other & Personal Project Receivables and Payables (الديون الشخصية والالتزامات الأخرى للمشروع)
     const otherDebts = this.getOtherDebts().filter((d) => isBeforeDate(d.date));
+    const personalDebtsAll = this.getPersonalDebts().filter((d) => isBeforeDate(d.date));
+    const allCashTxsForDebts = this.getCashTransactions().filter((c) => isBeforeDate(c.date || c.createdAt));
+
     let otherReceivablesSYP = 0;
     let otherReceivablesUSD = 0;
     let otherPayablesSYP = 0;
     let otherPayablesUSD = 0;
+    let personalReceivablesSYP = 0;
+    let personalReceivablesUSD = 0;
+    let personalPayablesSYP = 0;
+    let personalPayablesUSD = 0;
+    let openingDebtsEquityOffsetUSD = 0;
 
     for (const d of otherDebts) {
-      if (!d.isBusiness) continue;
-      const remaining = d.remainingAmount !== undefined ? d.remainingAmount : Math.max(0, d.amount - (d.paidAmount || 0));
-      if (remaining <= 0) continue;
+      if (d.isBusiness === false) continue;
+      const { amountSYP, amountUSD, remainingSYP, remainingUSD } = resolveOtherDebtAmounts(d);
+
+      const isOpeningOrNonCash =
+        Boolean(d.isOpeningBalance) ||
+        d.entryMode === 'opening_balance' ||
+        d.entryMode === 'non_cash_project' ||
+        (d.type === 'receivable' ? d.source !== 'business_cash' : d.destination !== 'business_cash');
+
+      if (isOpeningOrNonCash) {
+        const hasInitialCashTx = allCashTxsForDebts.some(
+          (c) =>
+            c.relatedEntityId === d.id &&
+            (c.category === 'other_loan_given' || c.category === 'other_loan_received')
+        );
+        if (!hasInitialCashTx) {
+          // For pre-v7 debts without initial cash tx, check if any pre-v7 payment existed without cash tx
+          const paidViaCashTxs = allCashTxsForDebts
+            .filter(
+              (c) =>
+                c.relatedDebtId === d.id &&
+                (c.category === 'other_loan_repayment_in' || c.category === 'other_loan_repayment_out')
+            )
+            .reduce(
+              (acc, c) => {
+                if (c.currency === 'USD') acc.usd += c.amount;
+                else acc.syp += c.amount;
+                return acc;
+              },
+              { syp: 0, usd: 0 }
+            );
+          const uncashedOriginUSD =
+            d.isOpeningBalance || d.entryMode === 'opening_balance' || d.entryMode === 'non_cash_project'
+              ? amountUSD
+              : remainingUSD + paidViaCashTxs.usd;
+          const uncashedOriginSYP =
+            d.isOpeningBalance || d.entryMode === 'opening_balance' || d.entryMode === 'non_cash_project'
+              ? amountSYP
+              : remainingSYP + paidViaCashTxs.syp;
+          const valUSD = uncashedOriginUSD + (rate > 0 ? uncashedOriginSYP / rate : 0);
+          openingDebtsEquityOffsetUSD += d.type === 'receivable' ? valUSD : -valUSD;
+        }
+      }
+
+      if (remainingSYP <= 0 && remainingUSD <= 0) continue;
 
       if (d.type === 'receivable') {
-        if (d.currency === 'USD') otherReceivablesUSD += remaining;
-        else otherReceivablesSYP += remaining;
+        otherReceivablesUSD += remainingUSD;
+        otherReceivablesSYP += remainingSYP;
       } else {
-        if (d.currency === 'USD') otherPayablesUSD += remaining;
-        else otherPayablesSYP += remaining;
+        otherPayablesUSD += remainingUSD;
+        otherPayablesSYP += remainingSYP;
       }
     }
+
+    for (const pd of personalDebtsAll) {
+      if (pd.isBusiness === false) continue;
+      const { amountSYP, amountUSD, remainingSYP, remainingUSD } = resolvePersonalDebtAmounts(pd);
+      const pdType = pd.type || 'payable';
+
+      const isOpeningOrNonCash =
+        Boolean(pd.isOpeningBalance) ||
+        pd.entryMode === 'opening_balance' ||
+        pd.entryMode === 'non_cash_project' ||
+        (pdType === 'receivable' ? pd.source !== 'business_cash' : pd.destination !== 'business_cash');
+
+      if (isOpeningOrNonCash) {
+        const hasInitialCashTx = allCashTxsForDebts.some(
+          (c) =>
+            c.relatedEntityId === pd.id &&
+            (c.category === 'other_loan_given' || c.category === 'other_loan_received')
+        );
+        if (!hasInitialCashTx) {
+          const valUSD = amountUSD + (rate > 0 ? amountSYP / rate : 0);
+          openingDebtsEquityOffsetUSD += pdType === 'receivable' ? valUSD : -valUSD;
+        }
+      }
+
+      if (remainingSYP <= 0 && remainingUSD <= 0) continue;
+
+      if (pdType === 'receivable') {
+        personalReceivablesUSD += remainingUSD;
+        personalReceivablesSYP += remainingSYP;
+      } else {
+        personalPayablesUSD += remainingUSD;
+        personalPayablesSYP += remainingSYP;
+      }
+    }
+
     const otherReceivablesInUSD = otherReceivablesUSD + (rate > 0 ? otherReceivablesSYP / rate : 0);
     const otherPayablesInUSD = otherPayablesUSD + (rate > 0 ? otherPayablesSYP / rate : 0);
+    const personalReceivablesInUSD = personalReceivablesUSD + (rate > 0 ? personalReceivablesSYP / rate : 0);
+    const personalPayablesInUSD = personalPayablesUSD + (rate > 0 ? personalPayablesSYP / rate : 0);
+
+    const combinedOtherAndPersonalReceivablesSYP = otherReceivablesSYP + personalReceivablesSYP;
+    const combinedOtherAndPersonalReceivablesUSD = otherReceivablesUSD + personalReceivablesUSD;
+    const combinedOtherAndPersonalReceivablesInUSD = otherReceivablesInUSD + personalReceivablesInUSD;
+
+    const combinedOtherAndPersonalPayablesSYP = otherPayablesSYP + personalPayablesSYP;
+    const combinedOtherAndPersonalPayablesUSD = otherPayablesUSD + personalPayablesUSD;
+    const combinedOtherAndPersonalPayablesInUSD = otherPayablesInUSD + personalPayablesInUSD;
 
     // 7. Remaining Inventory at Historical Cost SYP & 8. USD (PART 9 FIFO Batches & Requirement 6)
     const histInv = this.getHistoricalInventoryValuation(asOfDate, rate);
@@ -4397,8 +5441,9 @@ export class LocalDatabase {
     const inventoryCostSYP = histInv.inventoryCostSYP;
     const inventoryInUSD = histInv.inventoryInUSD;
 
-    // TOTAL BUSINESS ASSETS
-    const totalAssetsUSD = cashInUSD + customerReceivablesInUSD + otherReceivablesInUSD + inventoryInUSD;
+    // TOTAL BUSINESS ASSETS (Cash + Customers + Other & Personal Receivables + Inventory)
+    const totalAssetsUSD =
+      cashInUSD + customerReceivablesInUSD + otherReceivablesInUSD + personalReceivablesInUSD + inventoryInUSD;
 
     // B. BUSINESS LIABILITIES
     // 1. Supplier Debt SYP & 2. Supplier Debt USD
@@ -4445,8 +5490,8 @@ export class LocalDatabase {
     }
     const supplierDebtInUSD = supplierDebtUSD + (rate > 0 ? supplierDebtSYP / rate : 0);
 
-    // 3. Other Business Liabilities SYP & 4. USD
-    const totalLiabilitiesUSD = supplierDebtInUSD + otherPayablesInUSD;
+    // 3. Other & Personal Project Payables SYP & USD
+    const totalLiabilitiesUSD = supplierDebtInUSD + otherPayablesInUSD + personalPayablesInUSD;
 
     // ENDING BUSINESS NET ASSETS (صافي الموجودات الحالي = الأصول - الالتزامات)
     const netBusinessAssetsUSD = totalAssetsUSD - totalLiabilitiesUSD;
@@ -4539,16 +5584,28 @@ export class LocalDatabase {
 
     const operatingProfitUSD = Number((totalSalesRevenueUSD - totalCostOfGoodsSoldUSD - totalOperatingExpensesInUSD).toFixed(2));
 
-    // PROFIT/LOSS = ENDING BUSINESS NET ASSETS - INITIAL CAPITAL - ADDITIONAL CAPITAL + CAPITAL REPAYMENTS + OWNER/PARTNER WITHDRAWALS
+    // PROFIT/LOSS = ENDING BUSINESS NET ASSETS - INITIAL CAPITAL - ADDITIONAL CAPITAL + CAPITAL REPAYMENTS - OPENING DEBTS EQUITY OFFSET + OWNER/PARTNER WITHDRAWALS
     const netBusinessProfitLossUSD = Number(
-      (netBusinessAssetsUSD - initialCapitalUSD - additionalCapitalUSD + capitalRepaymentsUSD + totalWithdrawalsUSD).toFixed(2)
+      (
+        netBusinessAssetsUSD -
+        initialCapitalUSD -
+        additionalCapitalUSD +
+        capitalRepaymentsUSD -
+        openingDebtsEquityOffsetUSD +
+        totalWithdrawalsUSD
+      ).toFixed(2)
     );
 
     // FX VALUATION EFFECT (PART 6)
     const fxValuationGainLossUSD = Number((netBusinessProfitLossUSD - operatingProfitUSD).toFixed(2));
 
     // RECONCILIATION: Reconciles to 0.00 $
-    const expectedEquityUSD = netInvestedCapitalUSD + operatingProfitUSD + fxValuationGainLossUSD - totalWithdrawalsUSD;
+    const expectedEquityUSD =
+      netInvestedCapitalUSD +
+      openingDebtsEquityOffsetUSD +
+      operatingProfitUSD +
+      fxValuationGainLossUSD -
+      totalWithdrawalsUSD;
     const diff = Math.abs(netBusinessAssetsUSD - expectedEquityUSD);
     const settlementDifferenceUSD = diff < 0.01 ? 0 : Number((netBusinessAssetsUSD - expectedEquityUSD).toFixed(2));
 
@@ -4566,9 +5623,9 @@ export class LocalDatabase {
       totalDifference: settlementDifferenceUSD,
       isExactZero: settlementDifferenceUSD === 0,
       notes: [
-        'المعادلة المحاسبية المعتمدة: صافي الموجودات = صافي رأس المال المستثمر + الأرباح التشغيلية + أثر تقلبات أسعار الصرف - إجمالي المسحوبات',
+        'المعادلة المحاسبية المعتمدة: صافي الموجودات = صافي رأس المال + صافي الأرصدة الافتتاحية للديون + الأرباح التشغيلية + أثر الصرف - المسحوبات',
+        'الديون الشخصية والالتزامات الأخرى تخص المشروع وتدخل في الأصول والالتزامات وصافي القيمة دون تعديل الصندوق إلا عند حركة نقدية فعلية',
         'المصاريف التشغيلية منعكسة في الصندوق ولا تخصم مرتين',
-        'شراء الدولار حركة تحويل داخل الصندوق ولا يؤثر على رأس المال أو المسحوبات',
       ],
     };
 
@@ -4588,6 +5645,12 @@ export class LocalDatabase {
       otherReceivablesSYP,
       otherReceivablesUSD,
       otherReceivablesInUSD: Number(otherReceivablesInUSD.toFixed(2)),
+      personalReceivablesSYP,
+      personalReceivablesUSD,
+      personalReceivablesInUSD: Number(personalReceivablesInUSD.toFixed(2)),
+      combinedOtherAndPersonalReceivablesSYP,
+      combinedOtherAndPersonalReceivablesUSD,
+      combinedOtherAndPersonalReceivablesInUSD: Number(combinedOtherAndPersonalReceivablesInUSD.toFixed(2)),
       inventoryCostSYP,
       inventoryCostUSD,
       inventoryInUSD: Number(inventoryInUSD.toFixed(2)),
@@ -4598,7 +5661,14 @@ export class LocalDatabase {
       otherPayablesSYP,
       otherPayablesUSD,
       otherPayablesInUSD: Number(otherPayablesInUSD.toFixed(2)),
+      personalPayablesSYP,
+      personalPayablesUSD,
+      personalPayablesInUSD: Number(personalPayablesInUSD.toFixed(2)),
+      combinedOtherAndPersonalPayablesSYP,
+      combinedOtherAndPersonalPayablesUSD,
+      combinedOtherAndPersonalPayablesInUSD: Number(combinedOtherAndPersonalPayablesInUSD.toFixed(2)),
       totalLiabilitiesUSD: Number(totalLiabilitiesUSD.toFixed(2)),
+      openingDebtsEquityOffsetUSD: Number(openingDebtsEquityOffsetUSD.toFixed(2)),
       netBusinessAssetsUSD: Number(netBusinessAssetsUSD.toFixed(2)),
       endingBusinessEquityUSD: Number(endingBusinessEquityUSD.toFixed(2)),
       abdallahCashWithdrawalsSYP,
@@ -4625,6 +5695,160 @@ export class LocalDatabase {
       settlementDifferenceUSD,
       isBalanced: settlementDifferenceUSD === 0,
       reconciliationBreakdown,
+    };
+  }
+
+  // Dedicated Opening Balances Report (تقرير الأرصدة الافتتاحية)
+  static getOpeningBalancesReport(customRate?: number, asOfDate?: string): OpeningBalancesReport {
+    const settings = this.getSettings();
+    const rate = customRate || settings.exchangeRate || 15000;
+    const filterDate = asOfDate ? asOfDate + 'T23:59:59.999Z' : null;
+    const isBeforeDate = (dateStr?: string) => {
+      if (!filterDate || !dateStr) return true;
+      return new Date(dateStr).getTime() <= new Date(filterDate).getTime();
+    };
+
+    const cashOpeningSYP = settings.initialCashSYP || 0;
+    const cashOpeningUSD = settings.initialCashUSD || 0;
+    const cashOpeningInUSD = Number((cashOpeningUSD + (rate > 0 ? cashOpeningSYP / rate : 0)).toFixed(2));
+
+    let customerOpeningSYP = 0;
+    let customerOpeningUSD = 0;
+    for (const cust of this.getCustomers()) {
+      const syp =
+        cust.initialDebtSYP !== undefined
+          ? cust.initialDebtSYP
+          : cust.currency === 'USD'
+          ? 0
+          : cust.initialDebt || 0;
+      const usd =
+        cust.initialDebtUSD !== undefined
+          ? cust.initialDebtUSD
+          : cust.currency === 'USD'
+          ? cust.initialDebt || 0
+          : 0;
+      if (syp > 0) customerOpeningSYP += syp;
+      if (usd > 0) customerOpeningUSD += usd;
+    }
+    const customerOpeningInUSD = Number((customerOpeningUSD + (rate > 0 ? customerOpeningSYP / rate : 0)).toFixed(2));
+
+    let supplierOpeningSYP = 0;
+    let supplierOpeningUSD = 0;
+    for (const supp of this.getSuppliers()) {
+      const opening = resolveSupplierOpeningBalances(supp);
+      if (opening.syp > 0) supplierOpeningSYP += opening.syp;
+      if (opening.usd > 0) supplierOpeningUSD += opening.usd;
+    }
+    const supplierOpeningInUSD = Number((supplierOpeningUSD + (rate > 0 ? supplierOpeningSYP / rate : 0)).toFixed(2));
+
+    let personalAndOtherOpeningReceivablesSYP = 0;
+    let personalAndOtherOpeningReceivablesUSD = 0;
+    let personalAndOtherOpeningPayablesSYP = 0;
+    let personalAndOtherOpeningPayablesUSD = 0;
+    const openingDebtsList: OpeningDebtReportEntry[] = [];
+
+    for (const d of this.getOtherDebts()) {
+      if (d.isBusiness === false || !isBeforeDate(d.date)) continue;
+      if (!d.isOpeningBalance && d.entryMode !== 'opening_balance') continue;
+      const r = resolveOtherDebtAmounts(d);
+      if (d.type === 'receivable') {
+        personalAndOtherOpeningReceivablesSYP += r.amountSYP;
+        personalAndOtherOpeningReceivablesUSD += r.amountUSD;
+      } else {
+        personalAndOtherOpeningPayablesSYP += r.amountSYP;
+        personalAndOtherOpeningPayablesUSD += r.amountUSD;
+      }
+      openingDebtsList.push({
+        id: d.id,
+        sourceTable: 'other_debts',
+        personName: d.personName,
+        type: d.type,
+        amountSYP: r.amountSYP,
+        amountUSD: r.amountUSD,
+        paidSYP: r.paidSYP,
+        paidUSD: r.paidUSD,
+        remainingSYP: r.remainingSYP,
+        remainingUSD: r.remainingUSD,
+        remainingInUSD: Number((r.remainingUSD + (rate > 0 ? r.remainingSYP / rate : 0)).toFixed(2)),
+        date: d.date,
+        notes: d.notes,
+      });
+    }
+
+    for (const pd of this.getPersonalDebts()) {
+      if (pd.isBusiness === false || !isBeforeDate(pd.date)) continue;
+      if (!pd.isOpeningBalance && pd.entryMode !== 'opening_balance') continue;
+      const r = resolvePersonalDebtAmounts(pd);
+      const pdType = pd.type || 'payable';
+      if (pdType === 'receivable') {
+        personalAndOtherOpeningReceivablesSYP += r.amountSYP;
+        personalAndOtherOpeningReceivablesUSD += r.amountUSD;
+      } else {
+        personalAndOtherOpeningPayablesSYP += r.amountSYP;
+        personalAndOtherOpeningPayablesUSD += r.amountUSD;
+      }
+      openingDebtsList.push({
+        id: pd.id,
+        sourceTable: 'personal_debts',
+        personName: pd.personName,
+        type: pdType,
+        amountSYP: r.amountSYP,
+        amountUSD: r.amountUSD,
+        paidSYP: r.paidSYP,
+        paidUSD: r.paidUSD,
+        remainingSYP: r.remainingSYP,
+        remainingUSD: r.remainingUSD,
+        remainingInUSD: Number((r.remainingUSD + (rate > 0 ? r.remainingSYP / rate : 0)).toFixed(2)),
+        date: pd.date,
+        notes: pd.notes,
+      });
+    }
+
+    const personalAndOtherOpeningReceivablesInUSD = Number(
+      (
+        personalAndOtherOpeningReceivablesUSD +
+        (rate > 0 ? personalAndOtherOpeningReceivablesSYP / rate : 0)
+      ).toFixed(2)
+    );
+    const personalAndOtherOpeningPayablesInUSD = Number(
+      (
+        personalAndOtherOpeningPayablesUSD +
+        (rate > 0 ? personalAndOtherOpeningPayablesSYP / rate : 0)
+      ).toFixed(2)
+    );
+
+    const totalOpeningAssetsUSD = Number(
+      (cashOpeningInUSD + customerOpeningInUSD + personalAndOtherOpeningReceivablesInUSD).toFixed(2)
+    );
+    const totalOpeningLiabilitiesUSD = Number(
+      (supplierOpeningInUSD + personalAndOtherOpeningPayablesInUSD).toFixed(2)
+    );
+    const netOpeningWorthUSD = Number((totalOpeningAssetsUSD - totalOpeningLiabilitiesUSD).toFixed(2));
+    const netOpeningWorthSYP = Math.round(netOpeningWorthUSD * rate);
+
+    return {
+      asOfDate: asOfDate || new Date().toISOString().slice(0, 10),
+      exchangeRate: rate,
+      cashOpeningSYP,
+      cashOpeningUSD,
+      cashOpeningInUSD,
+      customerOpeningSYP,
+      customerOpeningUSD,
+      customerOpeningInUSD,
+      supplierOpeningSYP,
+      supplierOpeningUSD,
+      supplierOpeningInUSD,
+      personalAndOtherOpeningReceivablesSYP,
+      personalAndOtherOpeningReceivablesUSD,
+      personalAndOtherOpeningReceivablesInUSD,
+      personalAndOtherOpeningPayablesSYP,
+      personalAndOtherOpeningPayablesUSD,
+      personalAndOtherOpeningPayablesInUSD,
+      openingDebtsList,
+      totalOpeningAssetsUSD,
+      totalOpeningLiabilitiesUSD,
+      netOpeningWorthUSD,
+      netOpeningWorthSYP,
     };
   }
 
@@ -4868,8 +6092,9 @@ export class LocalDatabase {
     let personalDebtsSYP = 0;
     let personalDebtsUSD = 0;
     for (const pd of personalDebts) {
-      if (pd.currency === 'USD') personalDebtsUSD += pd.amount;
-      else personalDebtsSYP += pd.amount;
+      const { remainingSYP, remainingUSD } = resolvePersonalDebtAmounts(pd);
+      personalDebtsSYP += remainingSYP;
+      personalDebtsUSD += remainingUSD;
     }
 
     return {
@@ -4893,6 +6118,18 @@ export class LocalDatabase {
       otherPayablesSYP: capReconciliation.otherPayablesSYP,
       otherPayablesUSD: capReconciliation.otherPayablesUSD,
       otherPayablesInUSD: capReconciliation.otherPayablesInUSD,
+      personalReceivablesSYP: capReconciliation.personalReceivablesSYP,
+      personalReceivablesUSD: capReconciliation.personalReceivablesUSD,
+      personalReceivablesInUSD: capReconciliation.personalReceivablesInUSD,
+      personalPayablesSYP: capReconciliation.personalPayablesSYP,
+      personalPayablesUSD: capReconciliation.personalPayablesUSD,
+      personalPayablesInUSD: capReconciliation.personalPayablesInUSD,
+      combinedOtherAndPersonalReceivablesSYP: capReconciliation.combinedOtherAndPersonalReceivablesSYP,
+      combinedOtherAndPersonalReceivablesUSD: capReconciliation.combinedOtherAndPersonalReceivablesUSD,
+      combinedOtherAndPersonalReceivablesInUSD: capReconciliation.combinedOtherAndPersonalReceivablesInUSD,
+      combinedOtherAndPersonalPayablesSYP: capReconciliation.combinedOtherAndPersonalPayablesSYP,
+      combinedOtherAndPersonalPayablesUSD: capReconciliation.combinedOtherAndPersonalPayablesUSD,
+      combinedOtherAndPersonalPayablesInUSD: capReconciliation.combinedOtherAndPersonalPayablesInUSD,
       personalDebtsSYP,
       personalDebtsUSD,
       inventoryCostUSD: capReconciliation.inventoryCostUSD,
@@ -4916,6 +6153,7 @@ export class LocalDatabase {
       reconciliation,
       capitalReconciliation: capReconciliation,
       inventoryValuation: this.getInventoryValuationBreakdown(rate),
+      openingBalancesReport: this.getOpeningBalancesReport(rate, asOfDate),
       migrationReport: this.getLastMigrationReport(),
     };
   }
@@ -5197,8 +6435,8 @@ export class LocalDatabase {
         if (Array.isArray(data.cashTransactions)) this.saveCashTransactions(data.cashTransactions);
         if (Array.isArray(data.usdPurchases)) this.saveUsdPurchases(data.usdPurchases);
         if (Array.isArray(data.goodsWithdrawals)) this.saveGoodsWithdrawals(data.goodsWithdrawals);
-        if (Array.isArray(data.personalDebts)) this.savePersonalDebts(data.personalDebts);
-        if (Array.isArray(data.otherDebts)) this.saveOtherDebts(data.otherDebts);
+        if (Array.isArray(data.personalDebts)) this.savePersonalDebts(data.personalDebts.map(normalizePersonalDebtRecord));
+        if (Array.isArray(data.otherDebts)) this.saveOtherDebts(data.otherDebts.map(normalizeOtherDebtRecord));
         if (Array.isArray(data.otherDebtPayments)) this.saveOtherDebtPayments(data.otherDebtPayments);
         if (Array.isArray(data.customerCredits)) this.saveCustomerCredits(data.customerCredits);
         if (Array.isArray(data.customerCreditAllocations)) this.saveCustomerCreditAllocations(data.customerCreditAllocations);

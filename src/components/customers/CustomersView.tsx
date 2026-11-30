@@ -86,7 +86,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
     customers[0]?.id || ''
   );
   const [isPaymentCustomerPickerOpen, setIsPaymentCustomerPickerOpen] = useState(false);
-  const [paymentAmount, setPaymentAmount] = useState<number>(100000);
+  const [paymentAmount, setPaymentAmount] = useState<number>(0);
   const [paymentCurrency, setPaymentCurrency] = useState<Currency>(settings.baseCurrency);
   const [paymentExchangeRate, setPaymentExchangeRate] = useState<number>(settings.exchangeRate || 15000);
   const [paymentTargetDebtCurrency, setPaymentTargetDebtCurrency] = useState<'auto' | 'USD' | 'SYP'>('auto');

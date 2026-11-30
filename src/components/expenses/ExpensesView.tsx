@@ -37,12 +37,12 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   const [deleteExpenseTarget, setDeleteExpenseTarget] = useState<Expense | null>(null);
 
   // Form State
-  const [amount, setAmount] = useState<number>(50000);
+  const [amount, setAmount] = useState<number>(0);
   const [currency, setCurrency] = useState<Currency>(settings.baseCurrency);
   const [person, setPerson] = useState<string>('عبدالله');
   const [customPerson, setCustomPerson] = useState<string>('');
   const [isCustomPerson, setIsCustomPerson] = useState<boolean>(false);
-  const [category, setCategory] = useState<string>('بنزين سيارة التوزيع');
+  const [category, setCategory] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
 
   const quickPersons = ['عبدالله'];
@@ -58,12 +58,12 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   const rate = settings.exchangeRate || 15000;
 
   const handleOpenAdd = () => {
-    setAmount(25000);
+    setAmount(0);
     setCurrency(settings.baseCurrency);
     setPerson('عبدالله');
     setIsCustomPerson(false);
     setCustomPerson('');
-    setCategory('بنزين سيارة التوزيع');
+    setCategory('');
     setNotes('');
     setIsAddOpen(true);
   };
@@ -78,7 +78,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       amount,
       currency,
       person: finalPerson,
-      category,
+      category: category.trim() || 'مصروف عام',
       date: new Date().toISOString(),
       notes: notes.trim(),
     });

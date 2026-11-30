@@ -53,36 +53,38 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
 
   // Form State
   const [name, setName] = useState('');
-  const [unit, setUnit] = useState('كرتونة');
-  const [piecesPerCarton, setPiecesPerCarton] = useState(12);
+  const [unit, setUnit] = useState('');
+  const [piecesPerCarton, setPiecesPerCarton] = useState(0);
   const [costCurrency, setCostCurrency] = useState<Currency>('USD');
-  const [purchaseCost, setPurchaseCost] = useState(10);
+  const [purchaseCost, setPurchaseCost] = useState(0);
   const [defaultSellingPrice, setDefaultSellingPrice] = useState<number>(0);
   const [defaultSellingPriceCurrency, setDefaultSellingPriceCurrency] = useState<Currency>('USD');
-  const [initialStockCartons, setInitialStockCartons] = useState(10);
+  const [initialStockCartons, setInitialStockCartons] = useState(0);
   const [initialStockLoose, setInitialStockLoose] = useState(0);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const rate = settings.exchangeRate || 15000;
 
   const handleOpenAdd = () => {
     setEditingProduct(null);
     setName('');
-    setUnit('كرتونة');
-    setPiecesPerCarton(12);
+    setUnit('');
+    setPiecesPerCarton(0);
     setCostCurrency('USD');
-    setPurchaseCost(15);
-    setDefaultSellingPrice(18);
+    setPurchaseCost(0);
+    setDefaultSellingPrice(0);
     setDefaultSellingPriceCurrency('USD');
-    setInitialStockCartons(10);
+    setInitialStockCartons(0);
     setInitialStockLoose(0);
+    setFormError(null);
     setIsModalOpen(true);
   };
 
   const handleOpenEdit = (p: Product) => {
     setEditingProduct(p);
     setName(p.name);
-    setUnit(p.unit || 'كرتونة');
-    setPiecesPerCarton(p.piecesPerCarton || 12);
+    setUnit(p.unit || '');
+    setPiecesPerCarton(p.piecesPerCarton || 0);
     setCostCurrency(p.costCurrency || 'USD');
     setPurchaseCost(p.purchaseCost || 0);
     setDefaultSellingPrice(p.defaultSellingPrice || p.sellingPrice || 0);
@@ -91,21 +93,31 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
     const ppc = p.piecesPerCarton || 1;
     setInitialStockCartons(Math.floor(p.totalPiecesInStock / ppc));
     setInitialStockLoose(p.totalPiecesInStock % ppc);
+    setFormError(null);
     setIsModalOpen(true);
   };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim()) {
+      setFormError('يرجى إدخال اسم المنتج');
+      return;
+    }
+    if (piecesPerCarton <= 0) {
+      setFormError('يرجى إدخال عدد القطع داخل العبوة (أكبر من 0)');
+      return;
+    }
+    setFormError(null);
 
-    const ppc = Math.max(1, piecesPerCarton);
+    const ppc = Math.round(piecesPerCarton);
+    const resolvedUnit = unit.trim() || 'كرتونة';
     const totalPieces = initialStockCartons * ppc + initialStockLoose;
 
     if (editingProduct) {
       onUpdateProduct({
         ...editingProduct,
         name: name.trim(),
-        unit: unit.trim(),
+        unit: resolvedUnit,
         piecesPerCarton: ppc,
         costCurrency,
         purchaseCost,
@@ -118,7 +130,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
     } else {
       onAddProduct({
         name: name.trim(),
-        unit: unit.trim(),
+        unit: resolvedUnit,
         piecesPerCarton: ppc,
         costCurrency,
         purchaseCost,
@@ -430,6 +442,11 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
         subtitle="أدخل تفاصيل العبوة وتكلفة الشراء لحساب تكلفة القطعة تلقائياً"
       >
         <form onSubmit={handleSave} className="space-y-4">
+          {formError && (
+            <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs font-bold">
+              ⚠️ {formError}
+            </div>
+          )}
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">
               اسم المنتج *
@@ -464,8 +481,8 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
               </label>
               <NumberInput
                 value={piecesPerCarton}
-                onChange={(val) => setPiecesPerCarton(Math.max(1, Math.round(val)))}
-                min={1}
+                onChange={(val) => setPiecesPerCarton(Math.max(0, Math.round(val)))}
+                min={0}
                 step={1}
                 showStepper
               />
@@ -605,7 +622,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                   value={initialStockLoose}
                   onChange={(val) => setInitialStockLoose(Math.max(0, Math.round(val)))}
                   min={0}
-                  max={piecesPerCarton - 1}
+                  max={piecesPerCarton > 0 ? piecesPerCarton - 1 : 0}
                   showStepper
                 />
               </div>

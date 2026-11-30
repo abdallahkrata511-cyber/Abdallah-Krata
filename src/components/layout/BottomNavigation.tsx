@@ -82,7 +82,7 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
     {
       id: 'partners' as ActiveTab,
       label: 'الشركاء ورأس المال',
-      subtitle: 'رأس المال 5,000 $ والمسحوبات',
+      subtitle: 'إدارة رأس مال الشريك والمسحوبات',
       icon: Handshake,
       color: 'bg-purple-500/10 text-purple-600 dark:text-purple-400',
     },
@@ -102,15 +102,15 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
     },
     {
       id: 'other_debts' as ActiveTab,
-      label: 'ديون أخرى (لنا وعلينا)',
-      subtitle: 'قروض وأشخاص خارج العملاء والموردين',
+      label: 'الديون الشخصية والالتزامات الأخرى',
+      subtitle: 'ذمم والتزامات مستقلة بالدولار والليرة',
       icon: HandCoins,
       color: 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400',
     },
     {
       id: 'personal_debts' as ActiveTab,
-      label: 'ديوني الشخصية',
-      subtitle: 'ديون شخصية عليّ معزولة عن العمل',
+      label: 'ديوني الشخصية والتزاماتها للمشروع',
+      subtitle: 'أرصدة افتتاحية وديون شخصية تابعة لمركز العطايا',
       icon: UserMinus,
       color: 'bg-orange-500/10 text-orange-600 dark:text-orange-400',
     },

@@ -403,6 +403,9 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
             type="button"
             onClick={() => {
               setWithdrawer('partner');
+              setCashAmount(0);
+              setCashNotes('');
+              setCashDate(new Date().toISOString().slice(0, 10));
               setIsCashWithdrawalOpen(true);
             }}
             className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-purple-600 hover:bg-purple-700 text-white font-black text-xs transition cursor-pointer shadow-md active:scale-95"

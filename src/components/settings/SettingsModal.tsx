@@ -269,7 +269,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </label>
                     <input
                       type="text"
-                      value={formData.partnerName || 'أبو عمر'}
+                      value={formData.partnerName || ''}
                       onChange={(e) => setFormData({ ...formData, partnerName: e.target.value })}
                       className="w-full h-9 px-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs"
                       placeholder="اسم الشريك..."

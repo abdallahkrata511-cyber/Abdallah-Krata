@@ -66,6 +66,7 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
   const [txPerson, setTxPerson] = useState<string>('عبدالله');
   const [txNotes, setTxNotes] = useState<string>('');
   const [txDate, setTxDate] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [txFormError, setTxFormError] = useState<string | null>(null);
 
   // Settings initial cash modal
   const [isInitialCashModalOpen, setIsInitialCashModalOpen] = useState(false);
@@ -114,27 +115,23 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
   const netUSDPositionCurrent = Number((totalCashInUSDCurrent - totalSupplierDebtUSD).toFixed(2));
   const netUSDPositionSimulated = Number((totalCashInUSDSimulated - totalSupplierDebtUSD).toFixed(2));
 
-  // Open add transaction modal with preset
+  // Open add transaction modal with preset category and clean 0/empty inputs
   const handleOpenAddModal = (
     category: 'abdallah_withdrawal' | 'partner_withdrawal' | 'special_expense' | 'capital_deposit'
   ) => {
     setModalCategory(category);
     setTxAmount(0);
     setTxCurrency(settings.baseCurrency);
+    setTxTitle('');
     setTxNotes('');
     setTxDate(new Date().toISOString().slice(0, 10));
+    setTxFormError(null);
 
     if (category === 'abdallah_withdrawal') {
-      setTxTitle('سحب شخصي - عبدالله');
       setTxPerson('عبدالله');
     } else if (category === 'partner_withdrawal') {
-      setTxTitle(`سحب شخصي - ${settings.partnerName || 'الشريك'}`);
       setTxPerson(settings.partnerName || 'الشريك');
-    } else if (category === 'special_expense') {
-      setTxTitle('مصروف خاص (غير تشغيلي)');
-      setTxPerson('عبدالله');
     } else {
-      setTxTitle('إيداع نقدي في الصندوق / رأس مال');
       setTxPerson('عبدالله');
     }
 
@@ -145,15 +142,25 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
   const handleSaveTransaction = (e: React.FormEvent) => {
     e.preventDefault();
     if (txAmount <= 0) {
-      alert('يرجى كتابة مبلغ أكبر من الصفر');
+      setTxFormError('يرجى كتابة مبلغ أكبر من الصفر');
       return;
     }
+    setTxFormError(null);
 
     const isDeposit = modalCategory === 'capital_deposit';
+    const fallbackTitle =
+      modalCategory === 'abdallah_withdrawal'
+        ? 'سحب شخصي - عبدالله'
+        : modalCategory === 'partner_withdrawal'
+        ? `سحب شخصي - ${settings.partnerName || 'الشريك'}`
+        : modalCategory === 'special_expense'
+        ? 'مصروف خاص (غير تشغيلي)'
+        : 'إيداع نقدي في الصندوق / رأس مال';
+
     LocalDatabase.addCashTransaction({
       type: isDeposit ? 'in' : 'out',
       category: modalCategory,
-      title: txTitle.trim() || (isDeposit ? 'إيداع نقدي' : 'سحب نقدي'),
+      title: txTitle.trim() || fallbackTitle,
       amount: txAmount,
       currency: txCurrency,
       date: new Date(txDate).toISOString(),
@@ -895,6 +902,12 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
         maxWidth="md"
       >
         <form onSubmit={handleSaveTransaction} className="space-y-4">
+          {txFormError && (
+            <div className="p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 rounded-xl text-xs font-bold flex items-center gap-2">
+              <span>⚠️</span>
+              <span>{txFormError}</span>
+            </div>
+          )}
           <div className="p-3 bg-blue-50 dark:bg-slate-800/80 rounded-xl border border-blue-200 dark:border-slate-700 text-xs text-blue-900 dark:text-blue-300">
             {modalCategory === 'capital_deposit' ? (
               <span>يدخل هذا المبلغ مباشرة إلى الصندوق ويزيد الرصيد المتوقع.</span>
@@ -913,8 +926,8 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
               type="text"
               value={txTitle}
               onChange={(e) => setTxTitle(e.target.value)}
+              placeholder="مثال: سحب شخصي، إيداع نقدي، مصروف خاص..."
               className="w-full h-11 px-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-sm font-bold text-slate-900 dark:text-slate-100"
-              required
             />
           </div>
 
