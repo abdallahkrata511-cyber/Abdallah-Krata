@@ -71,6 +71,29 @@ export interface InvoiceItem {
   consumedBatches?: Array<{ batchId: string; pieces: number }>; // الدفعات المستهلكة لاستعادة دقيقة عند الحذف
 }
 
+export type SalesPaymentAllocationMode =
+  | 'current_invoice'
+  | 'old_debt_then_current'
+  | 'current_then_old_debt'
+  | 'custom_split';
+
+export interface SalesInvoicePaymentDistribution {
+  mode: SalesPaymentAllocationMode;
+  receivedAmount: number;
+  receivedCurrency: Currency;
+  paymentExchangeRate: number;
+  paymentMethod: 'cash' | 'transfer';
+  allocatedToCurrentInvoiceInInvoiceCurrency: number;
+  allocatedToCurrentInvoiceInPaymentCurrency: number;
+  allocatedToOldUSD: number;
+  allocatedToOldUSDInPaymentCurrency: number;
+  allocatedToOldSYP: number;
+  allocatedToOldSYPInPaymentCurrency: number;
+  excessCreditAmount: number;
+  excessCreditCurrency: Currency;
+  linkedCustomerPaymentId?: string;
+}
+
 export interface Invoice {
   id: string;
   invoiceNumber: string; // e.g., "INV-00101"
@@ -83,9 +106,16 @@ export interface Invoice {
   subtotal: number;
   discount: number;
   finalTotal: number;
-  paidAmount: number; // المدفوع نقداً عند البيع
+  paidAmount: number; // المدفوع المخصص للفاتورة (نقد مخصص لها + رصيد دائن مستخدم)
   remainingDebt: number; // المتبقي ديناً على العميل
   previousCustomerBalance?: number; // الرصيد السابق للعميل المسجل لحظة إنشاء الفاتورة
+  previousCustomerBalanceSYP?: number; // الرصيد السابق بالليرة السورية لحظة إنشاء الفاتورة
+  previousCustomerBalanceUSD?: number; // الرصيد السابق بالدولار الأمريكي لحظة إنشاء الفاتورة
+  paidOriginalAmount?: number; // إجمالي المبلغ المستلم فعلياً بالصندوق بعملة الدفع
+  paidOriginalCurrency?: Currency; // العملة الفعلية المستلمة في الصندوق
+  paymentExchangeRate?: number; // سعر الصرف المطبق عند الدفع
+  paymentMethod?: 'cash' | 'transfer'; // طريقة الدفع: نقداً أو حوالة
+  paymentDistribution?: SalesInvoicePaymentDistribution; // تفصيل توزيع الدفعة على الفاتورة والديون القديمة والفائض
   // Historical expected profit calculations
   totalCost?: number; // إجمالي تكلفة البضاعة وقت البيع
   expectedProfit?: number; // إجمالي الربح المتوقع
@@ -208,12 +238,77 @@ export interface CustomerPayment {
   exchangeRate?: number; // سعر الصرف المعتمد للدفعة وقت السداد
   allocation?: CustomerPaymentAllocation; // تفصيل المحاصصة المحاسبية بين العملتين
   paymentOriginalCurrency?: Currency; // العملة المسددة فعلياً
-  paymentOriginalAmount?: number; // المبلغ المسدد بالعملة الأصلية
+  paymentOriginalAmount?: number; // إجمالي المبلغ المستلم بالعملة الأصلية (بما فيه الجزء المخصص للفاتورة إن كان مرتبطاً بفاتورة)
   allocationUSD?: number; // المبلغ المخصص لسداد دين الدولار
   allocationSYP?: number; // المبلغ المخصص لسداد دين الليرة
   targetDebtCurrency?: Currency; // العملة المراد سدادها
+  relatedInvoiceId?: string; // ربط بفاتورة البيع عند السداد المشترك أثناء إنشاء الفاتورة
+  invoiceNumber?: string; // رقم فاتورة البيع المرتبطة
+  includedInInvoiceCash?: boolean; // true = تم إدخال النقدية الكاملة في الصندوق عبر سجل الفاتورة لمنع الازدواجية
+  allocatedToCurrentInvoice?: number; // المبلغ المخصص للفاتورة الحالية (بعملة الفاتورة)
+  allocatedToCurrentInvoiceCurrency?: Currency;
+  excessCreditAmount?: number;
+  excessCreditCurrency?: Currency;
   notes?: string;
   createdAt: string;
+}
+
+export interface CustomerStatementPaymentDetails {
+  paymentId?: string;
+  invoiceId?: string;
+  invoiceNumber?: string;
+  originalAmount: number;
+  originalCurrency: Currency;
+  exchangeRate: number;
+  paymentMethod: 'cash' | 'transfer';
+  toCurrentInvoice: number;
+  toCurrentInvoiceCurrency?: Currency;
+  toOldUSD: number;
+  toOldSYP: number;
+  creditCreated: number;
+  creditCreatedCurrency?: Currency;
+  notes?: string;
+}
+
+export interface CustomerStatementRow {
+  id: string;
+  date: string;
+  movementType: 'opening' | 'invoice' | 'payment' | 'invoice_split_payment' | 'credit_applied';
+  title: string;
+  referenceNumber: string;
+  invoiceId?: string;
+  paymentId?: string;
+  paymentMethod?: 'cash' | 'transfer';
+  currency?: Currency;
+  originalAmount?: number;
+  exchangeRate?: number;
+  sypDebit: number;
+  sypCredit: number;
+  usdDebit: number;
+  usdCredit: number;
+  balanceAfterSYP: number;
+  balanceAfterUSD: number;
+  creditAfterSYP: number;
+  creditAfterUSD: number;
+  allocationSummary?: string;
+  paymentDetails?: CustomerStatementPaymentDetails;
+  notes?: string;
+}
+
+export interface CustomerStatementSummary {
+  customer: Customer;
+  openingSYP: number;
+  openingUSD: number;
+  totalInvoicesCount: number;
+  totalInvoicesSYP: number;
+  totalInvoicesUSD: number;
+  totalCashPaidSYP: number;
+  totalCashPaidUSD: number;
+  currentDebtSYP: number;
+  currentDebtUSD: number;
+  availableCreditSYP: number;
+  availableCreditUSD: number;
+  rows: CustomerStatementRow[];
 }
 
 // رصيد العميل الدائن (Customer Credit) الناتج عن دفعات زائدة أو تسويات محاسبية
@@ -345,6 +440,9 @@ export interface Expense {
   person: string; // الشخص المسؤول عن الصرف (افتراضياً: عبدالله)
   category: string; // بنزين، صيانة، كهرباء، إيجار، عمال، أخرى
   date: string;
+  paymentStatus?: 'paid' | 'accrued'; // 'paid' = مدفوع من الصندوق | 'accrued' = مصروف مستحق غير مدفوع
+  paidDate?: string; // تاريخ السداد الفعلي للمصروف المستحق
+  paidFromCash?: boolean; // هل خرج من الصندوق
   notes?: string;
   createdAt: string;
 }
@@ -385,6 +483,7 @@ export type PartnerCapitalTransactionType = 'deposit' | 'refund';
 export interface PartnerCapitalTransaction {
   id: string;
   type: PartnerCapitalTransactionType; // 'deposit': إضافة رأس مال | 'refund': استرداد رأس مال
+  capitalKind?: 'original' | 'additional'; // تصنيف المساهمة: رأس مال أصلي | مساهمة رأسمالية إضافية
   partnerName: string;
   amount: number; // المبلغ بالعملة المدخلة
   currency: Currency; // 'USD' | 'SYP'
@@ -440,11 +539,13 @@ export interface CashTransaction {
   relatedEntityId?: string; // ربط مع فاتورة بيع/شراء أو سند قبض/دفع أو عملية شراء دولار
   relatedDebtId?: string; // ربط مباشر بالدين (OtherDebt)
   exchangeRate?: number; // سعر الصرف في حال كانت العملية تحويل عملة
+  isOpeningNonCash?: boolean; // رصيد مسحوبات افتتاحي سابق (لا يمس الصندوق)
   createdAt: string;
 }
 
 export type ActiveTab =
   | 'dashboard'
+  | 'financial_valuation' // التقييم المالي الحقيقي وكشف الربح والخسارة الشامل
   | 'profits'             // قسم مستقل خاص بالأرباح
   | 'inventory_audit'     // الجرد اليومي الشامل / جرد رأس المال
   | 'physical_audit'      // الجرد الفعلي والمطابقة الدورية
@@ -528,6 +629,12 @@ export interface DailyInventoryAudit {
     usd: number;
     totalInUSD: number;
   }>;
+  supplierAdvancesSYP?: number;
+  supplierAdvancesUSD?: number;
+  supplierAdvancesInUSD?: number;
+  customerCreditsSYP?: number;
+  customerCreditsUSD?: number;
+  customerCreditsInUSD?: number;
   // Other & Personal Business Receivables & Payables (الديون الشخصية والالتزامات الأخرى للمشروع)
   otherReceivablesSYP?: number;
   otherReceivablesUSD?: number;
@@ -571,11 +678,15 @@ export interface DailyInventoryAudit {
     partnerCashUSD: number;
     partnerGoodsSYP: number;
     partnerGoodsUSD: number;
+    partnerOpeningSYP?: number;
+    partnerOpeningUSD?: number;
     partnerTotalWithdrawnUSD: number;
     abdallahCashSYP: number;
     abdallahCashUSD: number;
     abdallahGoodsSYP: number;
     abdallahGoodsUSD: number;
+    abdallahOpeningSYP?: number;
+    abdallahOpeningUSD?: number;
     abdallahTotalWithdrawnUSD: number;
   };
   // Final Project Balance & Matching
@@ -631,6 +742,20 @@ export interface OpeningBalancesReport {
   personalAndOtherOpeningPayablesUSD: number;
   personalAndOtherOpeningPayablesInUSD: number;
   openingDebtsList: OpeningDebtReportEntry[];
+  openingAbdallahWithdrawalsSYP?: number;
+  openingAbdallahWithdrawalsUSD?: number;
+  openingPartnerWithdrawalsSYP?: number;
+  openingPartnerWithdrawalsUSD?: number;
+  openingWithdrawalsInUSD?: number;
+  openingWithdrawalsList?: Array<{
+    id: string;
+    person: 'abdallah' | 'partner';
+    personLabel: string;
+    amount: number;
+    currency: Currency;
+    date: string;
+    notes?: string;
+  }>;
   totalOpeningAssetsUSD: number;
   totalOpeningLiabilitiesUSD: number;
   netOpeningWorthUSD: number;
@@ -855,12 +980,18 @@ export interface CapitalReconciliation {
   inventoryCostSYP: number; // بضاعة المستودع بسعر التكلفة التاريخية ليرة
   inventoryCostUSD: number; // بضاعة المستودع بسعر التكلفة التاريخية دولار
   inventoryInUSD: number; // إجمالي البضاعة بالتكلفة معادلة بالدولار
+  supplierAdvancesSYP?: number; // رصيد دائن / دفعات مقدمة لنا عند الموردين بالليرة (أصل)
+  supplierAdvancesUSD?: number; // رصيد دائن / دفعات مقدمة لنا عند الموردين بالدولار (أصل)
+  supplierAdvancesInUSD?: number; // إجمالي السلف لدى الموردين بالدولار
   totalAssetsUSD: number; // إجمالي الموجودات بالدولار
 
   // 3. الالتزامات (Business Liabilities)
   supplierDebtSYP: number;
   supplierDebtUSD: number;
   supplierDebtInUSD: number;
+  customerCreditsSYP?: number; // أرصدة دائنة للعملاء بالليرة (سلف/فوائض دفع - التزام)
+  customerCreditsUSD?: number; // أرصدة دائنة للعملاء بالدولار (سلف/فوائض دفع - التزام)
+  customerCreditsInUSD?: number; // إجمالي أرصدة العملاء الدائنة بالدولار
   otherPayablesSYP: number; // التزامات أخرى علينا بالليرة
   otherPayablesUSD: number; // التزامات أخرى علينا بالدولار
   otherPayablesInUSD: number;
@@ -872,6 +1003,7 @@ export interface CapitalReconciliation {
   combinedOtherAndPersonalPayablesInUSD?: number;
   totalLiabilitiesUSD: number; // إجمالي الالتزامات بالدولار
   openingDebtsEquityOffsetUSD?: number; // صافي الأرصدة الافتتاحية للديون الشخصية والأخرى
+  openingWithdrawalsEquityOffsetUSD?: number; // أثر المسحوبات الافتتاحية غير النقدية
 
   // صافي موجودات المشروع وحقوق الملكية
   netBusinessAssetsUSD: number; // الموجودات - الالتزامات
@@ -884,6 +1016,8 @@ export interface CapitalReconciliation {
   abdallahGoodsWithdrawalsSYP: number;
   abdallahGoodsWithdrawalsUSD: number;
   abdallahGoodsWithdrawalsInUSD: number;
+  abdallahOpeningWithdrawalsSYP?: number;
+  abdallahOpeningWithdrawalsUSD?: number;
   abdallahTotalWithdrawalsUSD: number;
 
   partnerCashWithdrawalsSYP: number;
@@ -892,6 +1026,8 @@ export interface CapitalReconciliation {
   partnerGoodsWithdrawalsSYP: number;
   partnerGoodsWithdrawalsUSD: number;
   partnerGoodsWithdrawalsInUSD: number;
+  partnerOpeningWithdrawalsSYP?: number;
+  partnerOpeningWithdrawalsUSD?: number;
   partnerTotalWithdrawalsUSD: number;
 
   totalWithdrawalsUSD: number; // إجمالي السحوبات (عبدالله + الشريك)
@@ -900,6 +1036,12 @@ export interface CapitalReconciliation {
   totalOperatingExpensesSYP: number;
   totalOperatingExpensesUSD: number;
   totalOperatingExpensesInUSD: number;
+  accruedExpensesSYP?: number; // مصاريف مستحقة غير مدفوعة بالليرة (التزام)
+  accruedExpensesUSD?: number; // مصاريف مستحقة غير مدفوعة بالدولار (التزام)
+  accruedExpensesInUSD?: number; // إجمالي المصاريف المستحقة بالدولار
+  specialExpensesSYP?: number;
+  specialExpensesUSD?: number;
+  specialExpensesInUSD?: number;
 
   // 6. النتيجة والربح المحاسبي وتأثير العملة
   operatingProfitUSD: number; // الربح التشغيلي التجاري (المبيعات - تكلفة المبيعات - المصاريف)
@@ -1056,3 +1198,236 @@ export interface SmartAdvisorSummary {
 
   strategicInsights: string[];
 }
+
+// ----------------------------------------------------
+// القسم 14: التقييم المالي الحقيقي للمشروع وكشف الربح والخسارة الشامل
+// ----------------------------------------------------
+export type ValuationStatus = 'profitable' | 'loss' | 'breakeven';
+export type ValuationCompletenessStatus = 'complete' | 'incomplete';
+
+export interface ValuationDrilldownRecord {
+  id: string;
+  title: string;
+  date?: string;
+  counterparty?: string;
+  originalAmount?: number;
+  originalCurrency?: Currency;
+  equivalentUSD: number;
+  category?: string;
+  notes?: string;
+}
+
+export interface ValuationDrilldownGroup {
+  key: string;
+  title: string;
+  subtitle?: string;
+  totalUSD: number;
+  items: ValuationDrilldownRecord[];
+}
+
+export interface PartialValuationInput {
+  exchangeRate?: number | null;
+  // Cash: must be explicitly known (not omitted/null) unless cashKnown === true
+  cashUSD?: number | null;
+  cashSYP?: number | null;
+  cashTotalInUSD?: number | null;
+  cashKnown?: boolean;
+  // Inventory
+  inventoryCostUSD?: number | null;
+  inventoryCostSYP?: number | null;
+  inventoryTotalInUSD?: number | null;
+  // Receivables & Payables
+  customerReceivablesUSD?: number | null;
+  otherReceivablesUSD?: number | null;
+  supplierAdvancesUSD?: number | null;
+  supplierDebtsUSD?: number | null;
+  otherPayablesUSD?: number | null;
+  accruedExpensesUSD?: number | null;
+  customerCreditsUSD?: number | null;
+  // Optional shortcut: precomputed netAssetsUSD when evaluating direct financial balance
+  netAssetsUSD?: number | null;
+  // Capital & Withdrawals
+  paidCapitalUSD?: number | null;
+  additionalCapitalUSD?: number | null;
+  capitalRepaidUSD?: number | null;
+  ownerWithdrawalsUSD?: number | null;
+  partnerWithdrawalsUSD?: number | null;
+  totalWithdrawalsUSD?: number | null;
+  // Optional uncapitalized opening balance equity offset
+  uncapitalizedOpeningEquityUSD?: number | null;
+}
+
+export interface FinancialValuationSnapshotResult {
+  completeness: ValuationCompletenessStatus;
+  missingFields: string[];
+  missingFieldLabelsAr: string[];
+  message: string;
+  exchangeRate: number;
+  totalAssetsUSD: number | null;
+  totalLiabilitiesUSD: number | null;
+  netProjectWorthUSD: number | null;
+  netProjectWorthSYP: number | null;
+  totalPaidCapitalUSD: number | null;
+  totalWithdrawalsUSD: number | null;
+  cumulativeProfitLossUSD: number | null;
+  cumulativeProfitLossSYP: number | null;
+  roiPercent: number | null;
+  status: ValuationStatus | null;
+  statusLabelAr: string;
+}
+
+export interface InventoryAuditComparisonRow {
+  productId: string;
+  productName: string;
+  unit: string;
+  piecesPerCarton: number;
+  systemPieces: number;
+  actualCountedPieces: number | null;
+  variancePieces: number;
+  costCurrency: Currency;
+  unitCost: number;
+  systemCostUSD: number;
+  actualCostUSD: number | null;
+  varianceCostUSD: number;
+  hasPhysicalAudit: boolean;
+  lastAuditDate?: string;
+}
+
+export interface TrueFinancialValuationReport {
+  timestamp: string;
+  asOfDate: string;
+  exchangeRate: number;
+  defaultSettingsExchangeRate: number;
+  completeness: ValuationCompletenessStatus;
+  missingFields: string[];
+  missingFieldLabelsAr: string[];
+  completenessMessage: string;
+
+  // 1. النتيجة الرئيسية (Main Result)
+  mainResult: {
+    status: ValuationStatus;
+    statusLabelAr: 'المشروع رابح' | 'المشروع خاسر' | 'المشروع متعادل';
+    cumulativeProfitLossUSD: number;
+    cumulativeProfitLossSYP: number;
+    profitMarginOnCapitalPercent: number | null;
+    netProjectWorthUSD: number;
+    netProjectWorthSYP: number;
+    totalAssetsUSD: number;
+    totalLiabilitiesUSD: number;
+    netInvestedCapitalUSD: number;
+    uncapitalizedOpeningEquityUSD: number;
+    totalWithdrawalsUSD: number;
+  };
+
+  // 2. الموجودات / الأصول (Assets Breakdown)
+  assets: {
+    cashUSD: number;
+    cashSYP: number;
+    cashSYPInUSD: number;
+    cashTotalInUSD: number;
+    inventoryCostUSD: number;
+    inventoryCostSYP: number;
+    inventoryCostSYPInUSD: number;
+    inventoryTotalCostInUSD: number;
+    inventorySystemTotalCostInUSD: number;
+    inventoryPhysicalAuditLastDate?: string;
+    inventoryPhysicalCountedCostInUSD: number | null;
+    inventoryPhysicalVarianceUSD: number;
+    customerReceivablesSYP: number;
+    customerReceivablesUSD: number;
+    customerReceivablesInUSD: number;
+    otherAndPersonalReceivablesSYP: number;
+    otherAndPersonalReceivablesUSD: number;
+    otherAndPersonalReceivablesInUSD: number;
+    supplierAdvancesSYP: number;
+    supplierAdvancesUSD: number;
+    supplierAdvancesInUSD: number;
+    totalAssetsUSD: number;
+    totalAssetsSYP: number;
+  };
+
+  // 3. الالتزامات (Liabilities Breakdown)
+  liabilities: {
+    supplierDebtUSD: number;
+    supplierDebtSYP: number;
+    supplierDebtSYPInUSD: number;
+    supplierDebtInUSD: number;
+    otherAndPersonalPayablesSYP: number;
+    otherAndPersonalPayablesUSD: number;
+    otherAndPersonalPayablesInUSD: number;
+    accruedExpensesSYP: number;
+    accruedExpensesUSD: number;
+    accruedExpensesInUSD: number;
+    customerCreditsSYP: number;
+    customerCreditsUSD: number;
+    customerCreditsInUSD: number;
+    totalLiabilitiesUSD: number;
+    totalLiabilitiesSYP: number;
+  };
+
+  // 4. رأس المال والمسحوبات (Capital & Drawings Breakdown)
+  capitalAndWithdrawals: {
+    originalCapitalUSD: number;
+    additionalCapitalUSD: number;
+    capitalRepaymentsUSD: number;
+    netPaidCapitalUSD: number;
+    uncapitalizedOpeningEquityUSD: number;
+    abdallahCashSYP: number;
+    abdallahCashUSD: number;
+    abdallahGoodsSYP: number;
+    abdallahGoodsUSD: number;
+    abdallahOpeningSYP: number;
+    abdallahOpeningUSD: number;
+    abdallahTotalWithdrawalsUSD: number;
+    partnerName: string;
+    partnerCashSYP: number;
+    partnerCashUSD: number;
+    partnerGoodsSYP: number;
+    partnerGoodsUSD: number;
+    partnerOpeningSYP: number;
+    partnerOpeningUSD: number;
+    partnerTotalWithdrawalsUSD: number;
+    totalWithdrawalsUSD: number;
+  };
+
+  // 5. تحليل الربح والخسارة (Profit Analysis Breakdown)
+  profitBreakdown: {
+    grossSalesRevenueUSD: number;
+    fifoCogsUSD: number;
+    grossSalesProfitUSD: number;
+    paidExpensesSYP: number;
+    paidExpensesUSD: number;
+    paidExpensesInUSD: number;
+    accruedExpensesSYP: number;
+    accruedExpensesUSD: number;
+    accruedExpensesInUSD: number;
+    specialExpensesSYP: number;
+    specialExpensesUSD: number;
+    specialExpensesInUSD: number;
+    totalExpensesInUSD: number;
+    operatingProfitUSD: number;
+    inventoryAuditImpactUSD: number;
+    cashAuditImpactUSD: number;
+    totalAuditImpactUSD: number;
+    explicitFxEffectUSD: number;
+    fxDetails: {
+      cashSypFxEffectUSD: number;
+      customerReceivablesSypFxEffectUSD: number;
+      supplierPayablesSypFxEffectUSD: number;
+      inventorySypFxEffectUSD: number;
+      otherDebtsSypFxEffectUSD: number;
+      usdPurchasesFxEffectUSD: number;
+      crossCurrencySettlementFxEffectUSD: number;
+    };
+    invoiceDiscountsAndResidualUSD: number;
+    analyzedTotalProfitUSD: number;
+    excludedNonProjectDebtsCount: number;
+  };
+
+  // مقارنة المخزون الدفتري vs الجرد الفعلي (بسعر التكلفة التاريخي فقط)
+  inventoryComparison: InventoryAuditComparisonRow[];
+
+  // تفاصيل تتبع الأرقام (Drill-Down Lists)
+  drilldowns: Record<string, ValuationDrilldownGroup>;
+}
+

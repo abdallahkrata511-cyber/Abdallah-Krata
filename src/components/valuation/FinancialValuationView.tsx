@@ -1,0 +1,889 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Scale,
+  TrendingUp,
+  TrendingDown,
+  Minus,
+  AlertTriangle,
+  RefreshCw,
+  ChevronLeft,
+  PackageCheck,
+  Coins,
+  FileText,
+  Landmark,
+  Wallet,
+  Calendar,
+  ChevronDown,
+  ChevronUp,
+  ShieldCheck,
+} from 'lucide-react';
+import {
+  ActiveTab,
+  AppSettings,
+  TrueFinancialValuationReport,
+  ValuationDrilldownGroup,
+} from '../../types';
+import { LocalDatabase } from '../../services/db';
+import { ViewHeader } from '../common/ViewHeader';
+import { NumberInput } from '../common/NumberInput';
+import { Modal } from '../common/Modal';
+
+interface FinancialValuationViewProps {
+  settings: AppSettings;
+  onRefreshData?: () => void;
+  onNavigate?: (tab: ActiveTab, action?: string) => void;
+}
+
+const fmtUSD = (val: number): string => {
+  const abs = Math.abs(val).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  return val < 0 ? `-$${abs}` : `$${abs}`;
+};
+
+const fmtSYP = (val: number): string => {
+  const rounded = Math.round(val);
+  const abs = Math.abs(rounded).toLocaleString('en-US');
+  return `${rounded < 0 ? '-' : ''}${abs} ل.س`;
+};
+
+export const FinancialValuationView: React.FC<FinancialValuationViewProps> = ({
+  settings,
+  onRefreshData,
+  onNavigate,
+}) => {
+  const defaultRate = settings.exchangeRate > 0 ? settings.exchangeRate : 15000;
+  const [valuationRate, setValuationRate] = useState<number>(defaultRate);
+  const [asOfDate, setAsOfDate] = useState<string>('');
+  const [refreshTick, setRefreshTick] = useState<number>(0);
+  const [activeDrillKey, setActiveDrillKey] = useState<string | null>(null);
+  const [showStockComparisonTable, setShowStockComparisonTable] = useState<boolean>(false);
+  const [showFxDetails, setShowFxDetails] = useState<boolean>(false);
+
+  const report: TrueFinancialValuationReport = useMemo(() => {
+    return LocalDatabase.getTrueProjectValuation(
+      valuationRate > 0 ? valuationRate : defaultRate,
+      asOfDate || undefined
+    );
+  }, [valuationRate, defaultRate, asOfDate, refreshTick, settings]);
+
+  const activeDrillGroup: ValuationDrilldownGroup | null = activeDrillKey
+    ? report.drilldowns[activeDrillKey] || null
+    : null;
+
+  const isProfitable = report.mainResult.status === 'profitable';
+  const isLoss = report.mainResult.status === 'loss';
+
+  const handleResetRate = () => {
+    setValuationRate(defaultRate);
+    setAsOfDate('');
+    setRefreshTick((t) => t + 1);
+    if (onRefreshData) onRefreshData();
+  };
+
+  return (
+    <div className="space-y-4 pb-24 font-display">
+      <ViewHeader
+        title="التقييم المالي الحقيقي للمشروع"
+        subtitle="صافي قيمة المشروع الحالية وكشف الربح والخسارة التراكمي الشامل منذ يوم التأسيس"
+        icon={Scale}
+        actionButton={{
+          label: 'تحديث التقييم',
+          icon: RefreshCw,
+          onClick: () => {
+            setRefreshTick((t) => t + 1);
+            if (onRefreshData) onRefreshData();
+          },
+        }}
+      />
+
+      {/* Valuation FX & As-Of Date Controls */}
+      <div className="bg-white dark:bg-[#153243]/60 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                سعر صرف التقييم (ل.س مقابل 1 $):
+              </label>
+              {valuationRate !== defaultRate && (
+                <button
+                  type="button"
+                  onClick={handleResetRate}
+                  className="text-[11px] font-bold text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
+                >
+                  استعادة السعر الافتراضي ({defaultRate.toLocaleString('en-US')})
+                </button>
+              )}
+            </div>
+            <NumberInput
+              value={valuationRate}
+              onChange={(val) => setValuationRate(val)}
+              min={1}
+              step={100}
+              className="text-sm font-bold"
+            />
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1">
+                <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                <span>تقييم حتى تاريخ (اختياري):</span>
+              </label>
+              {asOfDate && (
+                <button
+                  type="button"
+                  onClick={() => setAsOfDate('')}
+                  className="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                >
+                  عرض حتى اليوم
+                </button>
+              )}
+            </div>
+            <input
+              type="date"
+              value={asOfDate}
+              onChange={(e) => setAsOfDate(e.target.value)}
+              className="w-full h-11 px-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white font-semibold"
+            />
+          </div>
+        </div>
+
+        <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+          * يتم تقييم أرصدة الليرة والدولار المستقلة باستخدام سعر التقييم أعلاه دون دمج أو تعديل الديون الأصلية، وتُحتسب البضاعة بالتكلفة التاريخية (FIFO) وليس بسعر البيع.
+        </p>
+      </div>
+
+      {/* Incomplete-Data Guard Warning */}
+      {report.completeness === 'incomplete' && (
+        <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 space-y-2">
+          <div className="flex items-center gap-2 font-black text-sm">
+            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
+            <span>تنبيه: البيانات غير مكتملة لحساب تقييم نهائي</span>
+          </div>
+          <p className="text-xs font-semibold leading-relaxed">{report.completenessMessage}</p>
+        </div>
+      )}
+
+      {/* Non-project private debts isolation note */}
+      {report.profitBreakdown.excludedNonProjectDebtsCount > 0 && (
+        <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-2">
+          <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span>
+            تم استبعاد ({report.profitBreakdown.excludedNonProjectDebtsCount}) ديناً شخصياً خاصاً لا يخص المشروع تلقائياً من الصندوق والموجودات والالتزامات والربح.
+          </span>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* 1. القسم الأول: النتيجة الرئيسية                                     */}
+      {/* ===================================================================== */}
+      <div className="rounded-[28px] bg-[#153243] text-white p-5 sm:p-6 shadow-lg border border-[#1f475f] space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <div className="w-10 h-10 rounded-2xl bg-white/10 text-[#FFAA47] flex items-center justify-center">
+              {isProfitable ? (
+                <TrendingUp className="w-5 h-5" />
+              ) : isLoss ? (
+                <TrendingDown className="w-5 h-5 text-rose-400" />
+              ) : (
+                <Minus className="w-5 h-5 text-amber-300" />
+              )}
+            </div>
+            <div>
+              <h2 className="text-base sm:text-lg font-black text-white">
+                1. النتيجة الرئيسية منذ التأسيس
+              </h2>
+              <p className="text-[11px] text-slate-300">
+                حتى تاريخ {report.asOfDate} — بسعر صرف {report.exchangeRate.toLocaleString('en-US')} ل.س/$
+              </p>
+            </div>
+          </div>
+
+          <span
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-black border ${
+              isProfitable
+                ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40'
+                : isLoss
+                ? 'bg-rose-500/20 text-rose-200 border-rose-400/40'
+                : 'bg-amber-500/20 text-amber-200 border-amber-400/40'
+            }`}
+          >
+            {report.mainResult.statusLabelAr}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {/* Cumulative Profit / Loss */}
+          <div className="p-4 rounded-2xl bg-white/8 border border-white/15 space-y-1.5">
+            <span className="text-xs font-bold text-slate-300 block">
+              الربح أو الخسارة التراكمي الحقيقي منذ التأسيس
+            </span>
+            <div
+              className={`text-2xl sm:text-3xl font-black font-mono ${
+                isProfitable
+                  ? 'text-emerald-300'
+                  : isLoss
+                  ? 'text-rose-300'
+                  : 'text-amber-300'
+              }`}
+              dir="ltr"
+            >
+              {report.mainResult.cumulativeProfitLossUSD > 0 ? '+' : ''}
+              {fmtUSD(report.mainResult.cumulativeProfitLossUSD)}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 font-semibold pt-1">
+              <span dir="ltr">{fmtSYP(report.mainResult.cumulativeProfitLossSYP)}</span>
+              {report.mainResult.profitMarginOnCapitalPercent !== null && (
+                <span className="text-[#FFAA47] font-bold">
+                  نسبة على رأس المال: {report.mainResult.profitMarginOnCapitalPercent > 0 ? '+' : ''}
+                  {report.mainResult.profitMarginOnCapitalPercent}%
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Net Project Worth */}
+          <div className="p-4 rounded-2xl bg-white/8 border border-white/15 space-y-1.5">
+            <span className="text-xs font-bold text-slate-300 block">
+              صافي قيمة المشروع الحقيقية الحالية (الموجودات − الالتزامات)
+            </span>
+            <div className="text-2xl sm:text-3xl font-black font-mono text-[#FFAA47]" dir="ltr">
+              {fmtUSD(report.mainResult.netProjectWorthUSD)}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 font-semibold pt-1">
+              <span dir="ltr">{fmtSYP(report.mainResult.netProjectWorthSYP)}</span>
+              <span>
+                أصول {fmtUSD(report.mainResult.totalAssetsUSD)} − التزامات {fmtUSD(report.mainResult.totalLiabilitiesUSD)}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Equation Strip */}
+        <div className="p-3 rounded-xl bg-black/25 border border-white/10 text-[11px] text-slate-200 leading-relaxed font-semibold">
+          المعادلة: (صافي قيمة المشروع{' '}
+          <span className="font-mono text-[#FFAA47]" dir="ltr">{fmtUSD(report.mainResult.netProjectWorthUSD)}</span>
+          {' + '}المسحوبات{' '}
+          <span className="font-mono text-emerald-300" dir="ltr">{fmtUSD(report.mainResult.totalWithdrawalsUSD)}</span>
+          ) − صافي رأس المال المدفوع{' '}
+          <span className="font-mono text-blue-300" dir="ltr">{fmtUSD(report.mainResult.netInvestedCapitalUSD)}</span>
+          {report.mainResult.uncapitalizedOpeningEquityUSD !== 0 && (
+            <>
+              {' − '}الأرصدة الافتتاحية غير المرسملة{' '}
+              <span className="font-mono text-amber-300" dir="ltr">
+                {fmtUSD(report.mainResult.uncapitalizedOpeningEquityUSD)}
+              </span>
+            </>
+          )}
+          {' = '}
+          <span className="font-mono font-black text-white" dir="ltr">
+            {fmtUSD(report.mainResult.cumulativeProfitLossUSD)}
+          </span>
+        </div>
+      </div>
+
+      {/* ===================================================================== */}
+      {/* 2. القسم الثاني: الموجودات                                           */}
+      {/* ===================================================================== */}
+      <section className="bg-white dark:bg-[#153243]/50 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
+        <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+          <div className="flex items-center gap-2">
+            <Wallet className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+            <h3 className="text-base font-black text-slate-900 dark:text-white">
+              2. الموجودات (ما للمشروع حالياً)
+            </h3>
+          </div>
+          <div className="text-left">
+            <div className="text-base font-black font-mono text-emerald-600 dark:text-emerald-400" dir="ltr">
+              {fmtUSD(report.assets.totalAssetsUSD)}
+            </div>
+            <div className="text-[11px] text-slate-500 font-mono" dir="ltr">
+              {fmtSYP(report.assets.totalAssetsSYP)}
+            </div>
+          </div>
+        </div>
+
+        <div className="divide-y divide-slate-100 dark:divide-slate-800">
+          {/* Cash */}
+          <button
+            type="button"
+            onClick={() => setActiveDrillKey('cash')}
+            className="w-full py-3 flex items-center justify-between gap-3 text-right hover:bg-slate-50 dark:hover:bg-slate-800/40 px-2 rounded-xl transition cursor-pointer"
+          >
+            <div>
+              <div className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                <span>النقدية في الصندوق (دولار + ليرة سورية)</span>
+                <ChevronLeft className="w-3.5 h-3.5 text-slate-400" />
+              </div>
+              <div className="text-xs text-slate-500 dark:text-slate-400 font-mono mt-0.5 flex flex-wrap gap-3" dir="ltr">
+                <span>USD: {fmtUSD(report.assets.cashUSD)}</span>
+                <span>SYP: {fmtSYP(report.assets.cashSYP)}</span>
+              </div>
+            </div>
+            <div className="text-sm font-black font-mono text-slate-900 dark:text-white shrink-0" dir="ltr">
+              {fmtUSD(report.assets.cashTotalInUSD)}
+            </div>
+          </button>
+
+          {/* Inventory at Historical Cost */}
+          <div className="py-3 px-2 space-y-2">
+            <button
+              type="button"
+              onClick={() => setActiveDrillKey('inventory')}
+              className="w-full flex items-center justify-between gap-3 text-right hover:bg-slate-50 dark:hover:bg-slate-800/40 rounded-xl transition cursor-pointer"
+            >
+              <div>
+                <div className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                  <span>البضاعة الموجودة بالمخزون (بسعر التكلفة FIFO)</span>
+                  <ChevronLeft className="w-3.5 h-3.5 text-slate-400" />
+                </div>
+                <div className="text-xs text-slate-500 dark:text-slate-400 font-mono mt-0.5 flex flex-wrap gap-3" dir="ltr">
+                  <span>USD: {fmtUSD(report.assets.inventoryCostUSD)}</span>
+                  <span>SYP: {fmtSYP(report.assets.inventoryCostSYP)}</span>
+                </div>
+              </div>
+              <div className="text-sm font-black font-mono text-slate-900 dark:text-white shrink-0" dir="ltr">
+                {fmtUSD(report.assets.inventoryTotalCostInUSD)}
+              </div>
+            </button>
+
+            {/* Physical Audit vs System Inventory Comparison */}
+            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                  <PackageCheck className="w-3.5 h-3.5 text-blue-600" />
+                  <span>
+                    مقارنة الدفتري مع الجرد الفعلي
+                    {report.assets.inventoryPhysicalAuditLastDate
+                      ? ` (${report.assets.inventoryPhysicalAuditLastDate})`
+                      : ' (لا توجد جلسة جرد فعلي مسجلة بعد)'}
+                    :
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowStockComparisonTable((v) => !v)}
+                  className="text-[11px] font-bold text-blue-600 dark:text-blue-400 flex items-center gap-1 cursor-pointer"
+                >
+                  <span>{showStockComparisonTable ? 'إخفاء جدول الأصناف' : 'تفاصيل الأصناف'}</span>
+                  {showStockComparisonTable ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+              {report.assets.inventoryPhysicalCountedCostInUSD !== null && (
+                <div className="flex flex-wrap gap-4 text-[11px] font-mono">
+                  <span>الدفتري: {fmtUSD(report.assets.inventorySystemTotalCostInUSD)}</span>
+                  <span>الفعلي: {fmtUSD(report.assets.inventoryPhysicalCountedCostInUSD)}</span>
+                  <span
+                    className={
+                      report.assets.inventoryPhysicalVarianceUSD === 0
+                        ? 'text-emerald-600 font-bold'
+                        : 'text-amber-600 font-bold'
+                    }
+                  >
+                    الفرق: {fmtUSD(report.assets.inventoryPhysicalVarianceUSD)}
+                  </span>
+                </div>
+              )}
+
+              {showStockComparisonTable && report.inventoryComparison.length > 0 && (
+                <div className="mt-2 overflow-x-auto max-h-64 border-t border-slate-200 dark:border-slate-700 pt-2">
+                  <table className="w-full text-[11px] text-right">
+                    <thead>
+                      <tr className="text-slate-500 border-b border-slate-200 dark:border-slate-700">
+                        <th className="py-1 px-1">الصنف</th>
+                        <th className="py-1 px-1">الكمية الدفترية</th>
+                        <th className="py-1 px-1">الجرد الفعلي</th>
+                        <th className="py-1 px-1">تكلفة الدفتر ($)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {report.inventoryComparison.map((row) => (
+                        <tr key={row.productId}>
+                          <td className="py-1.5 px-1 font-bold text-slate-800 dark:text-slate-200">
+                            {row.productName}
+                          </td>
+                          <td className="py-1.5 px-1 font-mono">
+                            {row.systemPieces} قطعة
+                          </td>
+                          <td className="py-1.5 px-1 font-mono">
+                            {row.actualCountedPieces !== null ? `${row.actualCountedPieces} قطعة` : '—'}
+                          </td>
+                          <td className="py-1.5 px-1 font-mono font-bold text-emerald-700 dark:text-emerald-400" dir="ltr">
+                            {fmtUSD(row.systemCostUSD)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Customer Receivables */}
+          <button
+            type="button"
+            onClick={() => setActiveDrillKey('customer_receivables')}
+            className="w-full py-3 flex items-center justify-between gap-3 text-right hover:bg-slate-50 dark:hover:bg-slate-800/40 px-2 rounded-xl transition cursor-pointer"
+          >
+            <div>
+              <div className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                <span>ديون الزبائن المستحقة للمشروع</span>
+                <ChevronLeft className="w-3.5 h-3.5 text-slate-400" />
+              </div>
+              <div className="text-xs text-slate-500 dark:text-slate-400 font-mono mt-0.5 flex flex-wrap gap-3" dir="ltr">
+                <span>USD: {fmtUSD(report.assets.customerReceivablesUSD)}</span>
+                <span>SYP: {fmtSYP(report.assets.customerReceivablesSYP)}</span>
+              </div>
+            </div>
+            <div className="text-sm font-black font-mono text-slate-900 dark:text-white shrink-0" dir="ltr">
+              {fmtUSD(report.assets.customerReceivablesInUSD)}
+            </div>
+          </button>
+
+          {/* Other & Personal Receivables */}
+          <button
+            type="button"
+            onClick={() => setActiveDrillKey('other_receivables')}
+            className="w-full py-3 flex items-center justify-between gap-3 text-right hover:bg-slate-50 dark:hover:bg-slate-800/40 px-2 rounded-xl transition cursor-pointer"
+          >
+            <div>
+              <div className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                <span>الديون الشخصية والذمم الأخرى التي للمشروع</span>
+                <ChevronLeft className="w-3.5 h-3.5 text-slate-400" />
+              </div>
+              <div className="text-xs text-slate-500 dark:text-slate-400 font-mono mt-0.5 flex flex-wrap gap-3" dir="ltr">
+                <span>USD: {fmtUSD(report.assets.otherAndPersonalReceivablesUSD)}</span>
+                <span>SYP: {fmtSYP(report.assets.otherAndPersonalReceivablesSYP)}</span>
+              </div>
+            </div>
+            <div className="text-sm font-black font-mono text-slate-900 dark:text-white shrink-0" dir="ltr">
+              {fmtUSD(report.assets.otherAndPersonalReceivablesInUSD)}
+            </div>
+          </button>
+
+          {/* Supplier Advances */}
+          {report.assets.supplierAdvancesInUSD > 0.009 && (
+            <button
+              type="button"
+              onClick={() => setActiveDrillKey('supplier_advances')}
+              className="w-full py-3 flex items-center justify-between gap-3 text-right hover:bg-slate-50 dark:hover:bg-slate-800/40 px-2 rounded-xl transition cursor-pointer"
+            >
+              <div>
+                <div className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                  <span>سلف وأرصدة دائنة لنا عند الموردين</span>
+                  <ChevronLeft className="w-3.5 h-3.5 text-slate-400" />
+                </div>
+                <div className="text-xs text-slate-500 dark:text-slate-400 font-mono mt-0.5 flex flex-wrap gap-3" dir="ltr">
+                  <span>USD: {fmtUSD(report.assets.supplierAdvancesUSD)}</span>
+                  <span>SYP: {fmtSYP(report.assets.supplierAdvancesSYP)}</span>
+                </div>
+              </div>
+              <div className="text-sm font-black font-mono text-slate-900 dark:text-white shrink-0" dir="ltr">
+                {fmtUSD(report.assets.supplierAdvancesInUSD)}
+              </div>
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* ===================================================================== */}
+      {/* 3. القسم الثالث: الالتزامات                                          */}
+      {/* ===================================================================== */}
+      <section className="bg-white dark:bg-[#153243]/50 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
+        <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+          <div className="flex items-center gap-2">
+            <FileText className="w-5 h-5 text-rose-600 dark:text-rose-400" />
+            <h3 className="text-base font-black text-slate-900 dark:text-white">
+              3. الالتزامات (ما على المشروع حالياً)
+            </h3>
+          </div>
+          <div className="text-left">
+            <div className="text-base font-black font-mono text-rose-600 dark:text-rose-400" dir="ltr">
+              {fmtUSD(report.liabilities.totalLiabilitiesUSD)}
+            </div>
+            <div className="text-[11px] text-slate-500 font-mono" dir="ltr">
+              {fmtSYP(report.liabilities.totalLiabilitiesSYP)}
+            </div>
+          </div>
+        </div>
+
+        <div className="divide-y divide-slate-100 dark:divide-slate-800">
+          {/* Supplier Debts */}
+          <button
+            type="button"
+            onClick={() => setActiveDrillKey('supplier_debts')}
+            className="w-full py-3 flex items-center justify-between gap-3 text-right hover:bg-slate-50 dark:hover:bg-slate-800/40 px-2 rounded-xl transition cursor-pointer"
+          >
+            <div>
+              <div className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                <span>ديون الموردين المستحقة</span>
+                <ChevronLeft className="w-3.5 h-3.5 text-slate-400" />
+              </div>
+              <div className="text-xs text-slate-500 dark:text-slate-400 font-mono mt-0.5 flex flex-wrap gap-3" dir="ltr">
+                <span>USD: {fmtUSD(report.liabilities.supplierDebtUSD)}</span>
+                <span>SYP: {fmtSYP(report.liabilities.supplierDebtSYP)}</span>
+              </div>
+            </div>
+            <div className="text-sm font-black font-mono text-rose-600 dark:text-rose-400 shrink-0" dir="ltr">
+              {fmtUSD(report.liabilities.supplierDebtInUSD)}
+            </div>
+          </button>
+
+          {/* Other & Personal Payables */}
+          <button
+            type="button"
+            onClick={() => setActiveDrillKey('other_payables')}
+            className="w-full py-3 flex items-center justify-between gap-3 text-right hover:bg-slate-50 dark:hover:bg-slate-800/40 px-2 rounded-xl transition cursor-pointer"
+          >
+            <div>
+              <div className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                <span>القروض والالتزامات التي على المشروع</span>
+                <ChevronLeft className="w-3.5 h-3.5 text-slate-400" />
+              </div>
+              <div className="text-xs text-slate-500 dark:text-slate-400 font-mono mt-0.5 flex flex-wrap gap-3" dir="ltr">
+                <span>USD: {fmtUSD(report.liabilities.otherAndPersonalPayablesUSD)}</span>
+                <span>SYP: {fmtSYP(report.liabilities.otherAndPersonalPayablesSYP)}</span>
+              </div>
+            </div>
+            <div className="text-sm font-black font-mono text-rose-600 dark:text-rose-400 shrink-0" dir="ltr">
+              {fmtUSD(report.liabilities.otherAndPersonalPayablesInUSD)}
+            </div>
+          </button>
+
+          {/* Accrued Unpaid Expenses */}
+          <button
+            type="button"
+            onClick={() => setActiveDrillKey('accrued_expenses')}
+            className="w-full py-3 flex items-center justify-between gap-3 text-right hover:bg-slate-50 dark:hover:bg-slate-800/40 px-2 rounded-xl transition cursor-pointer"
+          >
+            <div>
+              <div className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                <span>مصاريف مستحقة غير مدفوعة</span>
+                <ChevronLeft className="w-3.5 h-3.5 text-slate-400" />
+              </div>
+              <div className="text-xs text-slate-500 dark:text-slate-400 font-mono mt-0.5 flex flex-wrap gap-3" dir="ltr">
+                <span>USD: {fmtUSD(report.liabilities.accruedExpensesUSD)}</span>
+                <span>SYP: {fmtSYP(report.liabilities.accruedExpensesSYP)}</span>
+              </div>
+            </div>
+            <div className="text-sm font-black font-mono text-rose-600 dark:text-rose-400 shrink-0" dir="ltr">
+              {fmtUSD(report.liabilities.accruedExpensesInUSD)}
+            </div>
+          </button>
+
+          {/* Customer Credits */}
+          {report.liabilities.customerCreditsInUSD > 0.009 && (
+            <button
+              type="button"
+              onClick={() => setActiveDrillKey('customer_credits')}
+              className="w-full py-3 flex items-center justify-between gap-3 text-right hover:bg-slate-50 dark:hover:bg-slate-800/40 px-2 rounded-xl transition cursor-pointer"
+            >
+              <div>
+                <div className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                  <span>الأرصدة الدائنة للزبائن (سلف مقدمة)</span>
+                  <ChevronLeft className="w-3.5 h-3.5 text-slate-400" />
+                </div>
+                <div className="text-xs text-slate-500 dark:text-slate-400 font-mono mt-0.5 flex flex-wrap gap-3" dir="ltr">
+                  <span>USD: {fmtUSD(report.liabilities.customerCreditsUSD)}</span>
+                  <span>SYP: {fmtSYP(report.liabilities.customerCreditsSYP)}</span>
+                </div>
+              </div>
+              <div className="text-sm font-black font-mono text-rose-600 dark:text-rose-400 shrink-0" dir="ltr">
+                {fmtUSD(report.liabilities.customerCreditsInUSD)}
+              </div>
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* ===================================================================== */}
+      {/* 4. القسم الرابع: رأس المال والمسحوبات                                 */}
+      {/* ===================================================================== */}
+      <section className="bg-white dark:bg-[#153243]/50 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
+        <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+          <div className="flex items-center gap-2">
+            <Landmark className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+            <h3 className="text-base font-black text-slate-900 dark:text-white">
+              4. رأس المال والمسحوبات
+            </h3>
+          </div>
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('partners')}
+              className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+            >
+              إدارة الشركاء
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {/* Capital Block */}
+          <button
+            type="button"
+            onClick={() => setActiveDrillKey('capital')}
+            className="p-3.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/25 border border-blue-200/80 dark:border-blue-900/40 text-right space-y-2 hover:shadow-xs transition cursor-pointer"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-black text-blue-900 dark:text-blue-200">
+                صافي رأس المال المدفوع
+              </span>
+              <span className="text-sm font-black font-mono text-blue-700 dark:text-blue-300" dir="ltr">
+                {fmtUSD(report.capitalAndWithdrawals.netPaidCapitalUSD)}
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-600 dark:text-slate-300 space-y-1">
+              <div className="flex justify-between">
+                <span>رأس المال الأصلي:</span>
+                <span className="font-mono font-bold" dir="ltr">{fmtUSD(report.capitalAndWithdrawals.originalCapitalUSD)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>المساهمات الرأسمالية الإضافية:</span>
+                <span className="font-mono font-bold" dir="ltr">{fmtUSD(report.capitalAndWithdrawals.additionalCapitalUSD)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>المسترد من رأس المال:</span>
+                <span className="font-mono font-bold text-amber-600" dir="ltr">-{fmtUSD(report.capitalAndWithdrawals.capitalRepaymentsUSD)}</span>
+              </div>
+            </div>
+          </button>
+
+          {/* Withdrawals Block */}
+          <button
+            type="button"
+            onClick={() => setActiveDrillKey('withdrawals')}
+            className="p-3.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/80 dark:border-amber-900/40 text-right space-y-2 hover:shadow-xs transition cursor-pointer"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-black text-amber-900 dark:text-amber-200">
+                إجمالي المسحوبات (تُضاف عند قياس الربح)
+              </span>
+              <span className="text-sm font-black font-mono text-amber-700 dark:text-amber-300" dir="ltr">
+                {fmtUSD(report.capitalAndWithdrawals.totalWithdrawalsUSD)}
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-600 dark:text-slate-300 space-y-1">
+              <div className="flex justify-between">
+                <span>مسحوبات عبدالله (نقدي + بضاعة + افتتاحي):</span>
+                <span className="font-mono font-bold" dir="ltr">{fmtUSD(report.capitalAndWithdrawals.abdallahTotalWithdrawalsUSD)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>مسحوبات {report.capitalAndWithdrawals.partnerName}:</span>
+                <span className="font-mono font-bold" dir="ltr">{fmtUSD(report.capitalAndWithdrawals.partnerTotalWithdrawalsUSD)}</span>
+              </div>
+              <div className="text-[10px] text-slate-500 pt-0.5">
+                * مسحوبات البضاعة مقيمة بالتكلفة وليست مصروفاً ولا تغير الربح.
+              </div>
+            </div>
+          </button>
+        </div>
+      </section>
+
+      {/* ===================================================================== */}
+      {/* 5. القسم الخامس: تحليل الربح والخسارة التفصيلي                        */}
+      {/* ===================================================================== */}
+      <section className="bg-white dark:bg-[#153243]/50 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
+        <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+          <div className="flex items-center gap-2">
+            <Coins className="w-5 h-5 text-[#FFAA47]" />
+            <h3 className="text-base font-black text-slate-900 dark:text-white">
+              5. تحليل الربح والخسارة التفصيلي (تشغيلي + جرد + صرف)
+            </h3>
+          </div>
+          <div
+            className={`text-base font-black font-mono ${
+              report.profitBreakdown.analyzedTotalProfitUSD >= 0
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : 'text-rose-600 dark:text-rose-400'
+            }`}
+            dir="ltr"
+          >
+            {fmtUSD(report.profitBreakdown.analyzedTotalProfitUSD)}
+          </div>
+        </div>
+
+        <div className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+          <button
+            type="button"
+            onClick={() => setActiveDrillKey('sales_profit')}
+            className="w-full py-2.5 px-2 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-800/40 rounded-xl transition cursor-pointer text-right"
+          >
+            <div>
+              <div className="font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                <span>مجمل ربح المبيعات (صافي الفواتير − تكلفة FIFO)</span>
+                <ChevronLeft className="w-3.5 h-3.5 text-slate-400" />
+              </div>
+              <div className="text-[11px] text-slate-500 font-mono" dir="ltr">
+                المبيعات: {fmtUSD(report.profitBreakdown.grossSalesRevenueUSD)} | التكلفة: {fmtUSD(report.profitBreakdown.fifoCogsUSD)}
+              </div>
+            </div>
+            <span className="font-mono font-black text-emerald-600 dark:text-emerald-400" dir="ltr">
+              {fmtUSD(report.profitBreakdown.grossSalesProfitUSD)}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveDrillKey('expenses')}
+            className="w-full py-2.5 px-2 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-800/40 rounded-xl transition cursor-pointer text-right"
+          >
+            <div>
+              <div className="font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                <span>إجمالي المصاريف (مدفوعة + مستحقة + خاصة)</span>
+                <ChevronLeft className="w-3.5 h-3.5 text-slate-400" />
+              </div>
+              <div className="text-[11px] text-slate-500 font-mono" dir="ltr">
+                مدفوعة: {fmtUSD(report.profitBreakdown.paidExpensesInUSD)} | مستحقة: {fmtUSD(report.profitBreakdown.accruedExpensesInUSD)} | خاصة: {fmtUSD(report.profitBreakdown.specialExpensesInUSD)}
+              </div>
+            </div>
+            <span className="font-mono font-black text-rose-600 dark:text-rose-400" dir="ltr">
+              -{fmtUSD(report.profitBreakdown.totalExpensesInUSD)}
+            </span>
+          </button>
+
+          <div className="py-2.5 px-2 flex items-center justify-between bg-slate-50/70 dark:bg-slate-800/30 rounded-xl">
+            <span className="font-black text-slate-800 dark:text-slate-200">الربح التشغيلي الصافي</span>
+            <span className="font-mono font-black text-slate-900 dark:text-white" dir="ltr">
+              {fmtUSD(report.profitBreakdown.operatingProfitUSD)}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setActiveDrillKey('audits')}
+            className="w-full py-2.5 px-2 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-800/40 rounded-xl transition cursor-pointer text-right"
+          >
+            <div>
+              <div className="font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                <span>فروقات الجرد الفعلي المعتمدة (مخزون + صندوق)</span>
+                <ChevronLeft className="w-3.5 h-3.5 text-slate-400" />
+              </div>
+              <div className="text-[11px] text-slate-500 font-mono" dir="ltr">
+                المخزون: {fmtUSD(report.profitBreakdown.inventoryAuditImpactUSD)} | الصندوق: {fmtUSD(report.profitBreakdown.cashAuditImpactUSD)}
+              </div>
+            </div>
+            <span
+              className={`font-mono font-black ${
+                report.profitBreakdown.totalAuditImpactUSD >= 0
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-rose-600 dark:text-rose-400'
+              }`}
+              dir="ltr"
+            >
+              {fmtUSD(report.profitBreakdown.totalAuditImpactUSD)}
+            </span>
+          </button>
+
+          {/* Analytical FX Valuation Breakdown */}
+          <div className="py-2.5 px-2 space-y-2">
+            <div className="flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => setShowFxDetails((v) => !v)}
+                className="font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5 cursor-pointer"
+              >
+                <span>أثر تغير سعر الصرف التحليلي (صريح ومحسوب بالبند)</span>
+                {showFxDetails ? <ChevronUp className="w-3.5 h-3.5 text-slate-400" /> : <ChevronDown className="w-3.5 h-3.5 text-slate-400" />}
+              </button>
+              <span
+                className={`font-mono font-black ${
+                  report.profitBreakdown.explicitFxEffectUSD >= 0
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-rose-600 dark:text-rose-400'
+                }`}
+                dir="ltr"
+              >
+                {fmtUSD(report.profitBreakdown.explicitFxEffectUSD)}
+              </span>
+            </div>
+
+            {showFxDetails && (
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-[11px] space-y-1">
+                <div className="flex justify-between">
+                  <span>أثر إعادة تقييم نقدية الليرة بالصندوق:</span>
+                  <span className="font-mono font-bold" dir="ltr">{fmtUSD(report.profitBreakdown.fxDetails.cashSypFxEffectUSD)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>أثر إعادة تقييم ديون الزبائن بالليرة:</span>
+                  <span className="font-mono font-bold" dir="ltr">{fmtUSD(report.profitBreakdown.fxDetails.customerReceivablesSypFxEffectUSD)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>أثر إعادة تقييم ديون الموردين بالليرة:</span>
+                  <span className="font-mono font-bold" dir="ltr">{fmtUSD(report.profitBreakdown.fxDetails.supplierPayablesSypFxEffectUSD)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>أثر إعادة تقييم المخزون بالليرة:</span>
+                  <span className="font-mono font-bold" dir="ltr">{fmtUSD(report.profitBreakdown.fxDetails.inventorySypFxEffectUSD)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>أثر إعادة تقييم الديون الأخرى بالليرة:</span>
+                  <span className="font-mono font-bold" dir="ltr">{fmtUSD(report.profitBreakdown.fxDetails.otherDebtsSypFxEffectUSD)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>فروقات تصريف وشراء الدولار:</span>
+                  <span className="font-mono font-bold" dir="ltr">{fmtUSD(report.profitBreakdown.fxDetails.usdPurchasesFxEffectUSD)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>فروقات السداد والتسويات عبر العملات:</span>
+                  <span className="font-mono font-bold" dir="ltr">{fmtUSD(report.profitBreakdown.fxDetails.crossCurrencySettlementFxEffectUSD)}</span>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Drill-down Records Modal */}
+      <Modal
+        isOpen={Boolean(activeDrillGroup)}
+        onClose={() => setActiveDrillKey(null)}
+        title={activeDrillGroup?.title || ''}
+        subtitle={activeDrillGroup?.subtitle}
+      >
+        {activeDrillGroup && (
+          <div className="space-y-3">
+            <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-between text-xs font-black">
+              <span>الإجمالي المقوّم بالدولار:</span>
+              <span className="font-mono text-sm text-emerald-700 dark:text-emerald-400" dir="ltr">
+                {fmtUSD(activeDrillGroup.totalUSD)}
+              </span>
+            </div>
+
+            {activeDrillGroup.items.length === 0 ? (
+              <p className="text-center text-xs text-slate-500 py-6">لا توجد بنود مسجلة في هذا التصنيف.</p>
+            ) : (
+              <div className="max-h-96 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                {activeDrillGroup.items.map((item) => (
+                  <div key={item.id} className="py-2.5 flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900 dark:text-slate-100">{item.title}</div>
+                      <div className="text-[11px] text-slate-500 flex flex-wrap gap-2 mt-0.5">
+                        {item.date && <span>{item.date.slice(0, 10)}</span>}
+                        {item.category && <span>• {item.category}</span>}
+                        {item.notes && <span>• {item.notes}</span>}
+                      </div>
+                    </div>
+                    <div className="text-left shrink-0 font-mono">
+                      <div className="text-xs font-black text-slate-900 dark:text-white" dir="ltr">
+                        {fmtUSD(item.equivalentUSD)}
+                      </div>
+                      {item.originalAmount !== undefined && item.originalCurrency === 'SYP' && (
+                        <div className="text-[10px] text-slate-500" dir="ltr">
+                          {fmtSYP(item.originalAmount)}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+};

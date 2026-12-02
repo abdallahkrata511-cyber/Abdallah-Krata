@@ -19,6 +19,7 @@ import {
   Handshake,
   HandCoins,
   UserMinus,
+  Scale,
 } from 'lucide-react';
 import { ActiveTab } from '../../types';
 
@@ -58,6 +59,13 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
 
   // Secondary sections inside "More" modal sheet
   const secondaryTabs = [
+    {
+      id: 'financial_valuation' as ActiveTab,
+      label: 'التقييم المالي الحقيقي للمشروع',
+      subtitle: 'صافي قيمة المشروع وكشف الربح والخسارة التراكمي الشامل',
+      icon: Scale,
+      color: 'bg-[#153243]/10 text-[#153243] dark:bg-amber-500/15 dark:text-[#FFAA47]',
+    },
     {
       id: 'profits' as ActiveTab,
       label: 'قسم الأرباح وتحليل المبيعات',

@@ -146,6 +146,43 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, setting
     window.print();
   };
 
+  const dist = invoice.paymentDistribution;
+  const hasSplitPayment =
+    !!dist &&
+    (dist.allocatedToOldUSD > 0.0001 ||
+      dist.allocatedToOldSYP > 0.5 ||
+      dist.excessCreditAmount > 0.0001 ||
+      (dist.receivedAmount > 0 && dist.receivedCurrency !== invoice.currency));
+
+  const hasCrossCurrencyPayment =
+    !!invoice.paidOriginalCurrency &&
+    invoice.paidOriginalCurrency !== invoice.currency &&
+    (invoice.paidOriginalAmount || 0) > 0;
+
+  const hasDualPrev =
+    invoice.previousCustomerBalanceSYP !== undefined ||
+    invoice.previousCustomerBalanceUSD !== undefined;
+
+  const prevSYP = invoice.previousCustomerBalanceSYP || 0;
+  const prevUSD = invoice.previousCustomerBalanceUSD || 0;
+  const invIsUSD = !!invoice.isFixedUSD || isUSD;
+  const fixedFx = invoice.fixedExchangeRate || invoice.exchangeRate || settings.exchangeRate || 15000;
+  const deltaUSD = invIsUSD
+    ? (invoice.isFixedUSD && invoice.fixedUSDAmount
+        ? Math.max(0, invoice.fixedUSDAmount - ((invoice.paidAmount || 0) / fixedFx))
+        : Math.max(0, (invoice.finalTotal || 0) - (invoice.paidAmount || 0)))
+    : 0;
+  const deltaSYP = !invIsUSD
+    ? Math.max(0, (invoice.finalTotal || 0) - (invoice.paidAmount || 0))
+    : 0;
+  const toOldSYP = dist?.allocatedToOldSYP || 0;
+  const toOldUSD = dist?.allocatedToOldUSD || 0;
+  const totalRemSYP = Math.max(0, Math.round(prevSYP - toOldSYP + deltaSYP));
+  const totalRemUSD = Math.max(0, Number((prevUSD - toOldUSD + deltaUSD).toFixed(4)));
+  const appliedPriorCredit = invoice.creditApplied || invoice.creditUsed || 0;
+  const effectivePayMethodLabel =
+    (invoice.paymentMethod || dist?.paymentMethod) === 'transfer' ? 'حوالة' : 'نقداً';
+
   const handleCopyText = () => {
     let msg = `*${settings.centerName}*\n`;
     msg += `فاتورة رقم: ${invoice.invoiceNumber}\n`;
@@ -161,9 +198,32 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, setting
     if (invoice.discount > 0) {
       msg += `الخصم: ${formatAmount(invoice.discount)} ${currSymbol}\n`;
     }
-    msg += `المدفوع: ${formatAmount(invoice.paidAmount)} ${currSymbol}\n`;
-    msg += `الباقي عليه: ${formatAmount(invoice.remainingDebt)} ${currSymbol}\n`;
-    if (
+    if (hasSplitPayment && dist) {
+      const recSym = dist.receivedCurrency === 'USD' ? '$' : 'ل.س';
+      msg += `المستلم (${effectivePayMethodLabel}): ${formatAmount(dist.receivedAmount)} ${recSym}\n`;
+      msg += `• مخصص للفاتورة الحالية: ${formatAmount(dist.allocatedToCurrentInvoiceInInvoiceCurrency)} ${currSymbol}\n`;
+      if (toOldUSD > 0.0001) msg += `• سداد دين $ سابق: $${formatAmount(toOldUSD)}\n`;
+      if (toOldSYP > 0.5) msg += `• سداد دين ل.س سابق: ${formatAmount(toOldSYP)} ل.س\n`;
+      if (dist.excessCreditAmount > 0.0001) {
+        const excSym = dist.excessCreditCurrency === 'USD' ? '$' : 'ل.س';
+        msg += `• فائض رصيد دائن للعميل: ${formatAmount(dist.excessCreditAmount)} ${excSym}\n`;
+      }
+    } else if (hasCrossCurrencyPayment) {
+      const paidSym = invoice.paidOriginalCurrency === 'USD' ? '$' : 'ل.س';
+      msg += `المدفوع (${effectivePayMethodLabel}): ${formatAmount(invoice.paidOriginalAmount || 0)} ${paidSym} (= ${formatAmount(invoice.paidAmount)} ${currSymbol})\n`;
+    } else {
+      msg += `المدفوع (${effectivePayMethodLabel}): ${formatAmount(invoice.paidAmount)} ${currSymbol}\n`;
+    }
+    if (appliedPriorCredit > 0) {
+      msg += `رصيد دائن مطبق: ${formatAmount(appliedPriorCredit)} ${currSymbol}\n`;
+    }
+    msg += `الباقي من الفاتورة: ${formatAmount(invoice.remainingDebt)} ${currSymbol}\n`;
+    if (hasDualPrev) {
+      if (prevSYP > 0.5) msg += `رصيد سابق (ل.س): ${formatAmount(prevSYP)} ل.س\n`;
+      if (prevUSD > 0.005) msg += `رصيد سابق (USD): $${formatAmount(prevUSD)}\n`;
+      if (totalRemSYP > 0.5) msg += `*إجمالي المتبقي (ل.س):* ${formatAmount(totalRemSYP)} ل.س\n`;
+      if (totalRemUSD > 0.005) msg += `*إجمالي المتبقي (USD):* $${formatAmount(totalRemUSD)}\n`;
+    } else if (
       invoice.previousCustomerBalance !== undefined &&
       invoice.previousCustomerBalance > 0
     ) {
@@ -396,13 +456,30 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, setting
         {/* Totals Section */}
         {/* Strictly compliant with prompt rule #8: No exchange rate printed for fixed USD */}
         <div className="pt-2.5 border-t-2 border-dashed border-slate-400 space-y-1.5 text-xs">
-          {prevBalanceAmount > 0 && (
-            <div className="flex justify-between text-slate-800 font-semibold">
-              <span>رصيد سابق:</span>
-              <span className="font-bold">
-                {formatAmount(prevBalanceAmount)} {currSymbol}
-              </span>
-            </div>
+          {hasDualPrev ? (
+            <>
+              {prevSYP > 0.5 && (
+                <div className="flex justify-between text-slate-800 font-semibold">
+                  <span>رصيد سابق (ل.س):</span>
+                  <span className="font-bold">{formatAmount(prevSYP)} ل.س</span>
+                </div>
+              )}
+              {prevUSD > 0.005 && (
+                <div className="flex justify-between text-slate-800 font-semibold">
+                  <span>رصيد سابق (USD):</span>
+                  <span className="font-bold">${formatAmount(prevUSD)}</span>
+                </div>
+              )}
+            </>
+          ) : (
+            prevBalanceAmount > 0 && (
+              <div className="flex justify-between text-slate-800 font-semibold">
+                <span>رصيد سابق:</span>
+                <span className="font-bold">
+                  {formatAmount(prevBalanceAmount)} {currSymbol}
+                </span>
+              </div>
+            )
           )}
 
           <div className="flex justify-between font-bold text-slate-900">
@@ -422,18 +499,90 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, setting
           )}
 
           <div className="flex justify-between text-slate-800 font-semibold">
-            <span>المدفوع:</span>
-            <span className="font-bold text-black">
-              {formatAmount(paidAmount)} {currSymbol}
+            <span>{hasSplitPayment ? `المستلم (${effectivePayMethodLabel}):` : `المدفوع (${effectivePayMethodLabel}):`}</span>
+            <span className="font-bold text-black text-left">
+              {hasSplitPayment && dist ? (
+                <>
+                  {formatAmount(dist.receivedAmount)}{' '}
+                  {dist.receivedCurrency === 'USD' ? '$' : 'ل.س'}
+                </>
+              ) : hasCrossCurrencyPayment ? (
+                <>
+                  {formatAmount(invoice.paidOriginalAmount || 0)}{' '}
+                  {invoice.paidOriginalCurrency === 'USD' ? '$' : 'ل.س'}
+                  <span className="block text-[10px] text-slate-600 font-normal">
+                    (= {formatAmount(paidAmount)} {currSymbol})
+                  </span>
+                </>
+              ) : (
+                `${formatAmount(paidAmount)} ${currSymbol}`
+              )}
             </span>
           </div>
 
-          <div className="pt-2 border-t-2 border-slate-900 flex justify-between text-sm font-black text-black">
-            <span>الباقي عليه:</span>
-            <span>
-              {formatAmount(remainingDue)} {currSymbol}
-            </span>
-          </div>
+          {hasSplitPayment && dist && (
+            <div className="pr-2 border-r-2 border-slate-300 space-y-0.5 text-[11px] text-slate-700">
+              <div className="flex justify-between">
+                <span>مخصص للفاتورة الحالية:</span>
+                <span className="font-bold">
+                  {formatAmount(dist.allocatedToCurrentInvoiceInInvoiceCurrency)} {currSymbol}
+                </span>
+              </div>
+              {toOldUSD > 0.0001 && (
+                <div className="flex justify-between">
+                  <span>سداد دين سابق ($):</span>
+                  <span className="font-bold">${formatAmount(toOldUSD)}</span>
+                </div>
+              )}
+              {toOldSYP > 0.5 && (
+                <div className="flex justify-between">
+                  <span>سداد دين سابق (ل.س):</span>
+                  <span className="font-bold">{formatAmount(toOldSYP)} ل.س</span>
+                </div>
+              )}
+              {dist.excessCreditAmount > 0.0001 && (
+                <div className="flex justify-between text-slate-800">
+                  <span>فائض محفوظ كرصيد دائن:</span>
+                  <span className="font-bold">
+                    {formatAmount(dist.excessCreditAmount)} {dist.excessCreditCurrency === 'USD' ? '$' : 'ل.س'}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {appliedPriorCredit > 0 && (
+            <div className="flex justify-between text-slate-700 text-[11px]">
+              <span>رصيد دائن مطبق:</span>
+              <span className="font-bold">
+                -{formatAmount(appliedPriorCredit)} {currSymbol}
+              </span>
+            </div>
+          )}
+
+          {hasDualPrev ? (
+            <div className="pt-2 border-t-2 border-slate-900 space-y-1 text-sm font-black text-black">
+              {(totalRemSYP > 0.5 || (!invIsUSD && totalRemUSD <= 0.005)) && (
+                <div className="flex justify-between">
+                  <span>الباقي عليه (ل.س):</span>
+                  <span>{formatAmount(totalRemSYP)} ل.س</span>
+                </div>
+              )}
+              {(totalRemUSD > 0.005 || (invIsUSD && totalRemSYP <= 0.5)) && (
+                <div className="flex justify-between">
+                  <span>الباقي عليه (USD):</span>
+                  <span>${formatAmount(totalRemUSD)}</span>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="pt-2 border-t-2 border-slate-900 flex justify-between text-sm font-black text-black">
+              <span>الباقي عليه:</span>
+              <span>
+                {formatAmount(remainingDue)} {currSymbol}
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Receipt Footer */}

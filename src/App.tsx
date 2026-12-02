@@ -28,6 +28,7 @@ import { UsdExchangeView } from './components/cashbox/UsdExchangeView';
 import { ProfitsView } from './components/profits/ProfitsView';
 import { OtherDebtsView } from './components/debts/OtherDebtsView';
 import { PersonalDebtsView } from './components/debts/PersonalDebtsView';
+import { FinancialValuationView } from './components/valuation/FinancialValuationView';
 import { SettingsModal } from './components/settings/SettingsModal';
 
 export default function App() {
@@ -180,42 +181,72 @@ export default function App() {
     reloadData();
   };
 
-  // Purchase Invoice actions
-  const handleCreatePurchaseInvoice = (
+  // Purchase Invoice actions (verified atomic SQLite persistence)
+  const handleCreatePurchaseInvoice = async (
     inv: Omit<PurchaseInvoice, 'id' | 'createdAt' | 'updatedAt'>
-  ) => {
-    const created = LocalDatabase.createPurchaseInvoice(inv);
-    reloadData();
-    return created;
+  ): Promise<PurchaseInvoice> => {
+    try {
+      const created = await LocalDatabase.createPurchaseInvoiceVerified(inv);
+      reloadData();
+      return created;
+    } catch (err) {
+      reloadData();
+      throw err;
+    }
   };
 
-  const handleUpdatePurchaseInvoice = (inv: PurchaseInvoice) => {
-    LocalDatabase.updatePurchaseInvoice(inv);
-    reloadData();
+  const handleUpdatePurchaseInvoice = async (inv: PurchaseInvoice): Promise<void> => {
+    try {
+      await LocalDatabase.updatePurchaseInvoiceVerified(inv);
+      reloadData();
+    } catch (err) {
+      reloadData();
+      throw err;
+    }
   };
 
-  const handleDeletePurchaseInvoice = (id: string) => {
-    LocalDatabase.deletePurchaseInvoice(id);
-    reloadData();
+  const handleDeletePurchaseInvoice = async (id: string): Promise<void> => {
+    try {
+      await LocalDatabase.deletePurchaseInvoiceVerified(id);
+      reloadData();
+    } catch (err) {
+      reloadData();
+      throw err;
+    }
   };
 
-  // Invoice actions
-  const handleCreateInvoice = (
+  // Invoice actions (verified atomic SQLite persistence)
+  const handleCreateInvoice = async (
     inv: Omit<Invoice, 'id' | 'createdAt' | 'updatedAt'>
-  ) => {
-    const created = LocalDatabase.createInvoice(inv);
-    reloadData();
-    return created;
+  ): Promise<Invoice> => {
+    try {
+      const created = await LocalDatabase.createInvoiceVerified(inv);
+      reloadData();
+      return created;
+    } catch (err) {
+      reloadData();
+      throw err;
+    }
   };
 
-  const handleUpdateInvoice = (inv: Invoice) => {
-    LocalDatabase.updateInvoice(inv);
-    reloadData();
+  const handleUpdateInvoice = async (inv: Invoice): Promise<void> => {
+    try {
+      await LocalDatabase.updateInvoiceVerified(inv);
+      reloadData();
+    } catch (err) {
+      reloadData();
+      throw err;
+    }
   };
 
-  const handleDeleteInvoice = (invoiceId: string) => {
-    LocalDatabase.deleteInvoice(invoiceId);
-    reloadData();
+  const handleDeleteInvoice = async (invoiceId: string): Promise<void> => {
+    try {
+      await LocalDatabase.deleteInvoiceVerified(invoiceId);
+      reloadData();
+    } catch (err) {
+      reloadData();
+      throw err;
+    }
   };
 
   // Customer actions
@@ -253,30 +284,50 @@ export default function App() {
     return LocalDatabase.getCustomerBalance(customerId);
   };
 
-  // Supplier actions
-  const handleAddSupplier = (s: Omit<Supplier, 'id' | 'createdAt'>) => {
-    LocalDatabase.addSupplier(s);
-    reloadData();
+  // Supplier actions (verified atomic SQLite persistence)
+  const handleAddSupplier = async (s: Omit<Supplier, 'id' | 'createdAt'>): Promise<void> => {
+    try {
+      await LocalDatabase.addSupplierVerified(s);
+      reloadData();
+    } catch (err) {
+      reloadData();
+      throw err;
+    }
   };
 
-  const handleUpdateSupplier = (s: Supplier) => {
-    LocalDatabase.updateSupplier(s);
-    reloadData();
+  const handleUpdateSupplier = async (s: Supplier): Promise<void> => {
+    try {
+      await LocalDatabase.updateSupplierVerified(s);
+      reloadData();
+    } catch (err) {
+      reloadData();
+      throw err;
+    }
   };
 
-  const handleDeleteSupplier = (supplierId: string) => {
-    LocalDatabase.deleteSupplier(supplierId);
-    reloadData();
+  const handleDeleteSupplier = async (supplierId: string): Promise<void> => {
+    try {
+      await LocalDatabase.deleteSupplierVerified(supplierId);
+      reloadData();
+    } catch (err) {
+      reloadData();
+      throw err;
+    }
   };
 
-  const handleAddSupplierTransaction = (
+  const handleAddSupplierTransaction = async (
     tx: Omit<SupplierTransaction, 'id' | 'createdAt'>
-  ) => {
-    LocalDatabase.addSupplierTransaction(tx);
-    reloadData();
+  ): Promise<void> => {
+    try {
+      await LocalDatabase.addSupplierTransactionVerified(tx);
+      reloadData();
+    } catch (err) {
+      reloadData();
+      throw err;
+    }
   };
 
-  const handleAddSupplierDualPayment = (params: {
+  const handleAddSupplierDualPayment = async (params: {
     supplierId: string;
     supplierName: string;
     amountSYP: number;
@@ -285,12 +336,17 @@ export default function App() {
     paymentMethod?: string;
     exchangeRate?: number;
     notes?: string;
-  }) => {
-    LocalDatabase.addSupplierDualPayment(params);
-    reloadData();
+  }): Promise<void> => {
+    try {
+      await LocalDatabase.addSupplierDualPaymentVerified(params);
+      reloadData();
+    } catch (err) {
+      reloadData();
+      throw err;
+    }
   };
 
-  const handleAddSupplierCurrencySettlement = (params: {
+  const handleAddSupplierCurrencySettlement = async (params: {
     supplierId: string;
     supplierName: string;
     fromCurrency: 'SYP' | 'USD';
@@ -298,24 +354,44 @@ export default function App() {
     exchangeRate: number;
     date?: string;
     notes?: string;
-  }) => {
-    LocalDatabase.addSupplierCurrencySettlement(params);
-    reloadData();
+  }): Promise<void> => {
+    try {
+      await LocalDatabase.addSupplierCurrencySettlementVerified(params);
+      reloadData();
+    } catch (err) {
+      reloadData();
+      throw err;
+    }
   };
 
-  const handleDeleteSupplierTransaction = (txId: string) => {
-    LocalDatabase.deleteSupplierTransaction(txId);
-    reloadData();
+  const handleDeleteSupplierTransaction = async (txId: string): Promise<void> => {
+    try {
+      await LocalDatabase.deleteSupplierTransactionsByIdsVerified([txId]);
+      reloadData();
+    } catch (err) {
+      reloadData();
+      throw err;
+    }
   };
 
-  const handleDeleteSupplierTransactions = (txIds: string[]) => {
-    LocalDatabase.deleteSupplierTransactionsByIds(txIds);
-    reloadData();
+  const handleDeleteSupplierTransactions = async (txIds: string[]): Promise<void> => {
+    try {
+      await LocalDatabase.deleteSupplierTransactionsByIdsVerified(txIds);
+      reloadData();
+    } catch (err) {
+      reloadData();
+      throw err;
+    }
   };
 
-  const handleUpdateSupplierTransaction = (tx: SupplierTransaction) => {
-    LocalDatabase.updateSupplierTransaction(tx);
-    reloadData();
+  const handleUpdateSupplierTransaction = async (tx: SupplierTransaction): Promise<void> => {
+    try {
+      await LocalDatabase.updateSupplierTransactionVerified(tx);
+      reloadData();
+    } catch (err) {
+      reloadData();
+      throw err;
+    }
   };
 
   const getSupplierBalance = (supplierId: string) => {
@@ -325,6 +401,11 @@ export default function App() {
   // Expense actions
   const handleAddExpense = (e: Omit<Expense, 'id' | 'createdAt'>) => {
     LocalDatabase.addExpense(e);
+    reloadData();
+  };
+
+  const handleSettleExpense = (expenseId: string) => {
+    LocalDatabase.settleAccruedExpense(expenseId);
     reloadData();
   };
 
@@ -501,11 +582,20 @@ export default function App() {
               />
             )}
 
+            {currentTab === 'financial_valuation' && (
+              <FinancialValuationView
+                settings={settings}
+                onRefreshData={reloadData}
+                onNavigate={handleNavigate}
+              />
+            )}
+
             {currentTab === 'expenses' && (
               <ExpensesView
                 expenses={expenses}
                 settings={settings}
                 onAddExpense={handleAddExpense}
+                onSettleExpense={handleSettleExpense}
                 onDeleteExpense={handleDeleteExpense}
                 isAddModalOpenInitially={quickActionModal === 'add-expense'}
                 onCloseInitialModal={() => setQuickActionModal(null)}

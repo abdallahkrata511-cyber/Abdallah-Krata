@@ -24,6 +24,7 @@ import {
   Customer,
   AppSettings,
   Currency,
+  SalesPaymentAllocationMode,
 } from '../../types';
 import { CurrencyBadge } from '../common/CurrencyBadge';
 import { NumberInput } from '../common/NumberInput';
@@ -36,15 +37,16 @@ import { ThermalReceipt } from './ThermalReceipt';
 import { formatInvoiceItemPrice } from '../../utils/pricing';
 import { shareInvoicePdf } from '../../services/pdfExport';
 import { LocalDatabase } from '../../services/db';
+import { computeSalesInvoicePaymentSplit } from '../../services/salesPaymentHelpers';
 
 interface SalesViewProps {
   invoices: Invoice[];
   products: Product[];
   customers: Customer[];
   settings: AppSettings;
-  onCreateInvoice: (invoice: Omit<Invoice, 'id' | 'createdAt' | 'updatedAt'>) => Invoice;
-  onUpdateInvoice: (invoice: Invoice) => void;
-  onDeleteInvoice: (invoiceId: string) => void;
+  onCreateInvoice: (invoice: Omit<Invoice, 'id' | 'createdAt' | 'updatedAt'>) => Promise<Invoice> | Invoice;
+  onUpdateInvoice: (invoice: Invoice) => Promise<void> | void;
+  onDeleteInvoice: (invoiceId: string) => Promise<void> | void;
   isCreateModalOpenInitially?: boolean;
   onCloseInitialModal?: () => void;
   initialSelectedInvoice?: Invoice | null;
@@ -69,18 +71,28 @@ export const SalesView: React.FC<SalesViewProps> = ({
     initialSelectedInvoice
   );
   const [deleteInvoiceTarget, setDeleteInvoiceTarget] = useState<Invoice | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
 
   // Form State for creating/editing invoice
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>(
     customers[0]?.id || ''
   );
   const [formError, setFormError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [invoiceCurrency, setInvoiceCurrency] = useState<Currency>(settings.baseCurrency);
   const [isFixedUSD, setIsFixedUSD] = useState<boolean>(false);
   const [fixedExchangeRate, setFixedExchangeRate] = useState<number>(settings.exchangeRate || 15000);
   const [items, setItems] = useState<InvoiceItem[]>([]);
   const [discount, setDiscount] = useState<number>(0);
   const [paidAmount, setPaidAmount] = useState<number>(0);
+  const [paymentCurrency, setPaymentCurrency] = useState<Currency>(settings.baseCurrency);
+  const [paymentOriginalAmount, setPaymentOriginalAmount] = useState<number>(0);
+  const [paymentExchangeRate, setPaymentExchangeRate] = useState<number>(settings.exchangeRate || 15000);
+  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'transfer'>('cash');
+  const [allocationMode, setAllocationMode] = useState<SalesPaymentAllocationMode>('current_invoice');
+  const [customToOldUSD, setCustomToOldUSD] = useState<number>(0);
+  const [customToOldSYP, setCustomToOldSYP] = useState<number>(0);
+  const [customToCurrent, setCustomToCurrent] = useState<number>(0);
   const [notes, setNotes] = useState<string>('');
 
   // Item selector state
@@ -96,6 +108,36 @@ export const SalesView: React.FC<SalesViewProps> = ({
 
   const rate = settings.exchangeRate || 15000;
 
+  const formatMoney = (val: number, curr: Currency) => {
+    if (curr === 'USD') {
+      const rounded = Math.round(val * 100) / 100;
+      return rounded === Math.round(rounded)
+        ? rounded.toLocaleString('en-US')
+        : rounded.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    return Math.round(val).toLocaleString('en-US');
+  };
+
+  const formatDualDebtSummary = (custId: string): string | undefined => {
+    const dual = LocalDatabase.getCustomerDualBalance(custId);
+    const parts: string[] = [];
+    if (dual.syp > 0.5) parts.push(`${Math.round(dual.syp).toLocaleString('en-US')} ل.س`);
+    if (dual.usd > 0.005) parts.push(`$${formatMoney(dual.usd, 'USD')}`);
+    if (parts.length > 0) return `دين: ${parts.join(' • ')}`;
+    const creditParts: string[] = [];
+    if (dual.creditSYP > 0.5) creditParts.push(`${Math.round(dual.creditSYP).toLocaleString('en-US')} ل.س`);
+    if (dual.creditUSD > 0.005) creditParts.push(`$${formatMoney(dual.creditUSD, 'USD')}`);
+    if (creditParts.length > 0) return `رصيد دائن: ${creditParts.join(' • ')}`;
+    return undefined;
+  };
+
+  const getCustomerPrevDualBalance = (custId: string) => {
+    return LocalDatabase.getCustomerBalanceExcludingInvoice(
+      custId,
+      editingInvoice?.customerId === custId ? editingInvoice.id : undefined
+    );
+  };
+
   const handleOpenCreate = () => {
     setEditingInvoice(null);
     setFormError(null);
@@ -106,6 +148,14 @@ export const SalesView: React.FC<SalesViewProps> = ({
     setItems([]);
     setDiscount(0);
     setPaidAmount(0);
+    setPaymentCurrency(settings.baseCurrency);
+    setPaymentOriginalAmount(0);
+    setPaymentExchangeRate(settings.exchangeRate || 15000);
+    setPaymentMethod('cash');
+    setAllocationMode('current_invoice');
+    setCustomToOldUSD(0);
+    setCustomToOldSYP(0);
+    setCustomToCurrent(0);
     setNotes('');
     setSelectedProductId('');
     setItemCartons(1);
@@ -123,7 +173,42 @@ export const SalesView: React.FC<SalesViewProps> = ({
     setFixedExchangeRate(inv.fixedExchangeRate || settings.exchangeRate || 15000);
     setItems([...inv.items]);
     setDiscount(inv.discount);
-    setPaidAmount(inv.paidAmount);
+
+    const dist = inv.paymentDistribution;
+    if (dist) {
+      setPaymentMethod(inv.paymentMethod || dist.paymentMethod || 'cash');
+      setAllocationMode(dist.mode || 'current_invoice');
+      setPaymentCurrency(dist.receivedCurrency || inv.paidOriginalCurrency || inv.currency);
+      setPaymentOriginalAmount(dist.receivedAmount ?? inv.paidOriginalAmount ?? inv.paidAmount ?? 0);
+      setPaymentExchangeRate(
+        dist.paymentExchangeRate || inv.paymentExchangeRate || inv.exchangeRate || settings.exchangeRate || 15000
+      );
+      setPaidAmount(dist.allocatedToCurrentInvoiceInInvoiceCurrency || 0);
+      setCustomToOldUSD(dist.allocatedToOldUSD || 0);
+      setCustomToOldSYP(dist.allocatedToOldSYP || 0);
+      const invFx = inv.fixedExchangeRate || inv.exchangeRate || settings.exchangeRate || 15000;
+      const effCurrVal = inv.isFixedUSD
+        ? Number(((dist.allocatedToCurrentInvoiceInInvoiceCurrency || 0) / (invFx || 1)).toFixed(4))
+        : (dist.allocatedToCurrentInvoiceInInvoiceCurrency || 0);
+      setCustomToCurrent(effCurrVal);
+    } else {
+      const origCurr = inv.paidOriginalCurrency || inv.currency;
+      const priorCredit = inv.creditUsed || inv.creditApplied || 0;
+      const cashPaidOnly = Math.max(0, (inv.paidAmount || 0) - priorCredit);
+      setPaymentMethod(inv.paymentMethod || 'cash');
+      setAllocationMode('current_invoice');
+      setPaymentCurrency(origCurr);
+      setPaymentOriginalAmount(
+        origCurr !== inv.currency && inv.paidOriginalAmount !== undefined
+          ? inv.paidOriginalAmount
+          : cashPaidOnly
+      );
+      setPaymentExchangeRate(inv.paymentExchangeRate || inv.exchangeRate || settings.exchangeRate || 15000);
+      setPaidAmount(cashPaidOnly);
+      setCustomToOldUSD(0);
+      setCustomToOldSYP(0);
+      setCustomToCurrent(0);
+    }
     setNotes(inv.notes || '');
     setIsCreateModalOpen(true);
   };
@@ -151,9 +236,11 @@ export const SalesView: React.FC<SalesViewProps> = ({
         // Fallback: cost in invoice currency
         const costSYP =
           prod.costCurrency === 'USD' ? prod.purchaseCost * rate : prod.purchaseCost;
+        const costUSD =
+          prod.costCurrency === 'USD' ? prod.purchaseCost : (rate > 0 ? prod.purchaseCost / rate : 0);
         const price =
-          invoiceCurrency === 'USD' ? prod.purchaseCost : costSYP;
-        setItemUnitPrice(Math.round(price));
+          invoiceCurrency === 'USD' ? Math.round(costUSD * 100) / 100 : Math.round(costSYP);
+        setItemUnitPrice(price);
       }
     }
   };
@@ -197,7 +284,11 @@ export const SalesView: React.FC<SalesViewProps> = ({
     // Line total: cartons * price + (pieces * price / ppc)
     const cartonPartTotal = itemCartons * itemUnitPrice;
     const piecePartTotal = (itemPieces * itemUnitPrice) / ppc;
-    const lineTotal = Math.round(cartonPartTotal + piecePartTotal);
+    const rawLineTotal = cartonPartTotal + piecePartTotal;
+    const lineTotal =
+      invoiceCurrency === 'USD'
+        ? Math.round(rawLineTotal * 100) / 100
+        : Math.round(rawLineTotal);
 
     // Record historical purchase cost at time of sale (Requirement 3)
     const costPerCarton = prod.purchaseCost;
@@ -233,13 +324,9 @@ export const SalesView: React.FC<SalesViewProps> = ({
       profitAtSale,
     };
 
-    // Unshift to put latest added at top!
+    // Unshift to put latest added at top! (Paid amount stays 0 unless explicitly entered by user)
     const newItems = [newItem, ...items];
     setItems(newItems);
-
-    // Auto update paidAmount if previous was matching total
-    const currentSubtotal = newItems.reduce((acc, curr) => acc + curr.itemTotal, 0);
-    setPaidAmount(Math.max(0, currentSubtotal - discount));
 
     // Reset picker
     setSelectedProductId('');
@@ -255,16 +342,14 @@ export const SalesView: React.FC<SalesViewProps> = ({
 
   // Calculations
   const subtotal = useMemo(() => {
-    return items.reduce((acc, curr) => acc + curr.itemTotal, 0);
-  }, [items]);
+    const raw = items.reduce((acc, curr) => acc + curr.itemTotal, 0);
+    return invoiceCurrency === 'USD' ? Math.round(raw * 100) / 100 : Math.round(raw);
+  }, [items, invoiceCurrency]);
 
   const finalTotal = useMemo(() => {
-    return Math.max(0, subtotal - discount);
-  }, [subtotal, discount]);
-
-  const remainingDebt = useMemo(() => {
-    return Math.max(0, finalTotal - paidAmount);
-  }, [finalTotal, paidAmount]);
+    const raw = Math.max(0, subtotal - discount);
+    return invoiceCurrency === 'USD' ? Math.round(raw * 100) / 100 : Math.round(raw);
+  }, [subtotal, discount, invoiceCurrency]);
 
   const fixedUSDAmount = useMemo(() => {
     if (invoiceCurrency === 'USD') return finalTotal;
@@ -272,9 +357,57 @@ export const SalesView: React.FC<SalesViewProps> = ({
     return currRate > 0 ? Number((finalTotal / currRate).toFixed(2)) : 0;
   }, [invoiceCurrency, finalTotal, fixedExchangeRate, rate]);
 
+  const selectedCustPrevDual = useMemo(() => {
+    if (!selectedCustomerId) return { syp: 0, usd: 0, creditSYP: 0, creditUSD: 0 };
+    return getCustomerPrevDualBalance(selectedCustomerId);
+  }, [selectedCustomerId, editingInvoice, invoices, isCreateModalOpen]);
+
+  const splitResult = useMemo(() => {
+    return computeSalesInvoicePaymentSplit({
+      invoiceCurrency,
+      isFixedUSD,
+      fixedExchangeRate,
+      fixedUSDAmount: isFixedUSD ? fixedUSDAmount : undefined,
+      invoiceFinalTotal: finalTotal,
+      previousDebtSYP: selectedCustPrevDual.syp,
+      previousDebtUSD: selectedCustPrevDual.usd,
+      availableCreditSYP: selectedCustPrevDual.creditSYP,
+      availableCreditUSD: selectedCustPrevDual.creditUSD,
+      receivedAmount: paymentOriginalAmount,
+      receivedCurrency: paymentCurrency,
+      paymentExchangeRate: paymentExchangeRate || rate,
+      paymentMethod,
+      mode: allocationMode,
+      customToOldUSD,
+      customToOldSYP,
+      customToCurrentInEffectiveCurrency: customToCurrent,
+    });
+  }, [
+    invoiceCurrency,
+    isFixedUSD,
+    fixedExchangeRate,
+    fixedUSDAmount,
+    finalTotal,
+    selectedCustPrevDual,
+    paymentOriginalAmount,
+    paymentCurrency,
+    paymentExchangeRate,
+    rate,
+    paymentMethod,
+    allocationMode,
+    customToOldUSD,
+    customToOldSYP,
+    customToCurrent,
+  ]);
+
+  const effectivePaidInInvoiceCurrency = splitResult.allocatedToCurrentInInvoiceCurrency;
+  const remainingDebt = splitResult.remainingCurrentInvoiceInInvoiceCurrency;
+
   // Submit invoice
-  const handleSaveInvoice = (e: React.FormEvent) => {
+  const handleSaveInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
+
     if (items.length === 0) {
       setFormError('يرجى إضافة صنف واحد على الأقل إلى الفاتورة');
       return;
@@ -285,12 +418,18 @@ export const SalesView: React.FC<SalesViewProps> = ({
       setFormError('يرجى اختيار العميل');
       return;
     }
-    setFormError(null);
 
-    const customerCurrentDebt = LocalDatabase.getCustomerBalance(customer.id);
-    const prevBalance = editingInvoice
-      ? customerCurrentDebt - editingInvoice.remainingDebt
-      : customerCurrentDebt;
+    if (!splitResult.isValid) {
+      setFormError(splitResult.errors[0] || 'يرجى التحقق من صحة توزيع الدفعة المستلمة.');
+      return;
+    }
+
+    setFormError(null);
+    setIsSubmitting(true);
+
+    const prevDual = selectedCustPrevDual;
+    const prevBalanceForInvoiceLedger =
+      isFixedUSD || invoiceCurrency === 'USD' ? prevDual.usd : prevDual.syp;
 
     // Calculate invoice profit metrics
     const totalInvoiceCost = items.reduce((sum, it) => sum + (it.totalCostAtSale || 0), 0);
@@ -298,6 +437,14 @@ export const SalesView: React.FC<SalesViewProps> = ({
     const profitMarginPercent = totalInvoiceCost > 0 ? (expectedProfit / totalInvoiceCost) * 100 : 0;
     const fixedUSDCost = isFixedUSD ? (totalInvoiceCost / (fixedExchangeRate || rate)) : undefined;
     const fixedUSDProfit = isFixedUSD ? (expectedProfit / (fixedExchangeRate || rate)) : undefined;
+
+    const paidOrigAmt = splitResult.receivedAmount;
+    const paidFxRate =
+      paymentCurrency !== invoiceCurrency ||
+      splitResult.allocatedToOldUSD > 0 ||
+      splitResult.allocatedToOldSYP > 0
+        ? splitResult.paymentExchangeRate
+        : undefined;
 
     try {
       if (editingInvoice) {
@@ -311,9 +458,18 @@ export const SalesView: React.FC<SalesViewProps> = ({
           subtotal,
           discount,
           finalTotal,
-          paidAmount,
-          remainingDebt,
-          previousCustomerBalance: prevBalance,
+          paidAmount: splitResult.allocatedToCurrentInInvoiceCurrency,
+          paidOriginalAmount: paidOrigAmt,
+          paidOriginalCurrency: paymentCurrency,
+          paymentExchangeRate: paidFxRate,
+          paymentMethod: splitResult.paymentMethod,
+          paymentDistribution: splitResult.distribution,
+          remainingDebt: splitResult.remainingCurrentInvoiceInInvoiceCurrency,
+          creditUsed: 0,
+          creditApplied: 0,
+          previousCustomerBalance: prevBalanceForInvoiceLedger,
+          previousCustomerBalanceSYP: prevDual.syp,
+          previousCustomerBalanceUSD: prevDual.usd,
           totalCost: totalInvoiceCost,
           expectedProfit,
           profitMarginPercent,
@@ -325,12 +481,13 @@ export const SalesView: React.FC<SalesViewProps> = ({
           notes: notes.trim(),
           updatedAt: new Date().toISOString(),
         };
-        onUpdateInvoice(updated);
+        await onUpdateInvoice(updated);
+        const persisted = LocalDatabase.getInvoices().find((i) => i.id === updated.id) || updated;
         setIsCreateModalOpen(false);
-        setViewingReceiptInvoice(updated);
+        setViewingReceiptInvoice(persisted);
       } else {
-        const invoiceNumber = `INV-${Math.floor(1000 + Math.random() * 9000)}`;
-        const created = onCreateInvoice({
+        const invoiceNumber = LocalDatabase.getNextInvoiceNumber();
+        const created = await onCreateInvoice({
           invoiceNumber,
           customerId: customer.id,
           customerName: customer.name,
@@ -341,9 +498,16 @@ export const SalesView: React.FC<SalesViewProps> = ({
           subtotal,
           discount,
           finalTotal,
-          paidAmount,
-          remainingDebt,
-          previousCustomerBalance: prevBalance,
+          paidAmount: splitResult.allocatedToCurrentInInvoiceCurrency,
+          paidOriginalAmount: paidOrigAmt,
+          paidOriginalCurrency: paymentCurrency,
+          paymentExchangeRate: paidFxRate,
+          paymentMethod: splitResult.paymentMethod,
+          paymentDistribution: splitResult.distribution,
+          remainingDebt: splitResult.remainingCurrentInvoiceInInvoiceCurrency,
+          previousCustomerBalance: prevBalanceForInvoiceLedger,
+          previousCustomerBalanceSYP: prevDual.syp,
+          previousCustomerBalanceUSD: prevDual.usd,
           totalCost: totalInvoiceCost,
           expectedProfit,
           profitMarginPercent,
@@ -361,6 +525,8 @@ export const SalesView: React.FC<SalesViewProps> = ({
       if (onCloseInitialModal) onCloseInitialModal();
     } catch (err: any) {
       setFormError(err?.message || 'حدث خطأ أثناء حفظ الفاتورة');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -389,6 +555,19 @@ export const SalesView: React.FC<SalesViewProps> = ({
           onClick: handleOpenCreate,
         }}
       />
+
+      {listError && (
+        <div className="p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 rounded-xl text-xs font-bold flex items-center justify-between gap-2">
+          <span>⚠️ {listError}</span>
+          <button
+            type="button"
+            onClick={() => setListError(null)}
+            className="text-xs font-black px-2 py-0.5 rounded bg-red-100 dark:bg-red-900/50"
+          >
+            إغلاق
+          </button>
+        </div>
+      )}
 
       {/* Search Bar */}
       <div className="relative">
@@ -562,29 +741,44 @@ export const SalesView: React.FC<SalesViewProps> = ({
                   undefined
                 }
                 selectedBadge={
-                  selectedCustomerId &&
-                  LocalDatabase.getCustomerBalance(selectedCustomerId) > 0
-                    ? `دين: ${LocalDatabase.getCustomerBalance(selectedCustomerId).toLocaleString('en-US')}`
-                    : undefined
+                  selectedCustomerId ? formatDualDebtSummary(selectedCustomerId) : undefined
                 }
                 onClick={() => setIsCustomerPickerOpen(true)}
               />
 
-              {/* Customer Previous Balance Display */}
+              {/* Customer Previous Balance Display (Dual Independent Ledgers) */}
               {selectedCustomerId && (() => {
                 const cust = customers.find((c) => c.id === selectedCustomerId);
                 if (!cust) return null;
-                const curDebt = LocalDatabase.getCustomerBalance(cust.id);
-                const prevDebt = editingInvoice ? curDebt - (editingInvoice.finalTotal - editingInvoice.paidAmount) : curDebt;
+                const prevDual = getCustomerPrevDualBalance(cust.id);
+                const hasDualDebt = prevDual.syp > 0.5 || prevDual.usd > 0.005;
+                const hasCredit = prevDual.creditSYP > 0.5 || prevDual.creditUSD > 0.005;
                 return (
-                  <div className="mt-2 p-2.5 rounded-xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 flex items-center justify-between text-xs">
+                  <div className="mt-2 p-2.5 rounded-xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-1.5 text-amber-900 dark:text-amber-300 font-bold">
                       <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                      <span>الدين السابق للعميل:</span>
+                      <span>الرصيد السابق للعميل:</span>
                     </div>
-                    <div className="font-mono font-black text-amber-950 dark:text-amber-200">
-                      {prevDebt.toLocaleString('en-US')} {cust.currency || 'SYP'}
-                      {prevDebt > 0 && <span className="text-[10px] mr-1 text-red-600 dark:text-red-400 font-normal">(مطلوب منه)</span>}
+                    <div className="font-mono font-black text-amber-950 dark:text-amber-200 flex flex-wrap items-center gap-2">
+                      {!hasDualDebt && !hasCredit && (
+                        <span className="text-emerald-700 dark:text-emerald-400">خالص (0)</span>
+                      )}
+                      {prevDual.syp > 0.5 && (
+                        <span>{Math.round(prevDual.syp).toLocaleString('en-US')} ل.س</span>
+                      )}
+                      {prevDual.usd > 0.005 && (
+                        <span>${formatMoney(prevDual.usd, 'USD')}</span>
+                      )}
+                      {prevDual.creditSYP > 0.5 && (
+                        <span className="text-emerald-700 dark:text-emerald-400 text-[11px]">
+                          (دائن: {Math.round(prevDual.creditSYP).toLocaleString('en-US')} ل.س)
+                        </span>
+                      )}
+                      {prevDual.creditUSD > 0.005 && (
+                        <span className="text-emerald-700 dark:text-emerald-400 text-[11px]">
+                          (دائن: ${formatMoney(prevDual.creditUSD, 'USD')})
+                        </span>
+                      )}
                     </div>
                   </div>
                 );
@@ -598,7 +792,11 @@ export const SalesView: React.FC<SalesViewProps> = ({
               <div className="flex h-11 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700">
                 <button
                   type="button"
-                  onClick={() => setInvoiceCurrency('SYP')}
+                  onClick={() => {
+                    setInvoiceCurrency('SYP');
+                    setPaymentCurrency('SYP');
+                    setCustomToCurrent(0);
+                  }}
                   className={`flex-1 rounded-lg text-xs font-bold transition ${
                     invoiceCurrency === 'SYP'
                       ? 'bg-blue-600 text-white shadow-xs'
@@ -609,7 +807,12 @@ export const SalesView: React.FC<SalesViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setInvoiceCurrency('USD')}
+                  onClick={() => {
+                    setInvoiceCurrency('USD');
+                    setPaymentCurrency('USD');
+                    setIsFixedUSD(false);
+                    setCustomToCurrent(0);
+                  }}
                   className={`flex-1 rounded-lg text-xs font-bold transition ${
                     invoiceCurrency === 'USD'
                       ? 'bg-emerald-600 text-white shadow-xs'
@@ -638,12 +841,14 @@ export const SalesView: React.FC<SalesViewProps> = ({
                 {isFixedUSD && (
                   <div className="flex items-center gap-1.5 text-xs font-bold">
                     <span className="text-slate-500 text-[11px]">سعر التثبيت:</span>
-                    <input
-                      type="number"
-                      value={fixedExchangeRate}
-                      onChange={(e) => setFixedExchangeRate(Number(e.target.value) || rate)}
-                      className="w-24 h-8 px-2 bg-white dark:bg-slate-800 border border-amber-300 rounded-lg text-center font-mono text-xs font-bold"
-                    />
+                    <div className="w-28">
+                      <NumberInput
+                        value={fixedExchangeRate}
+                        onChange={(v) => setFixedExchangeRate(v > 0 ? v : rate)}
+                        min={1}
+                        step={500}
+                      />
+                    </div>
                     <span className="text-slate-500 text-[11px]">ل.س</span>
                   </div>
                 )}
@@ -939,10 +1144,10 @@ export const SalesView: React.FC<SalesViewProps> = ({
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="text-xs font-bold text-slate-600 dark:text-slate-400 block mb-1">
-                  الخصم (إن وُجد)
+                  الخصم ({invoiceCurrency})
                 </label>
                 <NumberInput
                   value={discount}
@@ -953,41 +1158,412 @@ export const SalesView: React.FC<SalesViewProps> = ({
               </div>
 
               <div>
-                <label className="text-xs font-bold text-slate-600 dark:text-slate-400 block mb-1">
-                  المبلغ المدفوع نقداً
-                </label>
+                <div className="flex items-center justify-between mb-1 gap-2">
+                  <label className="text-xs font-bold text-slate-600 dark:text-slate-400">
+                    المبلغ المستلم فعلياً ({paymentCurrency === 'USD' ? '$' : 'ل.س'})
+                  </label>
+                  <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-0.5 bg-slate-200/80 dark:bg-slate-800 p-0.5 rounded-lg text-[10px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMethod('cash')}
+                        className={`px-2 py-0.5 rounded ${
+                          paymentMethod === 'cash'
+                            ? 'bg-slate-800 dark:bg-slate-600 text-white'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        نقداً
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMethod('transfer')}
+                        className={`px-2 py-0.5 rounded ${
+                          paymentMethod === 'transfer'
+                            ? 'bg-slate-800 dark:bg-slate-600 text-white'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        حوالة
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-0.5 bg-slate-200/80 dark:bg-slate-800 p-0.5 rounded-lg text-[10px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setPaymentCurrency('SYP')}
+                        className={`px-2 py-0.5 rounded ${
+                          paymentCurrency === 'SYP'
+                            ? 'bg-blue-600 text-white'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        ل.س
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPaymentCurrency('USD')}
+                        className={`px-2 py-0.5 rounded ${
+                          paymentCurrency === 'USD'
+                            ? 'bg-emerald-600 text-white'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        $
+                      </button>
+                    </div>
+                  </div>
+                </div>
                 <NumberInput
-                  value={paidAmount}
-                  onChange={(v) => setPaidAmount(Math.max(0, v))}
+                  value={paymentOriginalAmount}
+                  onChange={(v) => {
+                    const clean = Math.max(0, v);
+                    setPaymentOriginalAmount(clean);
+                    setPaidAmount(clean);
+                  }}
                   min={0}
-                  step={invoiceCurrency === 'USD' ? 1 : 5000}
+                  step={paymentCurrency === 'USD' ? 1 : 5000}
                 />
               </div>
             </div>
 
+            {(paymentCurrency !== invoiceCurrency ||
+              (isFixedUSD && paymentCurrency === 'SYP') ||
+              (paymentOriginalAmount > 0 &&
+                ((paymentCurrency === 'USD' && selectedCustPrevDual.syp > 0.5) ||
+                  (paymentCurrency === 'SYP' && selectedCustPrevDual.usd > 0.005)))) && (
+              <div className="p-2.5 bg-indigo-50/80 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/60 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="font-bold text-indigo-900 dark:text-indigo-200">سعر الصرف للدفعة:</span>
+                  <div className="w-28">
+                    <NumberInput
+                      value={paymentExchangeRate}
+                      onChange={(v) => setPaymentExchangeRate(v > 0 ? v : rate)}
+                      min={1}
+                      step={500}
+                    />
+                  </div>
+                  <span className="text-[11px] text-slate-500">ل.س/$</span>
+                </div>
+                <div className="font-mono font-bold text-indigo-800 dark:text-indigo-300">
+                  المخصص للفاتورة: {formatMoney(splitResult.allocatedToCurrentInInvoiceCurrency, invoiceCurrency)} {invoiceCurrency}
+                </div>
+              </div>
+            )}
+
             {/* Quick payment helper buttons */}
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setPaidAmount(finalTotal)}
-                className="px-2.5 py-1 text-[11px] font-bold bg-emerald-100 text-emerald-800 rounded hover:bg-emerald-200 transition"
-              >
-                دفع كامل (خالص)
-              </button>
-              <button
-                type="button"
-                onClick={() => setPaidAmount(0)}
-                className="px-2.5 py-1 text-[11px] font-bold bg-red-100 text-red-800 rounded hover:bg-red-200 transition"
-              >
-                دين كامل (0)
-              </button>
-            </div>
+            {(() => {
+              const fx = paymentExchangeRate || rate || 15000;
+              const toPayCurr = (amt: number, fromCurr: Currency) => {
+                if (amt <= 0) return 0;
+                if (fromCurr === paymentCurrency) return amt;
+                if (paymentCurrency === 'USD' && fromCurr === 'SYP') return amt / fx;
+                return amt * fx;
+              };
+              const fmtPayAmt = (amt: number) =>
+                paymentCurrency === 'USD' ? Math.round(amt * 100) / 100 : Math.round(amt);
+
+              const invEffTotal = splitResult.invoiceEffectiveTotal;
+              const invEffCurr = splitResult.invoiceEffectiveCurrency;
+              const hasOldDebt = selectedCustPrevDual.syp > 0.5 || selectedCustPrevDual.usd > 0.005;
+
+              const invoiceOnlyInPay = fmtPayAmt(toPayCurr(invEffTotal, invEffCurr));
+              const totalAccountInPay = fmtPayAmt(
+                toPayCurr(selectedCustPrevDual.usd, 'USD') +
+                  toPayCurr(selectedCustPrevDual.syp, 'SYP') +
+                  toPayCurr(invEffTotal, invEffCurr)
+              );
+
+              return (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAllocationMode('current_invoice');
+                      setPaymentOriginalAmount(invoiceOnlyInPay);
+                      setPaidAmount(invoiceOnlyInPay);
+                    }}
+                    className="px-2.5 py-1 text-[11px] font-bold bg-emerald-100 text-emerald-800 rounded hover:bg-emerald-200 transition cursor-pointer"
+                  >
+                    دفع الفاتورة فقط
+                  </button>
+                  {hasOldDebt && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAllocationMode('old_debt_then_current');
+                        setPaymentOriginalAmount(totalAccountInPay);
+                        setPaidAmount(totalAccountInPay);
+                      }}
+                      className="px-2.5 py-1 text-[11px] font-bold bg-blue-100 text-blue-800 rounded hover:bg-blue-200 transition cursor-pointer"
+                    >
+                      تصفية كل الحساب (القديم + الفاتورة)
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaymentOriginalAmount(0);
+                      setPaidAmount(0);
+                      setCustomToOldUSD(0);
+                      setCustomToOldSYP(0);
+                      setCustomToCurrent(0);
+                    }}
+                    className="px-2.5 py-1 text-[11px] font-bold bg-red-100 text-red-800 rounded hover:bg-red-200 transition cursor-pointer"
+                  >
+                    دين كامل (0)
+                  </button>
+                </div>
+              );
+            })()}
+
+            {/* Multi-Currency Split Payment Allocation Controls */}
+            {(paymentOriginalAmount > 0 &&
+              (selectedCustPrevDual.usd > 0.005 ||
+                selectedCustPrevDual.syp > 0.5 ||
+                splitResult.excessCreditAmount > 0 ||
+                allocationMode !== 'current_invoice')) && (
+              <div className="p-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-black text-slate-800 dark:text-slate-100">
+                    توزيع الدفعة بين الدين السابق والفاتورة الحالية:
+                  </span>
+                  <span className="text-[10px] font-mono font-bold text-slate-500">
+                    المستلم: {formatMoney(paymentOriginalAmount, paymentCurrency)}{' '}
+                    {paymentCurrency === 'USD' ? '$' : 'ل.س'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setAllocationMode('current_invoice')}
+                    className={`py-1.5 px-2 rounded-lg border transition cursor-pointer ${
+                      allocationMode === 'current_invoice'
+                        ? 'border-blue-600 bg-blue-600 text-white'
+                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    الفاتورة الحالية فقط
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAllocationMode('old_debt_then_current')}
+                    className={`py-1.5 px-2 rounded-lg border transition cursor-pointer ${
+                      allocationMode === 'old_debt_then_current'
+                        ? 'border-blue-600 bg-blue-600 text-white'
+                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    القديم أولاً ثم الفاتورة
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAllocationMode('current_then_old_debt')}
+                    className={`py-1.5 px-2 rounded-lg border transition cursor-pointer ${
+                      allocationMode === 'current_then_old_debt'
+                        ? 'border-blue-600 bg-blue-600 text-white'
+                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    الفاتورة أولاً ثم القديم
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (allocationMode !== 'custom_split') {
+                        setCustomToOldUSD(splitResult.allocatedToOldUSD);
+                        setCustomToOldSYP(splitResult.allocatedToOldSYP);
+                        setCustomToCurrent(splitResult.allocatedToCurrentInEffectiveCurrency);
+                      }
+                      setAllocationMode('custom_split');
+                    }}
+                    className={`py-1.5 px-2 rounded-lg border transition cursor-pointer ${
+                      allocationMode === 'custom_split'
+                        ? 'border-indigo-600 bg-indigo-600 text-white'
+                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    توزيع مخصص
+                  </button>
+                </div>
+
+                {allocationMode === 'custom_split' && (() => {
+                  const fx = paymentExchangeRate || rate || 15000;
+                  const fromPayToTarget = (amtPay: number, targetCurr: Currency) => {
+                    if (amtPay <= 0) return 0;
+                    if (paymentCurrency === targetCurr) {
+                      return targetCurr === 'USD' ? Math.round(amtPay * 10000) / 10000 : Math.round(amtPay);
+                    }
+                    if (paymentCurrency === 'USD' && targetCurr === 'SYP') {
+                      return Math.round(amtPay * fx);
+                    }
+                    return Math.round((amtPay / fx) * 10000) / 10000;
+                  };
+                  const remPayRaw = Math.max(
+                    0,
+                    paymentOriginalAmount -
+                      (splitResult.allocatedToOldUSDInPaymentCurrency +
+                        splitResult.allocatedToOldSYPInPaymentCurrency +
+                        splitResult.allocatedToCurrentInPaymentCurrency)
+                  );
+                  const currentPayInBucket = (targetAmt: number, targetCurr: Currency) => {
+                    if (targetAmt <= 0) return 0;
+                    if (paymentCurrency === targetCurr) return targetAmt;
+                    return paymentCurrency === 'USD' ? targetAmt / fx : targetAmt * fx;
+                  };
+
+                  return (
+                    <div className="p-2.5 bg-slate-50 dark:bg-slate-800/70 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2 text-xs">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <div>
+                          <div className="flex items-center justify-between mb-1">
+                            <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                              لدين الدولار السابق ($)
+                            </label>
+                            {selectedCustPrevDual.usd > 0.005 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const availPay = remPayRaw + currentPayInBucket(customToOldUSD, 'USD');
+                                  const fill = Math.min(
+                                    selectedCustPrevDual.usd,
+                                    fromPayToTarget(availPay, 'USD')
+                                  );
+                                  setCustomToOldUSD(Math.max(0, Number(fill.toFixed(4))));
+                                }}
+                                className="text-[10px] font-bold text-blue-600 hover:underline cursor-pointer"
+                              >
+                                ملء المتبقي
+                              </button>
+                            )}
+                          </div>
+                          <NumberInput
+                            value={customToOldUSD}
+                            onChange={(v) => setCustomToOldUSD(Math.max(0, v))}
+                            min={0}
+                            step={1}
+                          />
+                          <span className="text-[10px] text-slate-400 font-mono block mt-0.5">
+                            المتاح: ${formatMoney(selectedCustPrevDual.usd, 'USD')}
+                          </span>
+                        </div>
+
+                        <div>
+                          <div className="flex items-center justify-between mb-1">
+                            <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                              لدين الليرة السابق (ل.س)
+                            </label>
+                            {selectedCustPrevDual.syp > 0.5 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const availPay = remPayRaw + currentPayInBucket(customToOldSYP, 'SYP');
+                                  const fill = Math.min(
+                                    selectedCustPrevDual.syp,
+                                    fromPayToTarget(availPay, 'SYP')
+                                  );
+                                  setCustomToOldSYP(Math.max(0, Math.round(fill)));
+                                }}
+                                className="text-[10px] font-bold text-blue-600 hover:underline cursor-pointer"
+                              >
+                                ملء المتبقي
+                              </button>
+                            )}
+                          </div>
+                          <NumberInput
+                            value={customToOldSYP}
+                            onChange={(v) => setCustomToOldSYP(Math.max(0, Math.round(v)))}
+                            min={0}
+                            step={5000}
+                          />
+                          <span className="text-[10px] text-slate-400 font-mono block mt-0.5">
+                            المتاح: {Math.round(selectedCustPrevDual.syp).toLocaleString('en-US')} ل.س
+                          </span>
+                        </div>
+
+                        <div>
+                          <div className="flex items-center justify-between mb-1">
+                            <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                              للفاتورة الحالية ({splitResult.invoiceEffectiveCurrency === 'USD' ? '$' : 'ل.س'})
+                            </label>
+                            {splitResult.invoiceEffectiveTotal > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const targetCurr = splitResult.invoiceEffectiveCurrency;
+                                  const availPay = remPayRaw + currentPayInBucket(customToCurrent, targetCurr);
+                                  const rawFill = Math.min(
+                                    splitResult.invoiceEffectiveTotal,
+                                    fromPayToTarget(availPay, targetCurr)
+                                  );
+                                  setCustomToCurrent(
+                                    targetCurr === 'USD'
+                                      ? Math.max(0, Number(rawFill.toFixed(4)))
+                                      : Math.max(0, Math.round(rawFill))
+                                  );
+                                }}
+                                className="text-[10px] font-bold text-blue-600 hover:underline cursor-pointer"
+                              >
+                                ملء المتبقي
+                              </button>
+                            )}
+                          </div>
+                          <NumberInput
+                            value={customToCurrent}
+                            onChange={(v) => setCustomToCurrent(Math.max(0, v))}
+                            min={0}
+                            step={splitResult.invoiceEffectiveCurrency === 'USD' ? 1 : 5000}
+                          />
+                          <span className="text-[10px] text-slate-400 font-mono block mt-0.5">
+                            صافي الفاتورة: {formatMoney(splitResult.invoiceEffectiveTotal, splitResult.invoiceEffectiveCurrency)}{' '}
+                            {splitResult.invoiceEffectiveCurrency === 'USD' ? '$' : 'ل.س'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200 dark:border-slate-700 font-mono text-[11px]">
+                        <span className="text-slate-600 dark:text-slate-300">
+                          إجمالي الموزع:{' '}
+                          <strong className="text-slate-900 dark:text-white">
+                            {formatMoney(splitResult.totalAllocatedInPaymentCurrency, paymentCurrency)}{' '}
+                            {paymentCurrency === 'USD' ? '$' : 'ل.س'}
+                          </strong>
+                        </span>
+                        <span
+                          className={
+                            splitResult.unallocatedInPaymentCurrency > 0
+                              ? 'text-amber-700 dark:text-amber-400 font-bold'
+                              : 'text-emerald-700 dark:text-emerald-400 font-bold'
+                          }
+                        >
+                          {splitResult.unallocatedInPaymentCurrency > 0
+                            ? `غير مخصص (سيصبح رصيد دائن): ${formatMoney(splitResult.unallocatedInPaymentCurrency, paymentCurrency)} ${paymentCurrency === 'USD' ? '$' : 'ل.س'}`
+                            : 'موزع بالكامل ✓'}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {splitResult.errors.length > 0 && (
+                  <div className="p-2 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-[11px] font-bold text-red-700 dark:text-red-300">
+                    ⚠️ {splitResult.errors[0]}
+                  </div>
+                )}
+
+                {splitResult.isValid && splitResult.warnings.length > 0 && (
+                  <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                    ℹ️ {splitResult.warnings[0]}
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex justify-between items-center">
               <div>
                 <span className="text-xs text-slate-500 dark:text-slate-400 block">المجموع النهائي:</span>
                 <span className="text-base font-black text-slate-900 dark:text-slate-100 font-mono">
-                  {finalTotal.toLocaleString('en-US')} {invoiceCurrency}
+                  {formatMoney(finalTotal, invoiceCurrency)} {invoiceCurrency}
                 </span>
               </div>
 
@@ -998,20 +1574,18 @@ export const SalesView: React.FC<SalesViewProps> = ({
                     remainingDebt > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'
                   }`}
                 >
-                  {remainingDebt.toLocaleString('en-US')} {invoiceCurrency}
+                  {formatMoney(remainingDebt, invoiceCurrency)} {invoiceCurrency}
                 </span>
               </div>
             </div>
 
-            {/* Previous Customer Debt & Cumulative Account Statement (Strict Formula) */}
+            {/* Previous Customer Debt & Cumulative Account Statement (Strict Dual-Currency Separation) */}
             {selectedCustomerId && (() => {
               const cust = customers.find((c) => c.id === selectedCustomerId);
               if (!cust) return null;
-              const curDebt = LocalDatabase.getCustomerBalance(cust.id);
-              const prev = editingInvoice
-                ? curDebt - (editingInvoice.finalTotal - editingInvoice.paidAmount)
-                : curDebt;
-              const finalCustomerBalance = prev + finalTotal - paidAmount;
+              const prevDual = selectedCustPrevDual;
+              const newDualSYP = splitResult.finalCustomerDebtSYP;
+              const newDualUSD = splitResult.finalCustomerDebtUSD;
 
               return (
                 <div className="pt-3 mt-2 border-t border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-4 rounded-xl border space-y-2.5">
@@ -1020,43 +1594,112 @@ export const SalesView: React.FC<SalesViewProps> = ({
                       ملخص رصيد وحساب العميل ({cust.name}):
                     </span>
                     <span className="font-mono text-[11px]">
-                      الرصيد السابق + الفاتورة − المدفوع = المتبقي
+                      رصيد منفصل لكل عملة
                     </span>
                   </div>
 
                   <div className="space-y-1.5 text-xs sm:text-sm">
                     <div className="flex justify-between items-center text-slate-600 dark:text-slate-400">
-                      <span>الرصيد السابق:</span>
+                      <span>الرصيد السابق بالليرة:</span>
                       <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
-                        {prev.toLocaleString('en-US')} {cust.currency || invoiceCurrency}
+                        {Math.round(prevDual.syp).toLocaleString('en-US')} ل.س
                       </span>
                     </div>
+                    <div className="flex justify-between items-center text-slate-600 dark:text-slate-400">
+                      <span>الرصيد السابق بالدولار:</span>
+                      <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
+                        ${formatMoney(prevDual.usd, 'USD')} USD
+                      </span>
+                    </div>
+                    {(prevDual.creditSYP > 0.5 || prevDual.creditUSD > 0.005) && (
+                      <div className="flex justify-between items-center text-emerald-700 dark:text-emerald-400 text-xs">
+                        <span>رصيد دائن متاح مسبقاً:</span>
+                        <span className="font-mono font-bold">
+                          {prevDual.creditSYP > 0.5 ? `${Math.round(prevDual.creditSYP).toLocaleString('en-US')} ل.س` : ''}
+                          {prevDual.creditSYP > 0.5 && prevDual.creditUSD > 0.005 ? ' • ' : ''}
+                          {prevDual.creditUSD > 0.005 ? `$${formatMoney(prevDual.creditUSD, 'USD')}` : ''}
+                        </span>
+                      </div>
+                    )}
 
                     <div className="flex justify-between items-center text-slate-600 dark:text-slate-400">
-                      <span>قيمة الفاتورة:</span>
+                      <span>قيمة الفاتورة الحالية:</span>
                       <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
-                        {finalTotal.toLocaleString('en-US')} {invoiceCurrency}
+                        {formatMoney(finalTotal, invoiceCurrency)} {invoiceCurrency}
                       </span>
                     </div>
 
                     <div className="flex justify-between items-center text-emerald-700 dark:text-emerald-400 font-semibold">
-                      <span>المدفوع:</span>
+                      <span>المستلم الآن ({paymentMethod === 'transfer' ? 'حوالة' : 'نقداً'}):</span>
                       <span className="font-mono font-black">
-                        {paidAmount.toLocaleString('en-US')} {invoiceCurrency}
+                        {formatMoney(splitResult.receivedAmount, paymentCurrency)} {paymentCurrency}
                       </span>
                     </div>
 
-                    <div className="pt-2 border-t-2 border-dashed border-slate-300 dark:border-slate-700 flex justify-between items-center text-sm sm:text-base font-black">
-                      <span className="text-slate-900 dark:text-white">المتبقي على العميل:</span>
-                      <span
-                        className={`font-mono text-base sm:text-lg ${
-                          finalCustomerBalance > 0
-                            ? 'text-red-600 dark:text-red-400'
-                            : 'text-emerald-600 dark:text-emerald-400'
-                        }`}
-                      >
-                        {finalCustomerBalance.toLocaleString('en-US')} {cust.currency || invoiceCurrency}
-                      </span>
+                    {splitResult.receivedAmount > 0 && (
+                      <div className="p-2 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-900/50 space-y-1 text-[11px]">
+                        <div className="flex justify-between text-emerald-900 dark:text-emerald-300">
+                          <span>• مخصص للفاتورة الحالية:</span>
+                          <span className="font-mono font-bold">
+                            {formatMoney(splitResult.allocatedToCurrentInInvoiceCurrency, invoiceCurrency)} {invoiceCurrency}
+                          </span>
+                        </div>
+                        {splitResult.allocatedToOldUSD > 0 && (
+                          <div className="flex justify-between text-blue-800 dark:text-blue-300">
+                            <span>• مخصص لسداد دين $ سابق:</span>
+                            <span className="font-mono font-bold">${formatMoney(splitResult.allocatedToOldUSD, 'USD')} USD</span>
+                          </div>
+                        )}
+                        {splitResult.allocatedToOldSYP > 0 && (
+                          <div className="flex justify-between text-blue-800 dark:text-blue-300">
+                            <span>• مخصص لسداد دين ل.س سابق:</span>
+                            <span className="font-mono font-bold">{Math.round(splitResult.allocatedToOldSYP).toLocaleString('en-US')} ل.س</span>
+                          </div>
+                        )}
+                        {splitResult.excessCreditAmount > 0 && (
+                          <div className="flex justify-between text-purple-800 dark:text-purple-300">
+                            <span>• فائض محفوظ كرصيد دائن للعميل:</span>
+                            <span className="font-mono font-bold">
+                              {formatMoney(splitResult.excessCreditAmount, splitResult.excessCreditCurrency)}{' '}
+                              {splitResult.excessCreditCurrency === 'USD' ? '$' : 'ل.س'}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {splitResult.estimatedCreditAppliedInInvoiceCurrency > 0 && (
+                      <div className="flex justify-between items-center text-purple-700 dark:text-purple-300 text-xs font-bold">
+                        <span>رصيد دائن مطبق على هذه الفاتورة:</span>
+                        <span className="font-mono">
+                          -{formatMoney(splitResult.estimatedCreditAppliedInInvoiceCurrency, invoiceCurrency)} {invoiceCurrency}
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="pt-2 border-t-2 border-dashed border-slate-300 dark:border-slate-700 flex flex-col gap-1 text-sm font-black">
+                      <div className="flex justify-between items-center">
+                        <span className="text-slate-900 dark:text-white">المتبقي على العميل (ل.س):</span>
+                        <span className={`font-mono ${newDualSYP > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                          {Math.round(newDualSYP).toLocaleString('en-US')} ل.س
+                        </span>
+                      </div>
+                      <div className="flex justify-between items-center">
+                        <span className="text-slate-900 dark:text-white">المتبقي على العميل (USD):</span>
+                        <span className={`font-mono ${newDualUSD > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                          ${formatMoney(newDualUSD, 'USD')} USD
+                        </span>
+                      </div>
+                      {(splitResult.finalCustomerCreditSYP > 0.5 || splitResult.finalCustomerCreditUSD > 0.005) && (
+                        <div className="flex justify-between items-center text-xs text-emerald-700 dark:text-emerald-400 pt-0.5">
+                          <span>الرصيد الدائن النهائي للعميل:</span>
+                          <span className="font-mono">
+                            {splitResult.finalCustomerCreditSYP > 0.5 ? `${Math.round(splitResult.finalCustomerCreditSYP).toLocaleString('en-US')} ل.س` : ''}
+                            {splitResult.finalCustomerCreditSYP > 0.5 && splitResult.finalCustomerCreditUSD > 0.005 ? ' • ' : ''}
+                            {splitResult.finalCustomerCreditUSD > 0.005 ? `$${formatMoney(splitResult.finalCustomerCreditUSD, 'USD')}` : ''}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1116,7 +1759,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
                   <div className="p-2 bg-white/80 dark:bg-slate-900/80 rounded-xl border border-emerald-200 dark:border-emerald-800">
                     <span className="text-[10px] text-slate-500 dark:text-slate-400 block">إجمالي البيع:</span>
                     <span className="font-black font-mono text-slate-900 dark:text-white">
-                      {Math.round(finalTotal).toLocaleString('en-US')} {invoiceCurrency}
+                      {formatMoney(finalTotal, invoiceCurrency)} {invoiceCurrency}
                     </span>
                     {isFixedUSD && (
                       <span className="text-[10px] text-slate-400 font-mono block">(${liveSaleUSD.toFixed(1)})</span>
@@ -1126,7 +1769,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
                   <div className="p-2 bg-white/80 dark:bg-slate-900/80 rounded-xl border border-emerald-200 dark:border-emerald-800">
                     <span className="text-[10px] text-slate-500 dark:text-slate-400 block">تكلفة البضاعة:</span>
                     <span className="font-black font-mono text-amber-700 dark:text-amber-400">
-                      {Math.round(liveTotalCost).toLocaleString('en-US')} {invoiceCurrency}
+                      {formatMoney(liveTotalCost, invoiceCurrency)} {invoiceCurrency}
                     </span>
                     {isFixedUSD && (
                       <span className="text-[10px] text-slate-400 font-mono block">(${liveTotalCostUSD.toFixed(1)})</span>
@@ -1136,7 +1779,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
                   <div className="p-2 bg-white/80 dark:bg-slate-900/80 rounded-xl border border-emerald-200 dark:border-emerald-800">
                     <span className="text-[10px] text-slate-500 dark:text-slate-400 block">الربح المتوقع:</span>
                     <span className={`font-black font-mono text-sm ${liveProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600'}`}>
-                      {liveProfit > 0 ? '+' : ''}{Math.round(liveProfit).toLocaleString('en-US')} {invoiceCurrency}
+                      {liveProfit > 0 ? '+' : ''}{formatMoney(liveProfit, invoiceCurrency)} {invoiceCurrency}
                     </span>
                     {isFixedUSD && (
                       <span className="text-[10px] text-emerald-700 dark:text-emerald-400 font-mono block font-bold">
@@ -1169,9 +1812,14 @@ export const SalesView: React.FC<SalesViewProps> = ({
           <div className="pt-2">
             <button
               type="submit"
-              className="w-full py-3 bg-[#FFAA47] hover:bg-[#ff9f2c] text-slate-950 font-black rounded-2xl shadow-md transition active:scale-95 text-base font-display cursor-pointer"
+              disabled={isSubmitting}
+              className="w-full py-3 bg-[#FFAA47] hover:bg-[#ff9f2c] disabled:opacity-60 disabled:cursor-not-allowed text-slate-950 font-black rounded-2xl shadow-md transition active:scale-95 text-base font-display cursor-pointer"
             >
-              {editingInvoice ? 'حفظ تعديلات الفاتورة والمخزون' : 'حفظ الفاتورة وعرض الإيصال / PDF'}
+              {isSubmitting
+                ? 'جاري الحفظ والتوثيق...'
+                : editingInvoice
+                ? 'حفظ تعديلات الفاتورة والمخزون'
+                : 'حفظ الفاتورة وعرض الإيصال / PDF'}
             </button>
           </div>
         </form>
@@ -1212,11 +1860,11 @@ export const SalesView: React.FC<SalesViewProps> = ({
           return parts.join(' • ');
         }}
         getItemBadge={(c) => {
-          const debt = LocalDatabase.getCustomerBalance(c.id);
-          if (debt > 0) {
+          const badgeText = formatDualDebtSummary(c.id);
+          if (badgeText) {
             return {
-              text: `دين: ${debt.toLocaleString('en-US')} ${c.currency || 'ل.س'}`,
-              color: 'amber',
+              text: badgeText,
+              color: badgeText.startsWith('رصيد دائن') ? 'blue' : 'amber',
             };
           }
           return { text: 'خالص', color: 'emerald' };
@@ -1224,6 +1872,9 @@ export const SalesView: React.FC<SalesViewProps> = ({
         getSearchTerms={(c) => [c.name, c.shopName || '', c.phone || '', c.address || '']}
         onSelect={(c) => {
           setSelectedCustomerId(c.id);
+          setCustomToOldUSD(0);
+          setCustomToOldSYP(0);
+          setCustomToCurrent(0);
           setIsCustomerPickerOpen(false);
         }}
       />
@@ -1269,10 +1920,16 @@ export const SalesView: React.FC<SalesViewProps> = ({
       <ConfirmDeleteModal
         isOpen={!!deleteInvoiceTarget}
         onClose={() => setDeleteInvoiceTarget(null)}
-        onConfirm={() => {
+        onConfirm={async () => {
           if (deleteInvoiceTarget) {
-            onDeleteInvoice(deleteInvoiceTarget.id);
-            setDeleteInvoiceTarget(null);
+            try {
+              setListError(null);
+              await onDeleteInvoice(deleteInvoiceTarget.id);
+              setDeleteInvoiceTarget(null);
+            } catch (err: any) {
+              setListError(err?.message || 'حدث خطأ أثناء حذف الفاتورة واسترجاع المخزون');
+              setDeleteInvoiceTarget(null);
+            }
           }
         }}
         title="حذف وإلغاء فاتورة البيع"

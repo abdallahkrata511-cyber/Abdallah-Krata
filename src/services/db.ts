@@ -7,6 +7,9 @@ import {
   PurchaseInvoice,
   CustomerPayment,
   CustomerPaymentAllocation,
+  CustomerStatementRow,
+  CustomerStatementSummary,
+  CustomerStatementPaymentDetails,
   Supplier,
   SupplierTransaction,
   SupplierPaymentAllocation,
@@ -44,7 +47,14 @@ import {
   PhysicalDebtAuditItem,
   InventoryValuationBreakdown,
   InventoryMigrationReport,
+  TrueFinancialValuationReport,
+  PartialValuationInput,
+  FinancialValuationSnapshotResult,
 } from '../types';
+import {
+  computeTrueProjectValuation,
+  evaluateFinancialValuationSnapshot as evaluateValuationSnapshotFn,
+} from './financialValuation';
 import { reconcileOpeningBatchesSafely } from './inventoryReconciler';
 import {
   resolveSupplierOpeningBalances,
@@ -58,19 +68,8 @@ import {
   normalizePersonalDebtRecord,
   computeDualDebtStatus,
 } from './debtHelpers';
-import {
-  initialSettings,
-  initialProducts,
-  initialInventoryBatches,
-  initialCustomers,
-  initialSuppliers,
-  initialExpenses,
-  initialInvoices,
-  initialPurchaseInvoices,
-  initialCustomerPayments,
-  initialSupplierTransactions,
-  initialCashTransactions,
-} from './seedData';
+import { DEFAULT_SETTINGS } from './defaults';
+export { DEFAULT_SETTINGS };
 import { SqliteService } from './sqlite';
 
 // المحاصصة المحاسبية الدقيقة لسداد ديون أخرى (Other Debts)
@@ -315,6 +314,7 @@ const STORAGE_KEYS = {
   AUTO_BACKUP_LATEST: 'al_ataya_auto_backup_latest',
   AUTO_BACKUP_PREVIOUS: 'al_ataya_auto_backup_previous',
   AUTO_BACKUP_SAFETY: 'al_ataya_safety_pre_restore_backup',
+  CLEAN_INIT_MARKER: 'al_ataya_clean_operational_init_v1',
 };
 
 // Safe Storage helpers with SQLite & LocalStorage bridge
@@ -361,75 +361,62 @@ function loadItem<T>(key: string, fallback: T): T {
 let isInsideTransaction = false;
 const pendingTransactionSaves = new Map<string, any>();
 
+function storageKeyToSqliteEntity(key: string): string | null {
+  switch (key) {
+    case STORAGE_KEYS.SETTINGS:
+      return 'settings';
+    case STORAGE_KEYS.PRODUCTS:
+      return 'products';
+    case STORAGE_KEYS.CUSTOMERS:
+      return 'customers';
+    case STORAGE_KEYS.INVOICES:
+      return 'invoices';
+    case STORAGE_KEYS.PURCHASE_INVOICES:
+      return 'purchases';
+    case STORAGE_KEYS.INVENTORY_BATCHES:
+      return 'inventory_batches';
+    case STORAGE_KEYS.CUSTOMER_PAYMENTS:
+      return 'customer_payments';
+    case STORAGE_KEYS.SUPPLIERS:
+      return 'suppliers';
+    case STORAGE_KEYS.SUPPLIER_TXS:
+      return 'supplier_transactions';
+    case STORAGE_KEYS.EXPENSES:
+      return 'expenses';
+    case STORAGE_KEYS.CASH_TRANSACTIONS:
+      return 'cash_transactions';
+    case STORAGE_KEYS.USD_PURCHASES:
+      return 'usd_purchases';
+    case STORAGE_KEYS.GOODS_WITHDRAWALS:
+      return 'goods_withdrawals';
+    case STORAGE_KEYS.PARTNER_CAPITAL_TRANSACTIONS:
+      return 'partner_capital_transactions';
+    case STORAGE_KEYS.OTHER_DEBTS:
+      return 'other_debts';
+    case STORAGE_KEYS.OTHER_DEBT_PAYMENTS:
+      return 'other_debt_payments';
+    case STORAGE_KEYS.PERSONAL_DEBTS:
+      return 'personal_debts';
+    case STORAGE_KEYS.CUSTOMER_CREDITS:
+      return 'customer_credits';
+    case STORAGE_KEYS.CUSTOMER_CREDIT_ALLOCATIONS:
+      return 'customer_credit_allocations';
+    case STORAGE_KEYS.DAILY_AUDITS:
+      return 'daily_audits';
+    case STORAGE_KEYS.PHYSICAL_AUDITS:
+      return 'physical_audit_sessions';
+    default:
+      return null;
+  }
+}
+
 function dispatchSqliteSave(key: string, data: any): void {
   if (!SqliteService.isNativeAndroid()) return;
-  SqliteService.enqueueWrite(async () => {
-    switch (key) {
-      case STORAGE_KEYS.SETTINGS:
-        await SqliteService.saveSettings(data as any);
-        break;
-      case STORAGE_KEYS.PRODUCTS:
-        await SqliteService.saveProducts(data as any);
-        break;
-      case STORAGE_KEYS.CUSTOMERS:
-        await SqliteService.saveCustomers(data as any);
-        break;
-      case STORAGE_KEYS.INVOICES:
-        await SqliteService.saveInvoices(data as any);
-        break;
-      case STORAGE_KEYS.PURCHASE_INVOICES:
-        await SqliteService.savePurchases(data as any);
-        break;
-      case STORAGE_KEYS.INVENTORY_BATCHES:
-        await SqliteService.saveInventoryBatches(data as any);
-        break;
-      case STORAGE_KEYS.CUSTOMER_PAYMENTS:
-        await SqliteService.saveCustomerPayments(data as any);
-        break;
-      case STORAGE_KEYS.SUPPLIERS:
-        await SqliteService.saveSuppliers(data as any);
-        break;
-      case STORAGE_KEYS.SUPPLIER_TXS:
-        await SqliteService.saveSupplierTransactions(data as any);
-        break;
-      case STORAGE_KEYS.EXPENSES:
-        await SqliteService.saveExpenses(data as any);
-        break;
-      case STORAGE_KEYS.CASH_TRANSACTIONS:
-        await SqliteService.saveCashTransactions(data as any);
-        break;
-      case STORAGE_KEYS.USD_PURCHASES:
-        await SqliteService.saveUsdPurchases(data as any);
-        break;
-      case STORAGE_KEYS.GOODS_WITHDRAWALS:
-        await SqliteService.saveGoodsWithdrawals(data as any);
-        break;
-      case STORAGE_KEYS.PARTNER_CAPITAL_TRANSACTIONS:
-        await SqliteService.savePartnerCapitalTransactions(data as any);
-        break;
-      case STORAGE_KEYS.OTHER_DEBTS:
-        await SqliteService.saveOtherDebts(data as any);
-        break;
-      case STORAGE_KEYS.OTHER_DEBT_PAYMENTS:
-        await SqliteService.saveOtherDebtPayments(data as any);
-        break;
-      case STORAGE_KEYS.PERSONAL_DEBTS:
-        await SqliteService.savePersonalDebts(data as any);
-        break;
-      case STORAGE_KEYS.CUSTOMER_CREDITS:
-        await SqliteService.saveCustomerCredits(data as any);
-        break;
-      case STORAGE_KEYS.CUSTOMER_CREDIT_ALLOCATIONS:
-        await SqliteService.saveCustomerCreditAllocations(data as any);
-        break;
-      case STORAGE_KEYS.DAILY_AUDITS:
-        await SqliteService.saveDailyAudits(data as any);
-        break;
-      case STORAGE_KEYS.PHYSICAL_AUDITS:
-        await SqliteService.savePhysicalAuditSessions(data as any);
-        break;
-    }
-  }).catch((err: unknown) => console.warn(`SQLite queued save error (${key}):`, err));
+  const entity = storageKeyToSqliteEntity(key);
+  if (!entity) return;
+  SqliteService.saveEntitiesAtomically([{ entity, data }]).catch((err: unknown) =>
+    console.warn(`SQLite queued save error (${key}):`, err)
+  );
 }
 
 function saveItem<T>(key: string, data: T): void {
@@ -445,10 +432,33 @@ function saveItem<T>(key: string, data: T): void {
   }
 }
 
+function restoreStorageSnapshot(
+  memorySnapshot: Record<string, string>,
+  localSnapshot: Record<string, string | null>
+): void {
+  for (const k of Object.keys(memoryStorage)) {
+    if (!(k in memorySnapshot)) {
+      delete memoryStorage[k];
+    }
+  }
+  for (const [k, v] of Object.entries(memorySnapshot)) {
+    memoryStorage[k] = v;
+  }
+  if (typeof localStorage !== 'undefined') {
+    for (const [k, v] of Object.entries(localSnapshot)) {
+      if (v === null) {
+        localStorage.removeItem(k);
+      } else {
+        localStorage.setItem(k, v);
+      }
+    }
+  }
+}
+
 export class LocalDatabase {
   private static isInitialized = false;
 
-  // Transaction-like atomic executor (Snapshot and Rollback with genuine atomic buffering)
+  // Transaction-like atomic executor (Snapshot and Rollback with genuine multi-table SQLite atomic batch)
   static atomic<T>(fn: () => T): T {
     if (isInsideTransaction) {
       // Nested atomic call: execute directly within current active transaction
@@ -468,35 +478,77 @@ export class LocalDatabase {
 
     try {
       const res = fn();
-      isInsideTransaction = false;
-      // Commit pending saves to SQLite only after fn() succeeds completely
+      const entries: Array<{ entity: string; data: any }> = [];
       for (const [key, data] of pendingTransactionSaves.entries()) {
-        dispatchSqliteSave(key, data);
+        const entity = storageKeyToSqliteEntity(key);
+        if (entity) {
+          entries.push({ entity, data });
+        }
       }
+      isInsideTransaction = false;
       pendingTransactionSaves.clear();
+
+      // Commit all modified tables in ONE unified SQLite transaction
+      if (SqliteService.isNativeAndroid() && entries.length > 0) {
+        SqliteService.saveEntitiesAtomically(entries).catch((err: unknown) =>
+          console.warn('SQLite atomic batch save error:', err)
+        );
+      }
       return res;
     } catch (err) {
       isInsideTransaction = false;
       pendingTransactionSaves.clear();
-      // Revert memoryStorage
-      for (const k of Object.keys(memoryStorage)) {
-        if (!(k in memorySnapshot)) {
-          delete memoryStorage[k];
-        }
-      }
-      for (const [k, v] of Object.entries(memorySnapshot)) {
-        memoryStorage[k] = v;
-      }
-      // Revert localStorage
+      restoreStorageSnapshot(memorySnapshot, localSnapshot);
+      throw err;
+    }
+  }
+
+  /**
+   * تنفيذ معاملة ذرية مع انتظار الحفظ الفعلي في SQLite والتحقق بالاستعلام المرتجع،
+   * والتراجع الكامل عن الذاكرة وSQLite عند أي فشل في الحفظ أو التحقق.
+   */
+  static async atomicVerified<T>(
+    fn: () => T,
+    verifySqlite?: (db: any, result: T) => Promise<void>
+  ): Promise<T> {
+    if (isInsideTransaction) {
+      throw new Error('لا يمكن بدء معاملة موثقة متداخلة داخل معاملة نشطة.');
+    }
+
+    const memorySnapshot = { ...memoryStorage };
+    const localSnapshot: Record<string, string | null> = {};
+    for (const key of Object.values(STORAGE_KEYS)) {
       if (typeof localStorage !== 'undefined') {
-        for (const [k, v] of Object.entries(localSnapshot)) {
-          if (v === null) {
-            localStorage.removeItem(k);
-          } else {
-            localStorage.setItem(k, v);
-          }
+        localSnapshot[key] = localStorage.getItem(key);
+      }
+    }
+
+    isInsideTransaction = true;
+    pendingTransactionSaves.clear();
+
+    try {
+      const res = fn();
+      const entries: Array<{ entity: string; data: any }> = [];
+      for (const [key, data] of pendingTransactionSaves.entries()) {
+        const entity = storageKeyToSqliteEntity(key);
+        if (entity) {
+          entries.push({ entity, data });
         }
       }
+      isInsideTransaction = false;
+      pendingTransactionSaves.clear();
+
+      if (SqliteService.isNativeAndroid() && entries.length > 0) {
+        await SqliteService.saveEntitiesAtomically(
+          entries,
+          verifySqlite ? (db) => verifySqlite(db, res) : undefined
+        );
+      }
+      return res;
+    } catch (err) {
+      isInsideTransaction = false;
+      pendingTransactionSaves.clear();
+      restoreStorageSnapshot(memorySnapshot, localSnapshot);
       throw err;
     }
   }
@@ -591,7 +643,15 @@ export class LocalDatabase {
         if (v4Report !== null) memoryStorage[STORAGE_KEYS.V4_MIGRATION_REPORT] = JSON.stringify(v4Report);
         if (preV4Backup !== null) memoryStorage[STORAGE_KEYS.AUTO_BACKUP_SAFETY] = preV4Backup;
       } else {
-        // Web / LocalStorage mode: run safe idempotent v4 batch reconciliation once if needed
+        // Web / LocalStorage mode: ensure clean operational marker without injecting demo data or touching user data
+        const cleanMarker = getStorageItem(STORAGE_KEYS.CLEAN_INIT_MARKER);
+        if (cleanMarker !== 'true') {
+          if (!getStorageItem(STORAGE_KEYS.SETTINGS)) {
+            setStorageItem(STORAGE_KEYS.SETTINGS, JSON.stringify({ ...DEFAULT_SETTINGS }));
+          }
+          setStorageItem(STORAGE_KEYS.CLEAN_INIT_MARKER, 'true');
+        }
+        // Run safe idempotent v4 batch reconciliation once if needed
         const existingReportRaw = getStorageItem(STORAGE_KEYS.V4_MIGRATION_REPORT);
         if (!existingReportRaw) {
           this.reconcileOpeningBatchesSafelyInStore(true);
@@ -662,7 +722,7 @@ export class LocalDatabase {
 
   // Settings
   static getSettings(): AppSettings {
-    return loadItem<AppSettings>(STORAGE_KEYS.SETTINGS, initialSettings);
+    return loadItem<AppSettings>(STORAGE_KEYS.SETTINGS, { ...DEFAULT_SETTINGS });
   }
 
   static saveSettings(settings: AppSettings): void {
@@ -671,7 +731,7 @@ export class LocalDatabase {
 
   // Products
   static getProducts(): Product[] {
-    return loadItem<Product[]>(STORAGE_KEYS.PRODUCTS, initialProducts);
+    return loadItem<Product[]>(STORAGE_KEYS.PRODUCTS, []);
   }
 
   static saveProducts(products: Product[]): void {
@@ -889,11 +949,47 @@ export class LocalDatabase {
 
   // Invoices
   static getInvoices(): Invoice[] {
-    return loadItem<Invoice[]>(STORAGE_KEYS.INVOICES, initialInvoices);
+    return loadItem<Invoice[]>(STORAGE_KEYS.INVOICES, []);
   }
 
   static saveInvoices(invoices: Invoice[]): void {
     saveItem(STORAGE_KEYS.INVOICES, invoices);
+  }
+
+  static getNextInvoiceNumber(): string {
+    const invoices = this.getInvoices();
+    const existing = new Set(invoices.map((i) => (i.invoiceNumber || '').trim().toUpperCase()));
+    let maxNum = 1000;
+    for (const inv of invoices) {
+      const m = (inv.invoiceNumber || '').trim().match(/^INV-(\d+)$/i);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (Number.isFinite(n) && n > maxNum) maxNum = n;
+      }
+    }
+    let next = maxNum + 1;
+    while (existing.has(`INV-${next}`)) {
+      next += 1;
+    }
+    return `INV-${next}`;
+  }
+
+  static getNextPurchaseInvoiceNumber(): string {
+    const purchases = this.getPurchaseInvoices();
+    const existing = new Set(purchases.map((p) => (p.invoiceNumber || '').trim().toUpperCase()));
+    let maxNum = 1000;
+    for (const pur of purchases) {
+      const m = (pur.invoiceNumber || '').trim().match(/^PUR-(\d+)$/i);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (Number.isFinite(n) && n > maxNum) maxNum = n;
+      }
+    }
+    let next = maxNum + 1;
+    while (existing.has(`PUR-${next}`)) {
+      next += 1;
+    }
+    return `PUR-${next}`;
   }
 
   // Create invoice and automatically deduct stock with batch costing
@@ -905,16 +1001,28 @@ export class LocalDatabase {
       const rate = invoiceData.exchangeRate || settings.exchangeRate || 15000;
       const batches = this.getInventoryBatches();
 
+      const resolvedInvoiceNumber = (invoiceData.invoiceNumber || '').trim() || this.getNextInvoiceNumber();
+      const normalizedNumber = resolvedInvoiceNumber.toUpperCase();
+      if (invoices.some((i) => (i.invoiceNumber || '').trim().toUpperCase() === normalizedNumber)) {
+        throw new Error(`رقم الفاتورة (${resolvedInvoiceNumber}) مسجل مسبقاً. يرجى استخدام رقم غير مكرر.`);
+      }
+
       // Check stock availability: prevent selling more than stock
       const requestedPiecesByProduct = new Map<string, number>();
       for (const item of invoiceData.items) {
+        if (!Number.isFinite(item.totalPieces) || item.totalPieces <= 0) {
+          throw new Error(`الكمية المطلوبة للصنف (${item.productName || item.productId}) غير صالحة.`);
+        }
         const cur = requestedPiecesByProduct.get(item.productId) || 0;
         requestedPiecesByProduct.set(item.productId, cur + item.totalPieces);
       }
 
       for (const [prodId, reqPieces] of requestedPiecesByProduct.entries()) {
         const product = products.find((p) => p.id === prodId);
-        if (product && reqPieces > product.totalPiecesInStock) {
+        if (!product) {
+          throw new Error('أحد الأصناف المحددة غير موجود في قاعدة بيانات المستودع.');
+        }
+        if (reqPieces > product.totalPiecesInStock) {
           const ppc = product.piecesPerCarton || 1;
           const availableCartons = Math.floor(product.totalPiecesInStock / ppc);
           const availableLoose = product.totalPiecesInStock % ppc;
@@ -924,26 +1032,42 @@ export class LocalDatabase {
             `الكمية المطلوبة من (${product.name}) هي ${reqCartons} كرتونة${reqLoose > 0 ? ` و ${reqLoose} قطعة` : ''}، بينما المتوفر في المستودع هو ${availableCartons} كرتونة${availableLoose > 0 ? ` و ${availableLoose} قطعة` : ''} فقط. لا يمكن إتمام البيع بكمية تتجاوز المخزون.`
           );
         }
+        const prodBatches = batches.filter((b) => b.productId === prodId);
+        if (prodBatches.length > 0) {
+          const batchSum = prodBatches.reduce((sum, b) => sum + (b.remainingPieces || 0), 0);
+          if (batchSum !== product.totalPiecesInStock) {
+            throw new Error(
+              `تعارض في سجل دفعات المخزون للصنف (${product.name}): الرصيد (${product.totalPiecesInStock}) لا يطابق مجموع الدفعات (${batchSum}). يرجى إجراء تسوية جرد قبل البيع.`
+            );
+          }
+        }
       }
 
       // Deduct stock for each item in the invoice & allocate from inventory batches (FIFO)
       const enrichedItems = invoiceData.items.map((item) => {
-        const product = products.find((p) => p.id === item.productId);
-        if (product) {
-          product.totalPiecesInStock = product.totalPiecesInStock - item.totalPieces;
-          product.updatedAt = new Date().toISOString();
-        }
+        const product = products.find((p) => p.id === item.productId)!;
+        product.totalPiecesInStock = product.totalPiecesInStock - item.totalPieces;
+        product.updatedAt = new Date().toISOString();
 
-      // Find available batch for this product (FIFO)
-      let piecesToAllocate = item.totalPieces;
-      let totalCostAccumulated = 0;
-      let matchedCost = product?.purchaseCost || 0;
-      let matchedCurrency = product?.costCurrency || 'SYP';
-      const ppc = item.piecesPerCarton || 1;
-      const consumedBatches: Array<{ batchId: string; pieces: number }> = [];
+        // Find available batch for this product (FIFO sorted chronologically)
+        let piecesToAllocate = item.totalPieces;
+        let totalCostAccumulated = 0;
+        let matchedCost = product.purchaseCost || 0;
+        let matchedCurrency = product.costCurrency || 'SYP';
+        const ppc = item.piecesPerCarton || 1;
+        const consumedBatches: Array<{ batchId: string; pieces: number }> = [];
 
-      for (const b of batches) {
-        if (b.productId === item.productId && b.remainingPieces > 0) {
+        const productHasBatches = batches.some((b) => b.productId === item.productId);
+        const candidateBatches = batches
+          .filter((b) => b.productId === item.productId && b.remainingPieces > 0)
+          .sort((a, b) => {
+            const openA = a.supplierId === 'opening_stock';
+            const openB = b.supplierId === 'opening_stock';
+            if (openA !== openB) return openA ? -1 : 1;
+            return new Date(a.date || a.createdAt).getTime() - new Date(b.date || b.createdAt).getTime();
+          });
+
+        for (const b of candidateBatches) {
           const used = Math.min(piecesToAllocate, b.remainingPieces);
           b.remainingPieces -= used;
           piecesToAllocate -= used;
@@ -956,114 +1080,338 @@ export class LocalDatabase {
           if (b.currency === invoiceData.currency) {
             totalCostAccumulated += sliceCost;
           } else if (invoiceData.currency === 'USD' && b.currency === 'SYP') {
-            totalCostAccumulated += (sliceCost / (b.exchangeRate || rate));
+            totalCostAccumulated += sliceCost / (b.exchangeRate || rate);
           } else {
-            totalCostAccumulated += (sliceCost * (b.exchangeRate || rate));
+            totalCostAccumulated += sliceCost * (b.exchangeRate || rate);
           }
 
           if (piecesToAllocate <= 0) break;
         }
+
+        if (piecesToAllocate > 0) {
+          if (productHasBatches) {
+            throw new Error(
+              `تعذر تخصيص كامل الكمية المباعة من دفعات المخزون للصنف (${product.name}). تم إلغاء حفظ الفاتورة حفاظاً على سلامة المخزون.`
+            );
+          }
+          // Only if product never had batches (legacy pre-batch item)
+          const sliceCost = (piecesToAllocate / ppc) * product.purchaseCost;
+          if (product.costCurrency === invoiceData.currency) {
+            totalCostAccumulated += sliceCost;
+          } else if (invoiceData.currency === 'USD' && product.costCurrency === 'SYP') {
+            totalCostAccumulated += sliceCost / rate;
+          } else {
+            totalCostAccumulated += sliceCost * rate;
+          }
+        }
+
+        const cartonsEquivalent = item.totalPieces / ppc;
+        const effectiveUnitCost = cartonsEquivalent > 0 ? totalCostAccumulated / cartonsEquivalent : matchedCost;
+        const hasFifoBatches = consumedBatches.length > 0;
+        const authoritativeCost = hasFifoBatches
+          ? Number(totalCostAccumulated.toFixed(2))
+          : item.totalCostAtSale !== undefined
+          ? item.totalCostAtSale
+          : Number(totalCostAccumulated.toFixed(2));
+        const authoritativeUnitCost = hasFifoBatches
+          ? Number(effectiveUnitCost.toFixed(2))
+          : item.costPriceAtSale || Number(effectiveUnitCost.toFixed(2));
+        const authoritativeProfit = Number((item.itemTotal - authoritativeCost).toFixed(2));
+
+        return {
+          ...item,
+          costPriceAtSale: authoritativeUnitCost,
+          costCurrencyAtSale: hasFifoBatches ? matchedCurrency : (item.costCurrencyAtSale || matchedCurrency),
+          totalCostAtSale: authoritativeCost,
+          profitAtSale: hasFifoBatches ? authoritativeProfit : (item.profitAtSale !== undefined ? item.profitAtSale : authoritativeProfit),
+          consumedBatches,
+        };
+      });
+
+      this.saveProducts(products);
+      this.saveInventoryBatches(batches);
+
+      // Post-deduction invariant guard for every involved product that has batches
+      const involvedProdIds = new Set(enrichedItems.map((it) => it.productId));
+      const prodIdsWithBatches = new Set(batches.map((b) => b.productId));
+      const discrepancies = this.reconcileInventory().filter(
+        (d) => involvedProdIds.has(d.productId) && prodIdsWithBatches.has(d.productId)
+      );
+      if (discrepancies.length > 0) {
+        throw new Error(
+          `انحراف في تماسك المخزون بعد خصم الفاتورة: ${discrepancies
+            .map((d) => `${d.productName} (المخزون: ${d.productStock}، الدفعات: ${d.batchesRemaining})`)
+            .join('، ')}`
+        );
       }
 
-      // If pieces remain after consuming all batches, use product current cost fallback
-      if (piecesToAllocate > 0 && product) {
-        const sliceCost = (piecesToAllocate / ppc) * product.purchaseCost;
-        if (product.costCurrency === invoiceData.currency) {
-          totalCostAccumulated += sliceCost;
-        } else if (invoiceData.currency === 'USD' && product.costCurrency === 'SYP') {
-          totalCostAccumulated += (sliceCost / rate);
-        } else {
-          totalCostAccumulated += (sliceCost * rate);
+      const newInvoiceId = 'inv_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+      const dist = invoiceData.paymentDistribution
+        ? { ...invoiceData.paymentDistribution }
+        : undefined;
+
+      // Invariant check & old-debt allocation if split payment distribution is provided
+      const prevDual = invoiceData.customerId
+        ? this.getCustomerDualBalance(invoiceData.customerId)
+        : { syp: 0, usd: 0, creditSYP: 0, creditUSD: 0 };
+
+      let cashPaidAtSale = invoiceData.paidAmount || 0;
+      let resolvedPaidOriginalAmount = invoiceData.paidOriginalAmount;
+      let resolvedPaidOriginalCurrency = invoiceData.paidOriginalCurrency;
+      let resolvedPaymentExchangeRate = invoiceData.paymentExchangeRate;
+      let resolvedPaymentMethod: 'cash' | 'transfer' = invoiceData.paymentMethod === 'transfer' ? 'transfer' : 'cash';
+
+      if (dist) {
+        if (dist.allocatedToOldUSD > prevDual.usd + 0.01) {
+          throw new Error(
+            `المبلغ المخصص لسداد دين الدولار السابق (${dist.allocatedToOldUSD.toLocaleString('en-US')} $) يتجاوز رصيد العميل المتاح (${prevDual.usd.toLocaleString('en-US')} $).`
+          );
+        }
+        if (dist.allocatedToOldSYP > prevDual.syp + 5) {
+          throw new Error(
+            `المبلغ المخصص لسداد دين الليرة السابق (${dist.allocatedToOldSYP.toLocaleString('en-US')} ل.س) يتجاوز رصيد العميل المتاح (${prevDual.syp.toLocaleString('en-US')} ل.س).`
+          );
+        }
+
+        cashPaidAtSale = Math.max(0, dist.allocatedToCurrentInvoiceInInvoiceCurrency || 0);
+        resolvedPaidOriginalAmount = dist.receivedAmount;
+        resolvedPaidOriginalCurrency = dist.receivedCurrency;
+        resolvedPaymentExchangeRate = dist.paymentExchangeRate;
+        resolvedPaymentMethod = dist.paymentMethod || resolvedPaymentMethod;
+      }
+
+      // Requirement 3 & B1: Consume oldest customer credits first and record allocations
+      let appliedCredit = 0;
+      const unpaidInvoiceAmount = Math.max(0, invoiceData.finalTotal - cashPaidAtSale);
+      const newAllocations: CustomerCreditAllocation[] = [];
+
+      if (unpaidInvoiceAmount > 0 && invoiceData.customerId) {
+        const allCredits = this.getCustomerCredits();
+        const eligibleCredits = allCredits
+          .filter((c) => c.customerId === invoiceData.customerId && c.currency === invoiceData.currency && c.remainingAmount > 0)
+          .sort((a, b) => new Date(a.date || a.createdAt).getTime() - new Date(b.date || b.createdAt).getTime());
+
+        let needed = unpaidInvoiceAmount;
+        for (const cred of eligibleCredits) {
+          const consume = Math.min(needed, cred.remainingAmount);
+          cred.remainingAmount = Number((cred.remainingAmount - consume).toFixed(4));
+          cred.updatedAt = new Date().toISOString();
+          needed = Number((needed - consume).toFixed(4));
+          appliedCredit = Number((appliedCredit + consume).toFixed(4));
+
+          newAllocations.push({
+            id: 'cca_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+            invoiceId: newInvoiceId,
+            creditId: cred.id,
+            customerId: invoiceData.customerId,
+            amountUsed: consume,
+            currency: invoiceData.currency,
+            createdAt: new Date().toISOString(),
+          });
+
+          if (needed <= 0) break;
+        }
+
+        if (appliedCredit > 0) {
+          this.saveCustomerCredits(allCredits);
+          const existingAllocations = this.getCustomerCreditAllocations();
+          this.saveCustomerCreditAllocations([...newAllocations, ...existingAllocations]);
         }
       }
 
-      const cartonsEquivalent = item.totalPieces / ppc;
-      const effectiveUnitCost = cartonsEquivalent > 0 ? (totalCostAccumulated / cartonsEquivalent) : matchedCost;
-      const profitAtSale = item.itemTotal - totalCostAccumulated;
+      const finalPaidAmount = cashPaidAtSale + appliedCredit;
+      const finalRemainingDebt = Math.max(0, invoiceData.finalTotal - finalPaidAmount);
 
-      return {
-        ...item,
-        costPriceAtSale: item.costPriceAtSale || Number(effectiveUnitCost.toFixed(2)),
-        costCurrencyAtSale: item.costCurrencyAtSale || matchedCurrency,
-        totalCostAtSale: item.totalCostAtSale !== undefined ? item.totalCostAtSale : Number(totalCostAccumulated.toFixed(2)),
-        profitAtSale: item.profitAtSale !== undefined ? item.profitAtSale : Number(profitAtSale.toFixed(2)),
-        consumedBatches,
-      };
-    });
-
-    this.saveProducts(products);
-    this.saveInventoryBatches(batches);
-
-    // Requirement 3 & B1: Consume oldest customer credits first and record allocations
-    let appliedCredit = 0;
-    const unpaidInvoiceAmount = invoiceData.finalTotal - (invoiceData.paidAmount || 0);
-    const newInvoiceId = 'inv_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
-    const newAllocations: CustomerCreditAllocation[] = [];
-
-    if (unpaidInvoiceAmount > 0 && invoiceData.customerId) {
-      const allCredits = this.getCustomerCredits();
-      const eligibleCredits = allCredits
-        .filter((c) => c.customerId === invoiceData.customerId && c.currency === invoiceData.currency && c.remainingAmount > 0)
-        .sort((a, b) => new Date(a.date || a.createdAt).getTime() - new Date(b.date || b.createdAt).getTime());
-
-      let needed = unpaidInvoiceAmount;
-      for (const cred of eligibleCredits) {
-        const consume = Math.min(needed, cred.remainingAmount);
-        cred.remainingAmount = Number((cred.remainingAmount - consume).toFixed(4));
-        cred.updatedAt = new Date().toISOString();
-        needed = Number((needed - consume).toFixed(4));
-        appliedCredit = Number((appliedCredit + consume).toFixed(4));
-
-        newAllocations.push({
-          id: 'cca_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
-          invoiceId: newInvoiceId,
-          creditId: cred.id,
+      // Record linked CustomerPayment if checkout cash covers old USD and/or old SYP debt
+      if (
+        dist &&
+        invoiceData.customerId &&
+        (dist.allocatedToOldUSD > 0.0001 || dist.allocatedToOldSYP > 0.5)
+      ) {
+        const payments = this.getCustomerPayments();
+        const nonCurrentAmount = Math.max(
+          0,
+          dist.receivedCurrency === 'USD'
+            ? Number((dist.receivedAmount - dist.allocatedToCurrentInvoiceInPaymentCurrency).toFixed(4))
+            : Math.round(dist.receivedAmount - dist.allocatedToCurrentInvoiceInPaymentCurrency)
+        );
+        const linkedPaymentId =
+          'pay_inv_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+        const linkedPayment: CustomerPayment = {
+          id: linkedPaymentId,
           customerId: invoiceData.customerId,
-          amountUsed: consume,
-          currency: invoiceData.currency,
+          customerName: invoiceData.customerName,
+          amount: nonCurrentAmount,
+          currency: dist.receivedCurrency,
+          date: invoiceData.date || new Date().toISOString(),
+          paymentMethod: resolvedPaymentMethod,
+          exchangeRate: dist.paymentExchangeRate,
+          paymentOriginalCurrency: dist.receivedCurrency,
+          paymentOriginalAmount: dist.receivedAmount,
+          allocationUSD: dist.allocatedToOldUSD,
+          allocationSYP: dist.allocatedToOldSYP,
+          relatedInvoiceId: newInvoiceId,
+          invoiceNumber: resolvedInvoiceNumber,
+          includedInInvoiceCash: true,
+          allocatedToCurrentInvoice: dist.allocatedToCurrentInvoiceInInvoiceCurrency,
+          allocatedToCurrentInvoiceCurrency: invoiceData.currency,
+          excessCreditAmount: dist.excessCreditAmount,
+          excessCreditCurrency: dist.excessCreditCurrency,
+          allocation: {
+            originalPaymentCurrency: dist.receivedCurrency,
+            originalPaymentAmount: dist.receivedAmount,
+            exchangeRate: dist.paymentExchangeRate,
+            sypDebtCovered: dist.allocatedToOldSYP,
+            usdDebtCovered: dist.allocatedToOldUSD,
+            remainingSYP: Math.max(0, Math.round(prevDual.syp - dist.allocatedToOldSYP)),
+            remainingUSD: Math.max(0, Number((prevDual.usd - dist.allocatedToOldUSD).toFixed(4))),
+            creditSYP: dist.excessCreditCurrency === 'SYP' ? dist.excessCreditAmount : 0,
+            creditUSD: dist.excessCreditCurrency === 'USD' ? dist.excessCreditAmount : 0,
+          },
+          notes: `دفعة مرتبطة بفاتورة بيع ${resolvedInvoiceNumber}`,
           createdAt: new Date().toISOString(),
+        };
+        payments.unshift(linkedPayment);
+        this.saveCustomerPayments(payments);
+        dist.linkedCustomerPaymentId = linkedPaymentId;
+      }
+
+      // Record CustomerCredit if excess credit arises from checkout
+      const excessCreditAmt = dist
+        ? dist.excessCreditAmount
+        : Math.max(0, cashPaidAtSale - invoiceData.finalTotal);
+      if (excessCreditAmt > 0.0001 && invoiceData.customerId) {
+        let creditAmount = excessCreditAmt;
+        let creditCurr: Currency = dist
+          ? dist.excessCreditCurrency
+          : (invoiceData.paidOriginalCurrency || invoiceData.currency);
+        if (
+          !dist &&
+          invoiceData.paidOriginalCurrency &&
+          invoiceData.paidOriginalCurrency !== invoiceData.currency &&
+          invoiceData.paymentExchangeRate &&
+          invoiceData.paymentExchangeRate > 0
+        ) {
+          creditAmount =
+            invoiceData.paidOriginalCurrency === 'USD'
+              ? Number((excessCreditAmt / invoiceData.paymentExchangeRate).toFixed(4))
+              : Math.round(excessCreditAmt * invoiceData.paymentExchangeRate);
+        }
+        const credits = this.getCustomerCredits();
+        credits.push({
+          id: 'cc_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+          customerId: invoiceData.customerId,
+          customerName: invoiceData.customerName,
+          amount: creditAmount,
+          remainingAmount: creditAmount,
+          currency: creditCurr,
+          sourceType: 'payment_excess',
+          sourceReferenceId: newInvoiceId,
+          date: invoiceData.date || new Date().toISOString(),
+          notes: `رصيد دائن زائد من فاتورة بيع ${resolvedInvoiceNumber}`,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
         });
-
-        if (needed <= 0) break;
+        this.saveCustomerCredits(credits);
       }
 
-      if (appliedCredit > 0) {
-        this.saveCustomerCredits(allCredits);
-        const existingAllocations = this.getCustomerCreditAllocations();
-        this.saveCustomerCreditAllocations([...newAllocations, ...existingAllocations]);
-      }
-    }
+      const recomputedTotalCost = Number(
+        enrichedItems.reduce((sum, it) => sum + (it.totalCostAtSale || 0), 0).toFixed(2)
+      );
+      const recomputedExpectedProfit = Number(((invoiceData.finalTotal || 0) - recomputedTotalCost).toFixed(2));
 
-    const finalPaidAmount = (invoiceData.paidAmount || 0) + appliedCredit;
-    const finalRemainingDebt = Math.max(0, invoiceData.finalTotal - finalPaidAmount);
+      const newInvoice: Invoice = {
+        ...invoiceData,
+        invoiceNumber: resolvedInvoiceNumber,
+        id: newInvoiceId,
+        paidAmount: finalPaidAmount,
+        remainingDebt: finalRemainingDebt,
+        paidOriginalAmount: resolvedPaidOriginalAmount,
+        paidOriginalCurrency: resolvedPaidOriginalCurrency,
+        paymentExchangeRate: resolvedPaymentExchangeRate,
+        paymentMethod: resolvedPaymentMethod,
+        paymentDistribution: dist,
+        creditUsed: appliedCredit,
+        creditApplied: appliedCredit,
+        exchangeRate: rate,
+        totalCost: recomputedTotalCost,
+        expectedProfit: recomputedExpectedProfit,
+        items: enrichedItems,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
 
-    const newInvoice: Invoice = {
-      ...invoiceData,
-      id: newInvoiceId,
-      paidAmount: finalPaidAmount,
-      remainingDebt: finalRemainingDebt,
-      creditUsed: appliedCredit,
-      creditApplied: appliedCredit,
-      exchangeRate: rate,
-      items: enrichedItems,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-
-    invoices.unshift(newInvoice);
-    this.saveInvoices(invoices);
-    return newInvoice;
+      invoices.unshift(newInvoice);
+      this.saveInvoices(invoices);
+      return newInvoice;
     });
   }
 
-  // Edit invoice: restore previous items stock, deduct new items stock, update invoice
+  private static async verifyInvoiceAndStockInSqlite(db: any, invoiceId: string, involvedProductIds: string[]): Promise<void> {
+    const invRes = await db.query(
+      'SELECT id, finalTotal, paidAmount, remainingDebt FROM invoices WHERE id = ?;',
+      [invoiceId]
+    );
+    if (!invRes.values || invRes.values.length !== 1) {
+      throw new Error('فشل التحقق من وجود الفاتورة في قاعدة البيانات المحلية.');
+    }
+    const uniqueProdIds = Array.from(new Set(involvedProductIds));
+    for (const pid of uniqueProdIds) {
+      const pRes = await db.query('SELECT totalPiecesInStock FROM products WHERE id = ?;', [pid]);
+      if (!pRes.values || pRes.values.length !== 1) {
+        throw new Error('فشل التحقق من سجل المخزون في قاعدة البيانات المحلية.');
+      }
+      const bCountRes = await db.query(
+        'SELECT COUNT(*) AS cnt, COALESCE(SUM(remainingPieces), 0) AS batchSum FROM inventory_batches WHERE productId = ?;',
+        [pid]
+      );
+      const bCount = Number(bCountRes.values?.[0]?.cnt ?? 0);
+      if (bCount > 0) {
+        const pStock = Number(pRes.values[0].totalPiecesInStock);
+        const bSum = Number(bCountRes.values[0].batchSum);
+        if (pStock !== bSum) {
+          throw new Error(`انحراف في مطابقة المخزون مع الدفعات داخل SQLite للمنتج (${pid}).`);
+        }
+      }
+    }
+  }
+
+  /**
+   * إنشاء فاتورة بيع مع انتظار الحفظ الفعلي في SQLite والتحقق بالاستعلام المرتجع
+   */
+  static async createInvoiceVerified(
+    invoiceData: Omit<Invoice, 'id' | 'createdAt' | 'updatedAt'>
+  ): Promise<Invoice> {
+    return await this.atomicVerified(
+      () => this.createInvoice(invoiceData),
+      async (db, created) => {
+        await this.verifyInvoiceAndStockInSqlite(
+          db,
+          created.id,
+          created.items.map((it) => it.productId)
+        );
+      }
+    );
+  }
+
+  // Edit invoice: restore previous items stock, deduct new items stock, update invoice & credits
   static updateInvoice(updatedInvoice: Invoice): void {
     this.atomic(() => {
       const invoices = this.getInvoices();
       const existingIndex = invoices.findIndex((i) => i.id === updatedInvoice.id);
-      if (existingIndex === -1) return;
+      if (existingIndex === -1) {
+        throw new Error('الفاتورة المطلوب تعديلها غير موجودة.');
+      }
 
       const oldInvoice = invoices[existingIndex];
+      const normalizedNumber = (updatedInvoice.invoiceNumber || oldInvoice.invoiceNumber || '').trim().toUpperCase();
+      if (
+        normalizedNumber &&
+        invoices.some((i) => i.id !== updatedInvoice.id && (i.invoiceNumber || '').trim().toUpperCase() === normalizedNumber)
+      ) {
+        throw new Error(`رقم الفاتورة (${updatedInvoice.invoiceNumber}) مسجل مسبقاً لفاتورة أخرى.`);
+      }
+
       const products = this.getProducts();
 
       // Check stock availability after restoring old items
@@ -1078,21 +1426,27 @@ export class LocalDatabase {
 
       const requestedPiecesByProduct = new Map<string, number>();
       for (const newItem of updatedInvoice.items) {
+        if (!Number.isFinite(newItem.totalPieces) || newItem.totalPieces <= 0) {
+          throw new Error(`الكمية المطلوبة للصنف (${newItem.productName || newItem.productId}) غير صالحة.`);
+        }
         const cur = requestedPiecesByProduct.get(newItem.productId) || 0;
         requestedPiecesByProduct.set(newItem.productId, cur + newItem.totalPieces);
       }
 
       for (const [prodId, reqPieces] of requestedPiecesByProduct.entries()) {
+        const product = products.find((p) => p.id === prodId);
+        if (!product) {
+          throw new Error('أحد الأصناف المحددة غير موجود في قاعدة بيانات المستودع.');
+        }
         const avail = effectiveStock.get(prodId) ?? 0;
         if (reqPieces > avail) {
-          const product = products.find((p) => p.id === prodId);
-          const ppc = product?.piecesPerCarton || 1;
+          const ppc = product.piecesPerCarton || 1;
           const availableCartons = Math.floor(avail / ppc);
           const availableLoose = avail % ppc;
           const reqCartons = Math.floor(reqPieces / ppc);
           const reqLoose = reqPieces % ppc;
           throw new Error(
-            `الكمية المطلوبة من (${product?.name || 'المنتج'}) هي ${reqCartons} كرتونة${reqLoose > 0 ? ` و ${reqLoose} قطعة` : ''}، بينما المتاح بعد إعادة الفاتورة السابقة هو ${availableCartons} كرتونة${availableLoose > 0 ? ` و ${availableLoose} قطعة` : ''} فقط. لا يمكن تجاوز المخزون.`
+            `الكمية المطلوبة من (${product.name}) هي ${reqCartons} كرتونة${reqLoose > 0 ? ` و ${reqLoose} قطعة` : ''}، بينما المتاح بعد إعادة الفاتورة السابقة هو ${availableCartons} كرتونة${availableLoose > 0 ? ` و ${availableLoose} قطعة` : ''} فقط. لا يمكن تجاوز المخزون.`
           );
         }
       }
@@ -1130,62 +1484,82 @@ export class LocalDatabase {
       // 2. Apply new stock deduction & allocate batches via FIFO
       const rate = updatedInvoice.exchangeRate || oldInvoice.exchangeRate || this.getSettings().exchangeRate || 15000;
       const enrichedItems = updatedInvoice.items.map((item) => {
-        const product = products.find((p) => p.id === item.productId);
-        if (product) {
-          product.totalPiecesInStock = product.totalPiecesInStock - item.totalPieces;
-          product.updatedAt = new Date().toISOString();
-        }
+        const product = products.find((p) => p.id === item.productId)!;
+        product.totalPiecesInStock = product.totalPiecesInStock - item.totalPieces;
+        product.updatedAt = new Date().toISOString();
 
         let piecesToAllocate = item.totalPieces;
         let totalCostAccumulated = 0;
-        let matchedCost = product?.purchaseCost || 0;
-        let matchedCurrency = product?.costCurrency || 'SYP';
+        let matchedCost = product.purchaseCost || 0;
+        let matchedCurrency = product.costCurrency || 'SYP';
         const ppc = item.piecesPerCarton || 1;
         const consumedBatches: Array<{ batchId: string; pieces: number }> = [];
 
-        for (const b of batches) {
-          if (b.productId === item.productId && b.remainingPieces > 0) {
-            const used = Math.min(piecesToAllocate, b.remainingPieces);
-            b.remainingPieces -= used;
-            piecesToAllocate -= used;
-            matchedCost = b.unitCost;
-            matchedCurrency = b.currency;
-            consumedBatches.push({ batchId: b.id, pieces: used });
+        const productHasBatches = batches.some((b) => b.productId === item.productId);
+        const candidateBatches = batches
+          .filter((b) => b.productId === item.productId && b.remainingPieces > 0)
+          .sort((a, b) => {
+            const openA = a.supplierId === 'opening_stock';
+            const openB = b.supplierId === 'opening_stock';
+            if (openA !== openB) return openA ? -1 : 1;
+            return new Date(a.date || a.createdAt).getTime() - new Date(b.date || b.createdAt).getTime();
+          });
 
-            const sliceCost = (used / ppc) * b.unitCost;
-            if (b.currency === updatedInvoice.currency) {
-              totalCostAccumulated += sliceCost;
-            } else if (updatedInvoice.currency === 'USD' && b.currency === 'SYP') {
-              totalCostAccumulated += (sliceCost / (b.exchangeRate || rate));
-            } else {
-              totalCostAccumulated += (sliceCost * (b.exchangeRate || rate));
-            }
+        for (const b of candidateBatches) {
+          const used = Math.min(piecesToAllocate, b.remainingPieces);
+          b.remainingPieces -= used;
+          piecesToAllocate -= used;
+          matchedCost = b.unitCost;
+          matchedCurrency = b.currency;
+          consumedBatches.push({ batchId: b.id, pieces: used });
 
-            if (piecesToAllocate <= 0) break;
+          const sliceCost = (used / ppc) * b.unitCost;
+          if (b.currency === updatedInvoice.currency) {
+            totalCostAccumulated += sliceCost;
+          } else if (updatedInvoice.currency === 'USD' && b.currency === 'SYP') {
+            totalCostAccumulated += sliceCost / (b.exchangeRate || rate);
+          } else {
+            totalCostAccumulated += sliceCost * (b.exchangeRate || rate);
           }
+
+          if (piecesToAllocate <= 0) break;
         }
 
-        if (piecesToAllocate > 0 && product) {
+        if (piecesToAllocate > 0) {
+          if (productHasBatches) {
+            throw new Error(
+              `تعذر تخصيص كامل الكمية المعدلة من دفعات المخزون للصنف (${product.name}). تم إلغاء التعديل حفاظاً على سلامة المخزون.`
+            );
+          }
           const sliceCost = (piecesToAllocate / ppc) * product.purchaseCost;
           if (product.costCurrency === updatedInvoice.currency) {
             totalCostAccumulated += sliceCost;
           } else if (updatedInvoice.currency === 'USD' && product.costCurrency === 'SYP') {
-            totalCostAccumulated += (sliceCost / rate);
+            totalCostAccumulated += sliceCost / rate;
           } else {
-            totalCostAccumulated += (sliceCost * rate);
+            totalCostAccumulated += sliceCost * rate;
           }
         }
 
         const cartonsEquivalent = item.totalPieces / ppc;
-        const effectiveUnitCost = cartonsEquivalent > 0 ? (totalCostAccumulated / cartonsEquivalent) : matchedCost;
-        const profitAtSale = item.itemTotal - totalCostAccumulated;
+        const effectiveUnitCost = cartonsEquivalent > 0 ? totalCostAccumulated / cartonsEquivalent : matchedCost;
+        const hasFifoBatches = consumedBatches.length > 0;
+        const authoritativeCost = hasFifoBatches
+          ? Number(totalCostAccumulated.toFixed(2))
+          : item.totalCostAtSale !== undefined
+          ? item.totalCostAtSale
+          : Number(totalCostAccumulated.toFixed(2));
+        const authoritativeUnitCost = hasFifoBatches
+          ? Number(effectiveUnitCost.toFixed(2))
+          : item.costPriceAtSale || Number(effectiveUnitCost.toFixed(2));
+        const authoritativeProfit = Number((item.itemTotal - authoritativeCost).toFixed(2));
 
         return {
           ...item,
-          costPriceAtSale: Number(effectiveUnitCost.toFixed(2)),
-          costCurrencyAtSale: matchedCurrency,
-          totalCostAtSale: Number(totalCostAccumulated.toFixed(2)),
-          profitAtSale: Number(profitAtSale.toFixed(2)),
+          costPriceAtSale: authoritativeUnitCost,
+          costCurrencyAtSale: hasFifoBatches ? matchedCurrency : (item.costCurrencyAtSale || matchedCurrency),
+          totalCostAtSale: authoritativeCost,
+          profitAtSale: hasFifoBatches ? authoritativeProfit : (item.profitAtSale !== undefined ? item.profitAtSale : authoritativeProfit),
           consumedBatches,
         };
       });
@@ -1193,14 +1567,297 @@ export class LocalDatabase {
       this.saveProducts(products);
       this.saveInventoryBatches(batches);
 
+      const involvedProdIds = new Set([
+        ...oldInvoice.items.map((it) => it.productId),
+        ...enrichedItems.map((it) => it.productId),
+      ]);
+      const prodIdsWithBatches = new Set(batches.map((b) => b.productId));
+      const discrepancies = this.reconcileInventory().filter(
+        (d) => involvedProdIds.has(d.productId) && prodIdsWithBatches.has(d.productId)
+      );
+      if (discrepancies.length > 0) {
+        throw new Error(
+          `انحراف في تماسك المخزون بعد تعديل الفاتورة: ${discrepancies
+            .map((d) => `${d.productName} (المخزون: ${d.productStock}، الدفعات: ${d.batchesRemaining})`)
+            .join('، ')}`
+        );
+      }
+
+      // 3. Guard & reverse any prior CustomerPayment + CustomerCredit linked to oldInvoice.id
+      const allPayments = this.getCustomerPayments();
+      const linkedOldPayments = allPayments.filter((p) => p.relatedInvoiceId === oldInvoice.id);
+      const linkedOldPaymentIds = new Set(linkedOldPayments.map((p) => p.id));
+
+      let allCredits = this.getCustomerCredits();
+      let allAllocations = this.getCustomerCreditAllocations();
+
+      for (const cred of allCredits) {
+        if (
+          (cred.sourceReferenceId === oldInvoice.id ||
+            (cred.sourceReferenceId && linkedOldPaymentIds.has(cred.sourceReferenceId))) &&
+          cred.sourceType === 'payment_excess'
+        ) {
+          const usedByLater = allAllocations.some(
+            (a) => a.creditId === cred.id && a.invoiceId !== oldInvoice.id
+          );
+          if (usedByLater || cred.amount - cred.remainingAmount > 0.001) {
+            throw new Error(
+              'لا يمكن تعديل هذه الفاتورة لأنها ولّدت رصيداً دائناً للعميل تم استخدامه لاحقاً في فاتورة أخرى.'
+            );
+          }
+        }
+      }
+
+      const oldAllocations = allAllocations.filter((a) => a.invoiceId === oldInvoice.id);
+      if (oldAllocations.length > 0) {
+        for (const alloc of oldAllocations) {
+          const cred = allCredits.find((c) => c.id === alloc.creditId);
+          if (cred) {
+            cred.remainingAmount = Number((cred.remainingAmount + alloc.amountUsed).toFixed(4));
+            cred.updatedAt = new Date().toISOString();
+          }
+        }
+        allAllocations = allAllocations.filter((a) => a.invoiceId !== oldInvoice.id);
+      } else {
+        const oldCreditUsed = oldInvoice.creditApplied || oldInvoice.creditUsed || 0;
+        if (oldCreditUsed > 0 && oldInvoice.customerId) {
+          let leftToRestore = oldCreditUsed;
+          for (const cred of allCredits) {
+            if (cred.customerId === oldInvoice.customerId && cred.currency === oldInvoice.currency) {
+              const maxRestore = cred.amount - cred.remainingAmount;
+              if (maxRestore > 0) {
+                const restore = Math.min(leftToRestore, maxRestore);
+                cred.remainingAmount = Number((cred.remainingAmount + restore).toFixed(4));
+                cred.updatedAt = new Date().toISOString();
+                leftToRestore = Number((leftToRestore - restore).toFixed(4));
+                if (leftToRestore <= 0) break;
+              }
+            }
+          }
+        }
+      }
+
+      // Remove excess credits and linked CustomerPayments previously created by oldInvoice
+      allCredits = allCredits.filter(
+        (c) =>
+          !(
+            c.sourceType === 'payment_excess' &&
+            (c.sourceReferenceId === oldInvoice.id ||
+              (c.sourceReferenceId && linkedOldPaymentIds.has(c.sourceReferenceId)))
+          )
+      );
+      const remainingPayments = allPayments.filter((p) => p.relatedInvoiceId !== oldInvoice.id);
+      if (linkedOldPaymentIds.size > 0) {
+        this.saveCustomerPayments(remainingPayments);
+        const cleanedCashTxs = this.getCashTransactions().filter(
+          (c) => !c.relatedEntityId || !linkedOldPaymentIds.has(c.relatedEntityId)
+        );
+        this.saveCashTransactions(cleanedCashTxs);
+      }
+      this.saveCustomerCredits(allCredits);
+      this.saveCustomerCreditAllocations(allAllocations);
+
+      // 4. Re-apply customer credits & new split payment distribution
+      const newDist = updatedInvoice.paymentDistribution
+        ? { ...updatedInvoice.paymentDistribution }
+        : undefined;
+      const prevDualBeforeEdit = updatedInvoice.customerId
+        ? this.getCustomerBalanceExcludingInvoice(updatedInvoice.customerId, oldInvoice.id)
+        : { syp: 0, usd: 0, creditSYP: 0, creditUSD: 0 };
+
+      const passedCredit = updatedInvoice.creditApplied || updatedInvoice.creditUsed || 0;
+      let cashPaidAtSale = Math.max(0, (updatedInvoice.paidAmount || 0) - passedCredit);
+      let resolvedPaidOriginalAmount = updatedInvoice.paidOriginalAmount;
+      let resolvedPaidOriginalCurrency = updatedInvoice.paidOriginalCurrency;
+      let resolvedPaymentExchangeRate = updatedInvoice.paymentExchangeRate;
+      let resolvedPaymentMethod: 'cash' | 'transfer' =
+        updatedInvoice.paymentMethod === 'transfer' ? 'transfer' : 'cash';
+
+      if (newDist) {
+        if (newDist.allocatedToOldUSD > prevDualBeforeEdit.usd + 0.01) {
+          throw new Error(
+            `المبلغ المخصص لسداد دين الدولار السابق (${newDist.allocatedToOldUSD.toLocaleString('en-US')} $) يتجاوز رصيد العميل المتاح (${prevDualBeforeEdit.usd.toLocaleString('en-US')} $).`
+          );
+        }
+        if (newDist.allocatedToOldSYP > prevDualBeforeEdit.syp + 5) {
+          throw new Error(
+            `المبلغ المخصص لسداد دين الليرة السابق (${newDist.allocatedToOldSYP.toLocaleString('en-US')} ل.س) يتجاوز رصيد العميل المتاح (${prevDualBeforeEdit.syp.toLocaleString('en-US')} ل.س).`
+          );
+        }
+        cashPaidAtSale = Math.max(0, newDist.allocatedToCurrentInvoiceInInvoiceCurrency || 0);
+        resolvedPaidOriginalAmount = newDist.receivedAmount;
+        resolvedPaidOriginalCurrency = newDist.receivedCurrency;
+        resolvedPaymentExchangeRate = newDist.paymentExchangeRate;
+        resolvedPaymentMethod = newDist.paymentMethod || resolvedPaymentMethod;
+      }
+
+      let appliedCredit = 0;
+      const unpaidInvoiceAmount = Math.max(0, updatedInvoice.finalTotal - cashPaidAtSale);
+      const newAllocations: CustomerCreditAllocation[] = [];
+
+      if (unpaidInvoiceAmount > 0 && updatedInvoice.customerId) {
+        const eligibleCredits = allCredits
+          .filter((c) => c.customerId === updatedInvoice.customerId && c.currency === updatedInvoice.currency && c.remainingAmount > 0)
+          .sort((a, b) => new Date(a.date || a.createdAt).getTime() - new Date(b.date || b.createdAt).getTime());
+
+        let needed = unpaidInvoiceAmount;
+        for (const cred of eligibleCredits) {
+          const consume = Math.min(needed, cred.remainingAmount);
+          cred.remainingAmount = Number((cred.remainingAmount - consume).toFixed(4));
+          cred.updatedAt = new Date().toISOString();
+          needed = Number((needed - consume).toFixed(4));
+          appliedCredit = Number((appliedCredit + consume).toFixed(4));
+
+          newAllocations.push({
+            id: 'cca_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+            invoiceId: updatedInvoice.id,
+            creditId: cred.id,
+            customerId: updatedInvoice.customerId,
+            amountUsed: consume,
+            currency: updatedInvoice.currency,
+            createdAt: new Date().toISOString(),
+          });
+
+          if (needed <= 0) break;
+        }
+      }
+
+      const finalPaidAmount = cashPaidAtSale + appliedCredit;
+      const finalRemainingDebt = Math.max(0, updatedInvoice.finalTotal - finalPaidAmount);
+
+      if (
+        newDist &&
+        updatedInvoice.customerId &&
+        (newDist.allocatedToOldUSD > 0.0001 || newDist.allocatedToOldSYP > 0.5)
+      ) {
+        const nonCurrentAmount = Math.max(
+          0,
+          newDist.receivedCurrency === 'USD'
+            ? Number((newDist.receivedAmount - newDist.allocatedToCurrentInvoiceInPaymentCurrency).toFixed(4))
+            : Math.round(newDist.receivedAmount - newDist.allocatedToCurrentInvoiceInPaymentCurrency)
+        );
+        const linkedPaymentId =
+          'pay_inv_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+        const linkedPayment: CustomerPayment = {
+          id: linkedPaymentId,
+          customerId: updatedInvoice.customerId,
+          customerName: updatedInvoice.customerName,
+          amount: nonCurrentAmount,
+          currency: newDist.receivedCurrency,
+          date: updatedInvoice.date || new Date().toISOString(),
+          paymentMethod: resolvedPaymentMethod,
+          exchangeRate: newDist.paymentExchangeRate,
+          paymentOriginalCurrency: newDist.receivedCurrency,
+          paymentOriginalAmount: newDist.receivedAmount,
+          allocationUSD: newDist.allocatedToOldUSD,
+          allocationSYP: newDist.allocatedToOldSYP,
+          relatedInvoiceId: updatedInvoice.id,
+          invoiceNumber: updatedInvoice.invoiceNumber,
+          includedInInvoiceCash: true,
+          allocatedToCurrentInvoice: newDist.allocatedToCurrentInvoiceInInvoiceCurrency,
+          allocatedToCurrentInvoiceCurrency: updatedInvoice.currency,
+          excessCreditAmount: newDist.excessCreditAmount,
+          excessCreditCurrency: newDist.excessCreditCurrency,
+          allocation: {
+            originalPaymentCurrency: newDist.receivedCurrency,
+            originalPaymentAmount: newDist.receivedAmount,
+            exchangeRate: newDist.paymentExchangeRate,
+            sypDebtCovered: newDist.allocatedToOldSYP,
+            usdDebtCovered: newDist.allocatedToOldUSD,
+            remainingSYP: Math.max(0, Math.round(prevDualBeforeEdit.syp - newDist.allocatedToOldSYP)),
+            remainingUSD: Math.max(0, Number((prevDualBeforeEdit.usd - newDist.allocatedToOldUSD).toFixed(4))),
+            creditSYP: newDist.excessCreditCurrency === 'SYP' ? newDist.excessCreditAmount : 0,
+            creditUSD: newDist.excessCreditCurrency === 'USD' ? newDist.excessCreditAmount : 0,
+          },
+          notes: `دفعة مرتبطة بفاتورة بيع ${updatedInvoice.invoiceNumber}`,
+          createdAt: new Date().toISOString(),
+        };
+        remainingPayments.unshift(linkedPayment);
+        this.saveCustomerPayments(remainingPayments);
+        newDist.linkedCustomerPaymentId = linkedPaymentId;
+      }
+
+      // Record new CustomerCredit if excess credit arises at checkout
+      const excessCreditAmt = newDist
+        ? newDist.excessCreditAmount
+        : Math.max(0, cashPaidAtSale - updatedInvoice.finalTotal);
+      if (excessCreditAmt > 0.0001 && updatedInvoice.customerId) {
+        let creditAmount = excessCreditAmt;
+        const creditCurr: Currency = newDist
+          ? newDist.excessCreditCurrency
+          : (updatedInvoice.paidOriginalCurrency || updatedInvoice.currency);
+        if (
+          !newDist &&
+          updatedInvoice.paidOriginalCurrency &&
+          updatedInvoice.paidOriginalCurrency !== updatedInvoice.currency &&
+          updatedInvoice.paymentExchangeRate &&
+          updatedInvoice.paymentExchangeRate > 0
+        ) {
+          creditAmount =
+            updatedInvoice.paidOriginalCurrency === 'USD'
+              ? Number((excessCreditAmt / updatedInvoice.paymentExchangeRate).toFixed(4))
+              : Math.round(excessCreditAmt * updatedInvoice.paymentExchangeRate);
+        }
+        allCredits.push({
+          id: 'cc_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+          customerId: updatedInvoice.customerId,
+          customerName: updatedInvoice.customerName,
+          amount: creditAmount,
+          remainingAmount: creditAmount,
+          currency: creditCurr,
+          sourceType: 'payment_excess',
+          sourceReferenceId: updatedInvoice.id,
+          date: updatedInvoice.date || new Date().toISOString(),
+          notes: `رصيد دائن زائد من فاتورة بيع ${updatedInvoice.invoiceNumber}`,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        });
+      }
+
+      this.saveCustomerCredits(allCredits);
+      this.saveCustomerCreditAllocations([...newAllocations, ...allAllocations]);
+
+      const recomputedTotalCost = Number(
+        enrichedItems.reduce((sum, it) => sum + (it.totalCostAtSale || 0), 0).toFixed(2)
+      );
+      const recomputedExpectedProfit = Number(((updatedInvoice.finalTotal || 0) - recomputedTotalCost).toFixed(2));
+
       invoices[existingIndex] = {
         ...updatedInvoice,
         items: enrichedItems,
+        paidAmount: finalPaidAmount,
+        remainingDebt: finalRemainingDebt,
+        paidOriginalAmount: resolvedPaidOriginalAmount,
+        paidOriginalCurrency: resolvedPaidOriginalCurrency,
+        paymentExchangeRate: resolvedPaymentExchangeRate,
+        paymentMethod: resolvedPaymentMethod,
+        paymentDistribution: newDist,
+        creditUsed: appliedCredit,
+        creditApplied: appliedCredit,
         exchangeRate: rate,
+        totalCost: recomputedTotalCost,
+        expectedProfit: recomputedExpectedProfit,
         updatedAt: new Date().toISOString(),
       };
       this.saveInvoices(invoices);
     });
+  }
+
+  /**
+   * تعديل فاتورة بيع مع انتظار الحفظ الفعلي في SQLite والتحقق بالاستعلام المرتجع
+   */
+  static async updateInvoiceVerified(updatedInvoice: Invoice): Promise<void> {
+    const oldInvoice = this.getInvoices().find((i) => i.id === updatedInvoice.id);
+    const involvedProductIds = [
+      ...(oldInvoice ? oldInvoice.items.map((it) => it.productId) : []),
+      ...updatedInvoice.items.map((it) => it.productId),
+    ];
+    await this.atomicVerified(
+      () => this.updateInvoice(updatedInvoice),
+      async (db) => {
+        await this.verifyInvoiceAndStockInSqlite(db, updatedInvoice.id, involvedProductIds);
+      }
+    );
   }
 
   // Delete invoice: restore inventory back to stock and remove invoice
@@ -1209,6 +1866,29 @@ export class LocalDatabase {
       const invoices = this.getInvoices();
       const targetInvoice = invoices.find((i) => i.id === invoiceId);
       if (!targetInvoice) return;
+
+      const allPayments = this.getCustomerPayments();
+      const linkedPayments = allPayments.filter((p) => p.relatedInvoiceId === invoiceId);
+      const linkedPaymentIds = new Set(linkedPayments.map((p) => p.id));
+      const allCreditsNow = this.getCustomerCredits();
+      const allAllocationsNow = this.getCustomerCreditAllocations();
+
+      for (const cred of allCreditsNow) {
+        if (
+          (cred.sourceReferenceId === invoiceId ||
+            (cred.sourceReferenceId && linkedPaymentIds.has(cred.sourceReferenceId))) &&
+          cred.sourceType === 'payment_excess'
+        ) {
+          const usedByLater = allAllocationsNow.some(
+            (a) => a.creditId === cred.id && a.invoiceId !== invoiceId
+          );
+          if (usedByLater || cred.amount - cred.remainingAmount > 0.001) {
+            throw new Error(
+              'لا يمكن حذف هذه الفاتورة لأنها أنشأت رصيداً دائناً للعميل تم استهلاكه لاحقاً في فاتورة أخرى.'
+            );
+          }
+        }
+      }
 
       // Restore stock
       const products = this.getProducts();
@@ -1247,6 +1927,29 @@ export class LocalDatabase {
       this.saveProducts(products);
       this.saveInventoryBatches(batches);
 
+      const involvedProdIds = new Set(targetInvoice.items.map((it) => it.productId));
+      const prodIdsWithBatches = new Set(batches.map((b) => b.productId));
+      const discrepancies = this.reconcileInventory().filter(
+        (d) => involvedProdIds.has(d.productId) && prodIdsWithBatches.has(d.productId)
+      );
+      if (discrepancies.length > 0) {
+        throw new Error(
+          `انحراف في تماسك المخزون بعد إلغاء الفاتورة: ${discrepancies
+            .map((d) => `${d.productName} (المخزون: ${d.productStock}، الدفعات: ${d.batchesRemaining})`)
+            .join('، ')}`
+        );
+      }
+
+      // Remove linked CustomerPayments (for old debt settled at checkout)
+      if (linkedPaymentIds.size > 0) {
+        this.saveCustomerPayments(allPayments.filter((p) => p.relatedInvoiceId !== invoiceId));
+        this.saveCashTransactions(
+          this.getCashTransactions().filter(
+            (c) => !c.relatedEntityId || !linkedPaymentIds.has(c.relatedEntityId)
+          )
+        );
+      }
+
       // Requirement B2: Restore credit precisely from allocations, with legacy fallback
       const allocations = this.getCustomerCreditAllocations().filter((a) => a.invoiceId === invoiceId);
       if (allocations.length > 0) {
@@ -1282,14 +1985,61 @@ export class LocalDatabase {
         }
       }
 
+      // Also remove any excess payment credit created by this invoice or its linked payments
+      const currentCredits = this.getCustomerCredits();
+      const creditsAfterExcessCleanup = currentCredits.filter(
+        (c) =>
+          !(
+            c.sourceType === 'payment_excess' &&
+            (c.sourceReferenceId === invoiceId ||
+              (c.sourceReferenceId && linkedPaymentIds.has(c.sourceReferenceId)))
+          )
+      );
+      if (creditsAfterExcessCleanup.length !== currentCredits.length) {
+        this.saveCustomerCredits(creditsAfterExcessCleanup);
+      }
+
       const filtered = invoices.filter((i) => i.id !== invoiceId);
       this.saveInvoices(filtered);
     });
   }
 
+  /**
+   * حذف فاتورة بيع مع انتظار الحفظ الفعلي في SQLite والتحقق بالاستعلام المرتجع
+   */
+  static async deleteInvoiceVerified(invoiceId: string): Promise<void> {
+    const target = this.getInvoices().find((i) => i.id === invoiceId);
+    const involvedProductIds = target ? target.items.map((it) => it.productId) : [];
+    await this.atomicVerified(
+      () => this.deleteInvoice(invoiceId),
+      async (db) => {
+        const invRes = await db.query('SELECT id FROM invoices WHERE id = ?;', [invoiceId]);
+        if (invRes.values && invRes.values.length > 0) {
+          throw new Error('فشل التحقق من حذف الفاتورة في قاعدة البيانات المحلية.');
+        }
+        const uniqueProdIds = Array.from(new Set(involvedProductIds));
+        for (const pid of uniqueProdIds) {
+          const pRes = await db.query('SELECT totalPiecesInStock FROM products WHERE id = ?;', [pid]);
+          const bCountRes = await db.query(
+            'SELECT COUNT(*) AS cnt, COALESCE(SUM(remainingPieces), 0) AS batchSum FROM inventory_batches WHERE productId = ?;',
+            [pid]
+          );
+          const bCount = Number(bCountRes.values?.[0]?.cnt ?? 0);
+          if (bCount > 0 && pRes.values && pRes.values.length === 1) {
+            const pStock = Number(pRes.values[0].totalPiecesInStock);
+            const bSum = Number(bCountRes.values[0].batchSum);
+            if (pStock !== bSum) {
+              throw new Error(`انحراف في مطابقة المخزون مع الدفعات داخل SQLite للمنتج (${pid}).`);
+            }
+          }
+        }
+      }
+    );
+  }
+
   // ================= Inventory Batches (FIFO / Batch Costing) =================
   static getInventoryBatches(): InventoryBatch[] {
-    return loadItem<InventoryBatch[]>(STORAGE_KEYS.INVENTORY_BATCHES, initialInventoryBatches);
+    return loadItem<InventoryBatch[]>(STORAGE_KEYS.INVENTORY_BATCHES, []);
   }
 
   static saveInventoryBatches(batches: InventoryBatch[]): void {
@@ -1298,7 +2048,7 @@ export class LocalDatabase {
 
   // ================= Purchase Invoices (فواتير المشتريات) =================
   static getPurchaseInvoices(): PurchaseInvoice[] {
-    return loadItem<PurchaseInvoice[]>(STORAGE_KEYS.PURCHASE_INVOICES, initialPurchaseInvoices);
+    return loadItem<PurchaseInvoice[]>(STORAGE_KEYS.PURCHASE_INVOICES, []);
   }
 
   static savePurchaseInvoices(invoices: PurchaseInvoice[]): void {
@@ -1416,7 +2166,25 @@ export class LocalDatabase {
     invoiceData: Omit<PurchaseInvoice, 'id' | 'createdAt' | 'updatedAt'>
   ): PurchaseInvoice {
     return this.atomic(() => {
+      if (!invoiceData.items || invoiceData.items.length === 0) {
+        throw new Error('يجب أن تحتوي فاتورة المشتريات على صنف واحد على الأقل.');
+      }
+      for (const item of invoiceData.items) {
+        if (!item.totalPieces || item.totalPieces <= 0) {
+          throw new Error(`كمية الصنف (${item.productName}) يجب أن تكون أكبر من صفر.`);
+        }
+      }
+
       const invoices = this.getPurchaseInvoices();
+      const resolvedInvoiceNumber =
+        invoiceData.invoiceNumber && invoiceData.invoiceNumber.trim()
+          ? invoiceData.invoiceNumber.trim()
+          : this.getNextPurchaseInvoiceNumber();
+      const normalizedNumber = resolvedInvoiceNumber.toUpperCase();
+      if (invoices.some((i) => (i.invoiceNumber || '').trim().toUpperCase() === normalizedNumber)) {
+        throw new Error(`لا يمكن تكرار رقم فاتورة المشتريات (${resolvedInvoiceNumber}). يرجى استخدام رقم جديد.`);
+      }
+
       const products = this.getProducts();
 
       // Calculate exact allocation (Requirement 4)
@@ -1431,6 +2199,7 @@ export class LocalDatabase {
 
       const newInvoice: PurchaseInvoice = {
         ...invoiceData,
+        invoiceNumber: resolvedInvoiceNumber,
         id: 'pur_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
         allocation,
         remainingDebtUSD: allocation.finalRemainingDebtUSD,
@@ -1475,6 +2244,16 @@ export class LocalDatabase {
       this.saveInventoryBatches(batches);
       this.saveProducts(products);
 
+      const invoiceProductIds = new Set(newInvoice.items.map((it) => it.productId));
+      const discrepancies = this.reconcileInventory().filter((d) => invoiceProductIds.has(d.productId));
+      if (discrepancies.length > 0) {
+        throw new Error(
+          `انحراف في تماسك المخزون بعد حفظ فاتورة المشتريات: ${discrepancies
+            .map((d) => `${d.productName} (الرصيد: ${d.productStock}، مجموع الدفعات: ${d.batchesRemaining})`)
+            .join(', ')}`
+        );
+      }
+
       invoices.unshift(newInvoice);
       this.savePurchaseInvoices(invoices);
       return newInvoice;
@@ -1483,6 +2262,15 @@ export class LocalDatabase {
 
   static updatePurchaseInvoice(updatedInvoice: PurchaseInvoice): void {
     this.atomic(() => {
+      if (!updatedInvoice.items || updatedInvoice.items.length === 0) {
+        throw new Error('يجب أن تحتوي فاتورة المشتريات على صنف واحد على الأقل.');
+      }
+      for (const item of updatedInvoice.items) {
+        if (!item.totalPieces || item.totalPieces <= 0) {
+          throw new Error(`كمية الصنف (${item.productName}) يجب أن تكون أكبر من صفر.`);
+        }
+      }
+
       const safety = this.canUpdatePurchaseInvoice(updatedInvoice);
       if (!safety.safe) {
         throw new Error(safety.reason || 'لا يمكن تعديل فاتورة الشراء نظراً لوجود استهلاك سابق من بضاعتها.');
@@ -1492,6 +2280,18 @@ export class LocalDatabase {
       const oldIndex = invoices.findIndex((i) => i.id === updatedInvoice.id);
       if (oldIndex === -1) {
         throw new Error('فاتورة الشراء غير موجودة');
+      }
+
+      const normalizedNumber = (updatedInvoice.invoiceNumber || '').trim().toUpperCase();
+      if (
+        normalizedNumber &&
+        invoices.some(
+          (i) =>
+            i.id !== updatedInvoice.id &&
+            (i.invoiceNumber || '').trim().toUpperCase() === normalizedNumber
+        )
+      ) {
+        throw new Error(`لا يمكن تكرار رقم فاتورة المشتريات (${updatedInvoice.invoiceNumber}).`);
       }
 
       const oldInvoice = invoices[oldIndex];
@@ -1573,6 +2373,10 @@ export class LocalDatabase {
           const batchIndex = batches.findIndex((b) => b.id === existingBatch.id);
           if (batchIndex !== -1) {
             const consumed = Math.max(0, batches[batchIndex].quantityTotalPieces - batches[batchIndex].remainingPieces);
+            batches[batchIndex].productName = newItem.productName;
+            batches[batchIndex].supplierId = updatedInvoice.supplierId;
+            batches[batchIndex].supplierName = updatedInvoice.supplierName;
+            batches[batchIndex].date = updatedInvoice.date || batches[batchIndex].date;
             batches[batchIndex].quantityTotalPieces = newItem.totalPieces;
             batches[batchIndex].remainingPieces = newItem.totalPieces - consumed;
             batches[batchIndex].unitCost = newItem.costPerCarton;
@@ -1669,11 +2473,14 @@ export class LocalDatabase {
       const batches = this.getInventoryBatches().filter((b) => b.purchaseInvoiceId !== invoiceId);
       this.saveInventoryBatches(batches);
 
-      // 4. Restore cost if earlier purchase exists
+      // 4. Restore cost if earlier purchase exists (sorted newest-first by invoice date)
+      const sortedRemaining = [...remainingInvoices].sort(
+        (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+      );
       for (const item of target.items) {
         const product = products.find((p) => p.id === item.productId);
         if (product) {
-          for (const pastInv of remainingInvoices) {
+          for (const pastInv of sortedRemaining) {
             const pastItem = pastInv.items.find((it) => it.productId === item.productId);
             if (pastItem && pastItem.costPerCarton > 0) {
               product.purchaseCost = pastItem.costPerCarton;
@@ -1698,9 +2505,116 @@ export class LocalDatabase {
     });
   }
 
+  private static async verifyPurchaseInSqlite(
+    db: { query: (statement: string, values?: any[]) => Promise<{ values?: any[] }> },
+    purchaseId: string,
+    involvedProductIds: string[]
+  ): Promise<void> {
+    const pRes = await db.query('SELECT id FROM purchases WHERE id = ?;', [purchaseId]);
+    if (!pRes.values || pRes.values.length !== 1) {
+      throw new Error('فشل التحقق من وجود فاتورة المشتريات في قاعدة البيانات المحلية.');
+    }
+    const bRes = await db.query(
+      'SELECT COUNT(*) AS cnt FROM inventory_batches WHERE purchaseInvoiceId = ?;',
+      [purchaseId]
+    );
+    const batchCount = Number(bRes.values?.[0]?.cnt ?? 0);
+    if (batchCount <= 0) {
+      throw new Error('فشل التحقق من تسجيل دفعات المخزون لفاتورة المشتريات في قاعدة البيانات.');
+    }
+    const uniqueProdIds = Array.from(new Set(involvedProductIds));
+    for (const pid of uniqueProdIds) {
+      const prodRes = await db.query('SELECT totalPiecesInStock FROM products WHERE id = ?;', [pid]);
+      const sumRes = await db.query(
+        'SELECT COUNT(*) AS cnt, COALESCE(SUM(remainingPieces), 0) AS batchSum FROM inventory_batches WHERE productId = ?;',
+        [pid]
+      );
+      const cnt = Number(sumRes.values?.[0]?.cnt ?? 0);
+      if (cnt > 0 && prodRes.values && prodRes.values.length === 1) {
+        const pStock = Number(prodRes.values[0].totalPiecesInStock);
+        const bSum = Number(sumRes.values?.[0]?.batchSum ?? 0);
+        if (pStock !== bSum) {
+          throw new Error(`انحراف في مطابقة المخزون مع الدفعات داخل SQLite للمنتج (${pid}).`);
+        }
+      }
+    }
+  }
+
+  static async createPurchaseInvoiceVerified(
+    invoiceData: Omit<PurchaseInvoice, 'id' | 'createdAt' | 'updatedAt'>
+  ): Promise<PurchaseInvoice> {
+    const involvedProductIds = invoiceData.items.map((it) => it.productId);
+    let createdPurchase: PurchaseInvoice | null = null;
+    await this.atomicVerified(
+      () => {
+        createdPurchase = this.createPurchaseInvoice(invoiceData);
+      },
+      async (db) => {
+        if (!createdPurchase) {
+          throw new Error('لم يتم إنشاء فاتورة المشتريات.');
+        }
+        await this.verifyPurchaseInSqlite(db, createdPurchase.id, involvedProductIds);
+      }
+    );
+    return createdPurchase!;
+  }
+
+  static async updatePurchaseInvoiceVerified(updatedInvoice: PurchaseInvoice): Promise<void> {
+    const existing = this.getPurchaseInvoices().find((p) => p.id === updatedInvoice.id);
+    const involvedProductIds = Array.from(
+      new Set([
+        ...(existing ? existing.items.map((it) => it.productId) : []),
+        ...updatedInvoice.items.map((it) => it.productId),
+      ])
+    );
+    await this.atomicVerified(
+      () => this.updatePurchaseInvoice(updatedInvoice),
+      async (db) => {
+        await this.verifyPurchaseInSqlite(db, updatedInvoice.id, involvedProductIds);
+      }
+    );
+  }
+
+  static async deletePurchaseInvoiceVerified(invoiceId: string): Promise<void> {
+    const target = this.getPurchaseInvoices().find((p) => p.id === invoiceId);
+    const involvedProductIds = target ? target.items.map((it) => it.productId) : [];
+    await this.atomicVerified(
+      () => this.deletePurchaseInvoice(invoiceId),
+      async (db) => {
+        const pRes = await db.query('SELECT id FROM purchases WHERE id = ?;', [invoiceId]);
+        if (pRes.values && pRes.values.length > 0) {
+          throw new Error('فشل التحقق من حذف فاتورة المشتريات في قاعدة البيانات المحلية.');
+        }
+        const bRes = await db.query(
+          'SELECT COUNT(*) AS cnt FROM inventory_batches WHERE purchaseInvoiceId = ?;',
+          [invoiceId]
+        );
+        if (Number(bRes.values?.[0]?.cnt ?? 0) > 0) {
+          throw new Error('لا تزال دفعات المخزون المرتبطة بالفاتورة المحذوفة موجودة في SQLite.');
+        }
+        const uniqueProdIds = Array.from(new Set(involvedProductIds));
+        for (const pid of uniqueProdIds) {
+          const prodRes = await db.query('SELECT totalPiecesInStock FROM products WHERE id = ?;', [pid]);
+          const sumRes = await db.query(
+            'SELECT COUNT(*) AS cnt, COALESCE(SUM(remainingPieces), 0) AS batchSum FROM inventory_batches WHERE productId = ?;',
+            [pid]
+          );
+          const cnt = Number(sumRes.values?.[0]?.cnt ?? 0);
+          if (cnt > 0 && prodRes.values && prodRes.values.length === 1) {
+            const pStock = Number(prodRes.values[0].totalPiecesInStock);
+            const bSum = Number(sumRes.values?.[0]?.batchSum ?? 0);
+            if (pStock !== bSum) {
+              throw new Error(`انحراف في مطابقة المخزون مع الدفعات داخل SQLite للمنتج (${pid}).`);
+            }
+          }
+        }
+      }
+    );
+  }
+
   // Customers
   static getCustomers(): Customer[] {
-    const list = loadItem<Customer[]>(STORAGE_KEYS.CUSTOMERS, initialCustomers);
+    const list = loadItem<Customer[]>(STORAGE_KEYS.CUSTOMERS, []);
     let changed = false;
     const migrated = list.map((c) => {
       if (c.initialDebtSYP === undefined && c.initialDebtUSD === undefined) {
@@ -1877,6 +2791,113 @@ export class LocalDatabase {
     };
   }
 
+  /**
+   * حساب رصيد العميل المزدوج وأرصدته الدائنة قبل فاتورة محددة (يُستخدم أثناء تعديل الفاتورة)
+   */
+  static getCustomerBalanceExcludingInvoice(
+    customerId: string,
+    excludeInvoiceId?: string
+  ): { syp: number; usd: number; creditSYP: number; creditUSD: number } {
+    if (!excludeInvoiceId) {
+      return this.getCustomerDualBalance(customerId);
+    }
+
+    const customer = this.getCustomers().find((c) => c.id === customerId);
+    if (!customer) return { syp: 0, usd: 0, creditSYP: 0, creditUSD: 0 };
+
+    let syp = customer.initialDebtSYP !== undefined
+      ? customer.initialDebtSYP
+      : (customer.currency === 'USD' ? 0 : (customer.initialDebt || 0));
+    let usd = customer.initialDebtUSD !== undefined
+      ? customer.initialDebtUSD
+      : (customer.currency === 'USD' ? (customer.initialDebt || 0) : (customer.initialDebtUSD || 0));
+
+    const invoices = this.getInvoices().filter(
+      (inv) => inv.customerId === customerId && inv.id !== excludeInvoiceId
+    );
+    const allPayments = this.getCustomerPayments().filter((p) => p.customerId === customerId);
+    const linkedPaymentIds = new Set(
+      allPayments.filter((p) => p.relatedInvoiceId === excludeInvoiceId).map((p) => p.id)
+    );
+    const payments = allPayments.filter((p) => p.relatedInvoiceId !== excludeInvoiceId);
+    const defaultRate = this.getSettings().exchangeRate || 15000;
+
+    for (const inv of invoices) {
+      if (inv.isFixedUSD && inv.fixedUSDAmount) {
+        const paidUSD = inv.paidAmount > 0 ? (inv.paidAmount / (inv.fixedExchangeRate || inv.exchangeRate || defaultRate)) : 0;
+        usd += Math.max(0, inv.fixedUSDAmount - paidUSD);
+      } else if (inv.currency === 'USD') {
+        usd += Math.max(0, (inv.finalTotal || 0) - (inv.paidAmount || 0));
+      } else {
+        syp += Math.max(0, (inv.finalTotal || 0) - (inv.paidAmount || 0));
+      }
+    }
+
+    for (const p of payments) {
+      if (p.allocation) {
+        syp -= (p.allocation.sypDebtCovered || 0);
+        usd -= (p.allocation.usdDebtCovered || 0);
+      } else if (p.allocationUSD !== undefined || p.allocationSYP !== undefined) {
+        if (p.allocationUSD) usd -= p.allocationUSD;
+        if (p.allocationSYP) syp -= p.allocationSYP;
+      } else {
+        const pRate = p.exchangeRate || defaultRate;
+        if (p.currency === 'USD') {
+          if (p.targetDebtCurrency === 'SYP') syp -= (p.amount * pRate);
+          else if (usd >= p.amount || syp <= 0) usd -= p.amount;
+          else {
+            const usdCover = Math.max(0, usd);
+            usd -= usdCover;
+            syp -= ((p.amount - usdCover) * pRate);
+          }
+        } else {
+          if (p.targetDebtCurrency === 'USD') usd -= (pRate > 0 ? p.amount / pRate : 0);
+          else if (syp >= p.amount || usd <= 0) syp -= p.amount;
+          else {
+            const sypCover = Math.max(0, syp);
+            syp -= sypCover;
+            usd -= (pRate > 0 ? (p.amount - sypCover) / pRate : 0);
+          }
+        }
+      }
+    }
+
+    const allocationsByExcludedInv = this.getCustomerCreditAllocations().filter(
+      (a) => a.invoiceId === excludeInvoiceId
+    );
+    const restoredByCreditId = new Map<string, number>();
+    for (const alloc of allocationsByExcludedInv) {
+      restoredByCreditId.set(
+        alloc.creditId,
+        (restoredByCreditId.get(alloc.creditId) || 0) + (alloc.amountUsed || 0)
+      );
+    }
+
+    let creditSYP = 0;
+    let creditUSD = 0;
+    for (const c of this.getCustomerCredits().filter((cr) => cr.customerId === customerId)) {
+      if (
+        c.sourceType === 'payment_excess' &&
+        (c.sourceReferenceId === excludeInvoiceId ||
+          (c.sourceReferenceId && linkedPaymentIds.has(c.sourceReferenceId)))
+      ) {
+        continue;
+      }
+      const effRem = (c.remainingAmount || 0) + (restoredByCreditId.get(c.id) || 0);
+      if (effRem > 0) {
+        if (c.currency === 'USD') creditUSD += effRem;
+        else creditSYP += effRem;
+      }
+    }
+
+    return {
+      syp: Math.max(0, Number(syp.toFixed(2))),
+      usd: Math.max(0, Number(usd.toFixed(4))),
+      creditSYP: Math.round(creditSYP),
+      creditUSD: Number(creditUSD.toFixed(4)),
+    };
+  }
+
   // Customer Credits (رصيد العميل الدائن)
   static getCustomerCredits(): CustomerCredit[] {
     return loadItem<CustomerCredit[]>(STORAGE_KEYS.CUSTOMER_CREDITS, []);
@@ -1919,7 +2940,7 @@ export class LocalDatabase {
 
   // Customer Payments
   static getCustomerPayments(): CustomerPayment[] {
-    return loadItem<CustomerPayment[]>(STORAGE_KEYS.CUSTOMER_PAYMENTS, initialCustomerPayments);
+    return loadItem<CustomerPayment[]>(STORAGE_KEYS.CUSTOMER_PAYMENTS, []);
   }
 
   static saveCustomerPayments(payments: CustomerPayment[]): void {
@@ -1960,8 +2981,32 @@ export class LocalDatabase {
       payments.unshift(newPayment);
       this.saveCustomerPayments(payments);
 
-      // Requirement 3 & 4: Automatically create customer credit ledger entry if overpaid
-      if (allocation.creditSYP && allocation.creditSYP > 0) {
+      // Requirement 3 & 4: Automatically create customer credit ledger entry if overpaid in the appropriate currency
+      const preferUsdCredit =
+        (payment.targetDebtCurrency === 'USD' ||
+          (payment.targetDebtCurrency !== 'SYP' &&
+            payment.currency === 'USD' &&
+            currentDual.syp <= 0)) &&
+        (allocation.creditUSD || 0) > 0;
+
+      if (preferUsdCredit) {
+        const credits = this.getCustomerCredits();
+        credits.unshift({
+          id: 'cred_usd_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+          customerId: payment.customerId,
+          customerName: payment.customerName,
+          amount: allocation.creditUSD,
+          remainingAmount: allocation.creditUSD,
+          currency: 'USD',
+          sourceType: 'payment_excess',
+          sourceReferenceId: newPayment.id,
+          date: payment.date || new Date().toISOString(),
+          notes: `رصيد دائن فائض عن سداد الدفعة (${newPayment.amount} ${newPayment.currency})`,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        });
+        this.saveCustomerCredits(credits);
+      } else if (allocation.creditSYP && allocation.creditSYP > 0) {
         const credits = this.getCustomerCredits();
         credits.unshift({
           id: 'cred_syp_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
@@ -2043,14 +3088,83 @@ export class LocalDatabase {
 
   static deleteCustomerPayment(paymentId: string): void {
     this.atomic(() => {
-      const payments = this.getCustomerPayments().filter((p) => p.id !== paymentId);
+      const allPayments = this.getCustomerPayments();
+      const targetPayment = allPayments.find((p) => p.id === paymentId);
+      if (!targetPayment) return;
+
+      const allCredits = this.getCustomerCredits();
+      const relatedCreditIds = new Set<string>();
+      for (const cred of allCredits) {
+        if (cred.sourceReferenceId === paymentId) {
+          if (cred.amount - cred.remainingAmount > 0.001) {
+            throw new Error(
+              'لا يمكن حذف هذه الدفعة لأنها ولّدت رصيداً دائناً للعميل تم استخدامه في فاتورة لاحقة.'
+            );
+          }
+          relatedCreditIds.add(cred.id);
+        }
+      }
+
+      // If this payment was linked to a sales invoice's split payment, sync the parent invoice cash & distribution cleanly
+      if (targetPayment.relatedInvoiceId) {
+        const invoices = this.getInvoices();
+        const invIdx = invoices.findIndex((i) => i.id === targetPayment.relatedInvoiceId);
+        if (invIdx !== -1) {
+          const parentInv = invoices[invIdx];
+          if (targetPayment.includedInInvoiceCash && parentInv.paidOriginalAmount !== undefined) {
+            const newPaidOriginal = Math.max(
+              0,
+              Number((parentInv.paidOriginalAmount - targetPayment.amount).toFixed(4))
+            );
+            const updatedDist = parentInv.paymentDistribution
+              ? {
+                  ...parentInv.paymentDistribution,
+                  receivedAmount: newPaidOriginal,
+                  allocatedToOldUSD: 0,
+                  allocatedToOldUSDInPaymentCurrency: 0,
+                  allocatedToOldSYP: 0,
+                  allocatedToOldSYPInPaymentCurrency: 0,
+                  excessCreditAmount: 0,
+                  linkedCustomerPaymentId: undefined,
+                }
+              : undefined;
+            invoices[invIdx] = {
+              ...parentInv,
+              paidOriginalAmount: newPaidOriginal,
+              paymentDistribution: updatedDist,
+              updatedAt: new Date().toISOString(),
+            };
+            this.saveInvoices(invoices);
+          }
+
+          // Remove any unspent excess credit generated on parentInv if it came from this split payment
+          if ((targetPayment.excessCreditAmount || 0) > 0) {
+            for (const cred of allCredits) {
+              if (
+                cred.sourceReferenceId === parentInv.id &&
+                cred.sourceType === 'payment_excess'
+              ) {
+                if (cred.amount - cred.remainingAmount > 0.001) {
+                  throw new Error(
+                    'لا يمكن حذف هذه الدفعة لأنها تضمنت فائض رصيد دائن تم استخدامه في فاتورة لاحقة.'
+                  );
+                }
+                relatedCreditIds.add(cred.id);
+              }
+            }
+          }
+        }
+      }
+
+      const payments = allPayments.filter((p) => p.id !== paymentId);
       this.saveCustomerPayments(payments);
 
-      // Remove linked customer credits
-      const credits = this.getCustomerCredits().filter((c) => c.sourceReferenceId !== paymentId);
-      this.saveCustomerCredits(credits);
+      // Remove linked unspent customer credits
+      if (relatedCreditIds.size > 0) {
+        this.saveCustomerCredits(allCredits.filter((c) => !relatedCreditIds.has(c.id)));
+      }
 
-      // Remove linked cashbox transaction
+      // Remove linked cashbox transaction (if any standalone)
       const cashTxs = this.getCashTransactions().filter(
         (c) => c.relatedEntityId !== paymentId && c.id !== ('cash_cp_' + paymentId)
       );
@@ -2058,9 +3172,433 @@ export class LocalDatabase {
     });
   }
 
+  /**
+   * بناء كشف حساب العميل الموحد المرتب زمنياً (عملتان مستقلتان + تفاصيل محاصصة الدفعات)
+   */
+  static getCustomerStatement(
+    customerId: string,
+    startDate?: string,
+    endDate?: string
+  ): CustomerStatementSummary | null {
+    const customer = this.getCustomers().find((c) => c.id === customerId);
+    if (!customer) return null;
+
+    const rate = this.getSettings().exchangeRate || 15000;
+    const openingSYP = customer.initialDebtSYP !== undefined
+      ? customer.initialDebtSYP
+      : (customer.currency === 'USD' ? 0 : (customer.initialDebt || 0));
+    const openingUSD = customer.initialDebtUSD !== undefined
+      ? customer.initialDebtUSD
+      : (customer.currency === 'USD' ? (customer.initialDebt || 0) : (customer.initialDebtUSD || 0));
+
+    const custInvoices = this.getInvoices().filter((inv) => inv.customerId === customerId);
+    const custPayments = this.getCustomerPayments().filter((p) => p.customerId === customerId);
+    const custCredits = this.getCustomerCredits().filter((c) => c.customerId === customerId);
+
+    const creditByRefId = new Map<string, CustomerCredit[]>();
+    for (const c of custCredits) {
+      if (c.sourceReferenceId) {
+        const arr = creditByRefId.get(c.sourceReferenceId) || [];
+        arr.push(c);
+        creditByRefId.set(c.sourceReferenceId, arr);
+      }
+    }
+
+    const linkedPaymentByInvoiceId = new Map<string, CustomerPayment>();
+    for (const p of custPayments) {
+      if (p.relatedInvoiceId) {
+        linkedPaymentByInvoiceId.set(p.relatedInvoiceId, p);
+      }
+    }
+
+    interface RawCustEvent {
+      id: string;
+      sortMs: number;
+      date: string;
+      movementType: CustomerStatementRow['movementType'];
+      title: string;
+      referenceNumber: string;
+      invoiceId?: string;
+      paymentId?: string;
+      paymentMethod?: 'cash' | 'transfer';
+      currency?: Currency;
+      originalAmount?: number;
+      exchangeRate?: number;
+      sypDebit: number;
+      sypCredit: number;
+      usdDebit: number;
+      usdCredit: number;
+      creditDeltaSYP: number;
+      creditDeltaUSD: number;
+      allocationSummary?: string;
+      paymentDetails?: CustomerStatementPaymentDetails;
+      notes?: string;
+    }
+
+    const rawEvents: RawCustEvent[] = [];
+
+    // 1. Opening Balance
+    if (openingSYP !== 0 || openingUSD !== 0) {
+      rawEvents.push({
+        id: 'cust_opening',
+        sortMs: 0,
+        date: customer.createdAt || '2026-01-01T00:00:00',
+        movementType: 'opening',
+        title: 'رصيد افتتاحي',
+        referenceNumber: 'رصيد سابق',
+        sypDebit: openingSYP > 0 ? openingSYP : 0,
+        sypCredit: openingSYP < 0 ? Math.abs(openingSYP) : 0,
+        usdDebit: openingUSD > 0 ? openingUSD : 0,
+        usdCredit: openingUSD < 0 ? Math.abs(openingUSD) : 0,
+        creditDeltaSYP: 0,
+        creditDeltaUSD: 0,
+        notes: 'الرصيد الافتتاحي للعميل',
+      });
+    }
+
+    // Manual/return credits added directly (not from invoice/payment excess)
+    for (const c of custCredits) {
+      if (c.sourceType !== 'payment_excess') {
+        const cMs = new Date(c.date || c.createdAt).getTime();
+        rawEvents.push({
+          id: 'cust_cred_' + c.id,
+          sortMs: cMs,
+          date: c.date || c.createdAt,
+          movementType: 'payment',
+          title: 'رصيد دائن / تسوية للعميل',
+          referenceNumber: c.id,
+          currency: c.currency,
+          originalAmount: c.amount,
+          sypDebit: 0,
+          sypCredit: 0,
+          usdDebit: 0,
+          usdCredit: 0,
+          creditDeltaSYP: c.currency === 'SYP' ? c.amount : 0,
+          creditDeltaUSD: c.currency === 'USD' ? c.amount : 0,
+          notes: c.notes,
+        });
+      }
+    }
+
+    let totalInvoicesSYP = 0;
+    let totalInvoicesUSD = 0;
+    let totalCashPaidSYP = 0;
+    let totalCashPaidUSD = 0;
+
+    // 2. Sales Invoices + Checkout Payments + Applied Credits
+    for (const inv of custInvoices) {
+      const invRate = inv.fixedExchangeRate || inv.exchangeRate || rate;
+      const baseMs = new Date(inv.date || inv.createdAt).getTime();
+      const invIsFixedUSD = Boolean(inv.isFixedUSD && inv.fixedUSDAmount);
+      const invEffCurr: Currency = invIsFixedUSD ? 'USD' : inv.currency;
+      const invTotalInEff = invIsFixedUSD ? inv.fixedUSDAmount! : (inv.finalTotal || 0);
+
+      if (invEffCurr === 'USD') totalInvoicesUSD += invTotalInEff;
+      else totalInvoicesSYP += invTotalInEff;
+
+      rawEvents.push({
+        id: 'stmt_inv_' + inv.id,
+        sortMs: baseMs,
+        date: inv.date || inv.createdAt,
+        movementType: 'invoice',
+        title: `فاتورة مبيعات ${inv.invoiceNumber}${invIsFixedUSD ? ' (مثبتة $)' : ''}`,
+        referenceNumber: inv.invoiceNumber,
+        invoiceId: inv.id,
+        currency: invEffCurr,
+        originalAmount: invTotalInEff,
+        exchangeRate: invRate,
+        sypDebit: invEffCurr === 'SYP' ? invTotalInEff : 0,
+        sypCredit: 0,
+        usdDebit: invEffCurr === 'USD' ? invTotalInEff : 0,
+        usdCredit: 0,
+        creditDeltaSYP: 0,
+        creditDeltaUSD: 0,
+        notes: inv.notes,
+      });
+
+      const creditUsed = inv.creditUsed || inv.creditApplied || 0;
+      const dist = inv.paymentDistribution;
+      const linkedPay = linkedPaymentByInvoiceId.get(inv.id);
+
+      let cashPaidReceivedAmt = 0;
+      let cashPaidReceivedCurr: Currency = inv.currency;
+      let cashPaidRate = inv.paymentExchangeRate || invRate;
+      let cashPaidMethod: 'cash' | 'transfer' = inv.paymentMethod === 'transfer' ? 'transfer' : 'cash';
+
+      if (dist) {
+        cashPaidReceivedAmt = dist.receivedAmount || 0;
+        cashPaidReceivedCurr = dist.receivedCurrency || inv.paidOriginalCurrency || inv.currency;
+        cashPaidRate = dist.paymentExchangeRate || invRate;
+        cashPaidMethod = dist.paymentMethod || cashPaidMethod;
+      } else if (
+        inv.paidOriginalCurrency &&
+        inv.paidOriginalAmount !== undefined &&
+        inv.paidOriginalAmount > 0 &&
+        inv.paidOriginalCurrency !== inv.currency
+      ) {
+        cashPaidReceivedAmt = inv.paidOriginalAmount;
+        cashPaidReceivedCurr = inv.paidOriginalCurrency;
+      } else {
+        cashPaidReceivedAmt = Math.max(0, (inv.paidAmount || 0) - creditUsed);
+        cashPaidReceivedCurr = inv.currency;
+      }
+
+      if (cashPaidReceivedAmt > 0) {
+        if (cashPaidReceivedCurr === 'USD') totalCashPaidUSD += cashPaidReceivedAmt;
+        else totalCashPaidSYP += cashPaidReceivedAmt;
+
+        const cashOnInvInInvCurr = dist
+          ? dist.allocatedToCurrentInvoiceInInvoiceCurrency
+          : Math.min(inv.finalTotal || 0, Math.max(0, (inv.paidAmount || 0) - creditUsed));
+        const toInvInEffCurr = invIsFixedUSD
+          ? (invRate > 0 ? cashOnInvInInvCurr / invRate : 0)
+          : cashOnInvInInvCurr;
+        const toOldUSD = dist ? dist.allocatedToOldUSD : (linkedPay?.allocation?.usdDebtCovered || 0);
+        const toOldSYP = dist ? dist.allocatedToOldSYP : (linkedPay?.allocation?.sypDebtCovered || 0);
+
+        const invExcessCredits = (creditByRefId.get(inv.id) || []).filter((c) => c.sourceType === 'payment_excess');
+        const payExcessCredits = linkedPay ? (creditByRefId.get(linkedPay.id) || []).filter((c) => c.sourceType === 'payment_excess') : [];
+        const allExcessHere = [...invExcessCredits, ...payExcessCredits];
+        const excessSYP = dist && dist.excessCreditCurrency === 'SYP'
+          ? dist.excessCreditAmount
+          : allExcessHere.filter((c) => c.currency === 'SYP').reduce((s, c) => s + c.amount, 0);
+        const excessUSD = dist && dist.excessCreditCurrency === 'USD'
+          ? dist.excessCreditAmount
+          : allExcessHere.filter((c) => c.currency === 'USD').reduce((s, c) => s + c.amount, 0);
+
+        const summaryParts: string[] = [];
+        if (toInvInEffCurr > 0.0001) {
+          summaryParts.push(
+            `للفاتورة: ${toInvInEffCurr.toLocaleString('en-US')} ${invEffCurr === 'USD' ? '$' : 'ل.س'}`
+          );
+        }
+        if (toOldUSD > 0.0001) {
+          summaryParts.push(`لدين $ قديم: ${toOldUSD.toLocaleString('en-US')} $`);
+        }
+        if (toOldSYP > 0.5) {
+          summaryParts.push(`لدين ل.س قديم: ${Math.round(toOldSYP).toLocaleString('en-US')} ل.س`);
+        }
+        if (excessUSD > 0.0001) {
+          summaryParts.push(`فائض رصيد دائن: ${excessUSD.toLocaleString('en-US')} $`);
+        }
+        if (excessSYP > 0.5) {
+          summaryParts.push(`فائض رصيد دائن: ${Math.round(excessSYP).toLocaleString('en-US')} ل.س`);
+        }
+
+        const sypCred = toOldSYP + (invEffCurr === 'SYP' ? toInvInEffCurr : 0);
+        const usdCred = toOldUSD + (invEffCurr === 'USD' ? toInvInEffCurr : 0);
+
+        rawEvents.push({
+          id: 'stmt_invpay_' + inv.id,
+          sortMs: baseMs + 1,
+          date: inv.date || inv.createdAt,
+          movementType: 'invoice_split_payment',
+          title:
+            toOldUSD > 0 || toOldSYP > 0
+              ? `دفعة مجمعة عند فاتورة ${inv.invoiceNumber}`
+              : `دفعة عند فاتورة ${inv.invoiceNumber}`,
+          referenceNumber: inv.invoiceNumber,
+          invoiceId: inv.id,
+          paymentId: linkedPay?.id || dist?.linkedCustomerPaymentId,
+          paymentMethod: cashPaidMethod,
+          currency: cashPaidReceivedCurr,
+          originalAmount: cashPaidReceivedAmt,
+          exchangeRate: cashPaidRate,
+          sypDebit: 0,
+          sypCredit: sypCred,
+          usdDebit: 0,
+          usdCredit: usdCred,
+          creditDeltaSYP: excessSYP,
+          creditDeltaUSD: excessUSD,
+          allocationSummary: summaryParts.join(' | '),
+          paymentDetails: {
+            paymentId: linkedPay?.id || dist?.linkedCustomerPaymentId,
+            invoiceId: inv.id,
+            invoiceNumber: inv.invoiceNumber,
+            originalAmount: cashPaidReceivedAmt,
+            originalCurrency: cashPaidReceivedCurr,
+            exchangeRate: cashPaidRate,
+            paymentMethod: cashPaidMethod,
+            toCurrentInvoice: toInvInEffCurr,
+            toCurrentInvoiceCurrency: invEffCurr,
+            toOldUSD,
+            toOldSYP,
+            creditCreated: excessUSD > 0 ? excessUSD : excessSYP,
+            creditCreatedCurrency: excessUSD > 0 ? 'USD' : 'SYP',
+            notes: inv.notes,
+          },
+          notes: inv.notes,
+        });
+      }
+
+      if (creditUsed > 0.0001) {
+        const creditInEff = invIsFixedUSD && invRate > 0 ? creditUsed / invRate : creditUsed;
+        rawEvents.push({
+          id: 'stmt_invcred_' + inv.id,
+          sortMs: baseMs + 2,
+          date: inv.date || inv.createdAt,
+          movementType: 'credit_applied',
+          title: `تطبيق رصيد دائن على فاتورة ${inv.invoiceNumber}`,
+          referenceNumber: inv.invoiceNumber,
+          invoiceId: inv.id,
+          currency: inv.currency,
+          originalAmount: creditUsed,
+          sypDebit: 0,
+          sypCredit: invEffCurr === 'SYP' ? creditInEff : 0,
+          usdDebit: 0,
+          usdCredit: invEffCurr === 'USD' ? creditInEff : 0,
+          creditDeltaSYP: inv.currency === 'SYP' ? -creditUsed : 0,
+          creditDeltaUSD: inv.currency === 'USD' ? -creditUsed : 0,
+          allocationSummary: `خصم من الرصيد الدائن السابق (${creditUsed.toLocaleString('en-US')} ${inv.currency === 'USD' ? '$' : 'ل.س'})`,
+        });
+      }
+    }
+
+    // 3. Standalone Customer Payments (exclude linked split payments already rendered inside checkout payment row)
+    for (const p of custPayments) {
+      if (p.relatedInvoiceId && p.includedInInvoiceCash) {
+        continue;
+      }
+      if (p.currency === 'USD') totalCashPaidUSD += p.amount;
+      else totalCashPaidSYP += p.amount;
+
+      const pRate = p.exchangeRate || rate;
+      let sypCovered = 0;
+      let usdCovered = 0;
+
+      if (p.allocation) {
+        sypCovered = p.allocation.sypDebtCovered || 0;
+        usdCovered = p.allocation.usdDebtCovered || 0;
+      } else if (p.allocationUSD !== undefined || p.allocationSYP !== undefined) {
+        usdCovered = p.allocationUSD || 0;
+        sypCovered = p.allocationSYP || 0;
+      } else {
+        if (p.currency === 'USD') {
+          if (p.targetDebtCurrency === 'SYP') sypCovered = p.amount * pRate;
+          else usdCovered = p.amount;
+        } else {
+          if (p.targetDebtCurrency === 'USD') usdCovered = pRate > 0 ? p.amount / pRate : 0;
+          else sypCovered = p.amount;
+        }
+      }
+
+      const excessCreds = (creditByRefId.get(p.id) || []).filter((c) => c.sourceType === 'payment_excess');
+      const excessSYP = excessCreds.filter((c) => c.currency === 'SYP').reduce((s, c) => s + c.amount, 0);
+      const excessUSD = excessCreds.filter((c) => c.currency === 'USD').reduce((s, c) => s + c.amount, 0);
+
+      const parts: string[] = [];
+      if (usdCovered > 0.0001) parts.push(`سداد دين $: ${usdCovered.toLocaleString('en-US')} $`);
+      if (sypCovered > 0.5) parts.push(`سداد دين ل.س: ${Math.round(sypCovered).toLocaleString('en-US')} ل.س`);
+      if (excessUSD > 0.0001) parts.push(`فائض رصيد دائن: ${excessUSD.toLocaleString('en-US')} $`);
+      if (excessSYP > 0.5) parts.push(`فائض رصيد دائن: ${Math.round(excessSYP).toLocaleString('en-US')} ل.س`);
+
+      const pMs = new Date(p.date || p.createdAt).getTime();
+      rawEvents.push({
+        id: 'stmt_pay_' + p.id,
+        sortMs: pMs,
+        date: p.date || p.createdAt,
+        movementType: 'payment',
+        title: `دفعة حساب (${p.paymentMethod === 'transfer' ? 'حوالة' : 'نقداً'})`,
+        referenceNumber: p.id,
+        paymentId: p.id,
+        paymentMethod: p.paymentMethod || 'cash',
+        currency: p.currency,
+        originalAmount: p.amount,
+        exchangeRate: pRate,
+        sypDebit: 0,
+        sypCredit: sypCovered,
+        usdDebit: 0,
+        usdCredit: usdCovered,
+        creditDeltaSYP: excessSYP,
+        creditDeltaUSD: excessUSD,
+        allocationSummary: parts.join(' | '),
+        paymentDetails: {
+          paymentId: p.id,
+          originalAmount: p.amount,
+          originalCurrency: p.currency,
+          exchangeRate: pRate,
+          paymentMethod: p.paymentMethod || 'cash',
+          toCurrentInvoice: 0,
+          toOldUSD: usdCovered,
+          toOldSYP: sypCovered,
+          creditCreated: excessUSD > 0 ? excessUSD : excessSYP,
+          creditCreatedCurrency: excessUSD > 0 ? 'USD' : 'SYP',
+          notes: p.notes,
+        },
+        notes: p.notes,
+      });
+    }
+
+    rawEvents.sort((a, b) => {
+      if (a.movementType === 'opening' && b.movementType !== 'opening') return -1;
+      if (b.movementType === 'opening' && a.movementType !== 'opening') return 1;
+      return a.sortMs - b.sortMs;
+    });
+
+    let runSYP = 0;
+    let runUSD = 0;
+    let runCreditSYP = 0;
+    let runCreditUSD = 0;
+
+    const allRows: CustomerStatementRow[] = rawEvents.map((ev) => {
+      runSYP = Number((runSYP + ev.sypDebit - ev.sypCredit).toFixed(2));
+      runUSD = Number((runUSD + ev.usdDebit - ev.usdCredit).toFixed(4));
+      runCreditSYP = Math.max(0, Math.round(runCreditSYP + ev.creditDeltaSYP));
+      runCreditUSD = Math.max(0, Number((runCreditUSD + ev.creditDeltaUSD).toFixed(4)));
+      return {
+        id: ev.id,
+        date: ev.date,
+        movementType: ev.movementType,
+        title: ev.title,
+        referenceNumber: ev.referenceNumber,
+        invoiceId: ev.invoiceId,
+        paymentId: ev.paymentId,
+        paymentMethod: ev.paymentMethod,
+        currency: ev.currency,
+        originalAmount: ev.originalAmount,
+        exchangeRate: ev.exchangeRate,
+        sypDebit: ev.sypDebit,
+        sypCredit: ev.sypCredit,
+        usdDebit: ev.usdDebit,
+        usdCredit: ev.usdCredit,
+        balanceAfterSYP: runSYP,
+        balanceAfterUSD: runUSD,
+        creditAfterSYP: runCreditSYP,
+        creditAfterUSD: runCreditUSD,
+        allocationSummary: ev.allocationSummary,
+        paymentDetails: ev.paymentDetails,
+        notes: ev.notes,
+      };
+    });
+
+    const filteredRows = allRows.filter((row) => {
+      if (startDate && row.date < startDate) return false;
+      if (endDate && row.date > endDate + 'T23:59:59') return false;
+      return true;
+    });
+
+    const dualNow = this.getCustomerDualBalance(customerId);
+
+    return {
+      customer,
+      openingSYP,
+      openingUSD,
+      totalInvoicesCount: custInvoices.length,
+      totalInvoicesSYP: Math.round(totalInvoicesSYP),
+      totalInvoicesUSD: Number(totalInvoicesUSD.toFixed(4)),
+      totalCashPaidSYP: Math.round(totalCashPaidSYP),
+      totalCashPaidUSD: Number(totalCashPaidUSD.toFixed(4)),
+      currentDebtSYP: dualNow.syp,
+      currentDebtUSD: dualNow.usd,
+      availableCreditSYP: dualNow.creditSYP,
+      availableCreditUSD: dualNow.creditUSD,
+      rows: filteredRows,
+    };
+  }
+
   // Suppliers
   static getSuppliers(): Supplier[] {
-    const list = loadItem<Supplier[]>(STORAGE_KEYS.SUPPLIERS, initialSuppliers);
+    const list = loadItem<Supplier[]>(STORAGE_KEYS.SUPPLIERS, []);
     let changed = false;
     const normalized = list.map((s) => {
       if (
@@ -2130,9 +3668,88 @@ export class LocalDatabase {
     }
   }
 
+  static canDeleteSupplier(supplierId: string): { safe: boolean; reason?: string } {
+    const supplier = this.getSuppliers().find((s) => s.id === supplierId);
+    if (!supplier) return { safe: false, reason: 'المورد غير موجود.' };
+
+    const dual = this.getSupplierDualBalance(supplierId);
+    if (Math.abs(dual.syp) > 1 || Math.abs(dual.usd) > 0.01) {
+      const parts: string[] = [];
+      if (Math.abs(dual.syp) > 1) parts.push(`${Math.round(dual.syp).toLocaleString('en-US')} ل.س`);
+      if (Math.abs(dual.usd) > 0.01) parts.push(`$${dual.usd.toFixed(2)}`);
+      return {
+        safe: false,
+        reason: `لا يمكن حذف المورد (${supplier.name}) لوجود رصيد مالي نشط غير مصفّى (${parts.join(' و ')}). يرجى تصفية الرصيد أو سداد المستحقات أولاً لحماية الميزانية العامة.`,
+      };
+    }
+
+    const hasPurchases = this.getPurchaseInvoices().some((p) => p.supplierId === supplierId);
+    if (hasPurchases) {
+      return {
+        safe: false,
+        reason: `لا يمكن حذف المورد (${supplier.name}) لوجود فواتير مشتريات مسجلة باسمه في السجل المحاسبي.`,
+      };
+    }
+
+    const hasTxs = this.getSupplierTransactions().some((t) => t.supplierId === supplierId);
+    if (hasTxs) {
+      return {
+        safe: false,
+        reason: `لا يمكن حذف المورد (${supplier.name}) لوجود دفعات أو تسويات مسجلة في كشف حسابه. يرجى حذف الحركات المرتبطة أولاً إذا لزم الأمر.`,
+      };
+    }
+
+    return { safe: true };
+  }
+
   static deleteSupplier(supplierId: string): void {
     const suppliers = this.getSuppliers().filter((s) => s.id !== supplierId);
     this.saveSuppliers(suppliers);
+  }
+
+  static async addSupplierVerified(supplier: Omit<Supplier, 'id' | 'createdAt'>): Promise<Supplier> {
+    let created: Supplier | null = null;
+    await this.atomicVerified(
+      () => {
+        created = this.addSupplier(supplier);
+      },
+      async (db) => {
+        if (!created) throw new Error('فشل إنشاء المورد.');
+        const res = await db.query('SELECT id FROM suppliers WHERE id = ?;', [created.id]);
+        if (!res.values || res.values.length !== 1) {
+          throw new Error('فشل التحقق من حفظ المورد في SQLite.');
+        }
+      }
+    );
+    return created!;
+  }
+
+  static async updateSupplierVerified(supplier: Supplier): Promise<void> {
+    await this.atomicVerified(
+      () => this.updateSupplier(supplier),
+      async (db) => {
+        const res = await db.query('SELECT id FROM suppliers WHERE id = ?;', [supplier.id]);
+        if (!res.values || res.values.length !== 1) {
+          throw new Error('فشل التحقق من تحديث المورد في SQLite.');
+        }
+      }
+    );
+  }
+
+  static async deleteSupplierVerified(supplierId: string): Promise<void> {
+    const safety = this.canDeleteSupplier(supplierId);
+    if (!safety.safe) {
+      throw new Error(safety.reason || 'لا يمكن حذف هذا المورد.');
+    }
+    await this.atomicVerified(
+      () => this.deleteSupplier(supplierId),
+      async (db) => {
+        const res = await db.query('SELECT id FROM suppliers WHERE id = ?;', [supplierId]);
+        if (res.values && res.values.length > 0) {
+          throw new Error('فشل التحقق من حذف المورد في SQLite.');
+        }
+      }
+    );
   }
 
   // Supplier balance: Independent SYP & USD Opening Balances + Purchase Invoices + Ledger Movements
@@ -2166,7 +3783,7 @@ export class LocalDatabase {
 
   // Supplier Transactions
   static getSupplierTransactions(): SupplierTransaction[] {
-    return loadItem<SupplierTransaction[]>(STORAGE_KEYS.SUPPLIER_TXS, initialSupplierTransactions);
+    return loadItem<SupplierTransaction[]>(STORAGE_KEYS.SUPPLIER_TXS, []);
   }
 
   static saveSupplierTransactions(txs: SupplierTransaction[]): void {
@@ -2325,14 +3942,25 @@ export class LocalDatabase {
   }
 
   static updateSupplierTransaction(updatedTx: SupplierTransaction): void {
+    if (!updatedTx.amount || updatedTx.amount <= 0) {
+      throw new Error('مبلغ الحركة يجب أن يكون أكبر من صفر.');
+    }
     this.atomic(() => {
       const txs = this.getSupplierTransactions();
       const index = txs.findIndex((t) => t.id === updatedTx.id);
       if (index === -1) return;
 
-      txs[index] = {
+      const normalizedTx: SupplierTransaction = {
         ...updatedTx,
+        ...(updatedTx.type !== 'currency_settlement'
+          ? {
+              amountSYP: updatedTx.currency === 'SYP' ? updatedTx.amount : undefined,
+              amountUSD: updatedTx.currency === 'USD' ? updatedTx.amount : undefined,
+            }
+          : {}),
       };
+
+      txs[index] = normalizedTx;
       this.saveSupplierTransactions(txs);
 
       // Synchronize linked cash transaction if exists
@@ -2340,10 +3968,11 @@ export class LocalDatabase {
       let cashChanged = false;
       for (const ctx of cashTxs) {
         if (ctx.relatedEntityId === updatedTx.id) {
-          ctx.amount = updatedTx.amount;
-          ctx.currency = updatedTx.currency;
-          ctx.date = updatedTx.date;
-          ctx.notes = updatedTx.notes;
+          ctx.amount = normalizedTx.amount;
+          ctx.currency = normalizedTx.currency;
+          ctx.date = normalizedTx.date;
+          ctx.notes = normalizedTx.notes;
+          ctx.exchangeRate = normalizedTx.exchangeRate;
           cashChanged = true;
         }
       }
@@ -2368,6 +3997,104 @@ export class LocalDatabase {
       );
       this.saveCashTransactions(cashTxs);
     });
+  }
+
+  static async addSupplierTransactionVerified(
+    tx: Omit<SupplierTransaction, 'id' | 'createdAt'>
+  ): Promise<SupplierTransaction> {
+    let created: SupplierTransaction | null = null;
+    await this.atomicVerified(
+      () => {
+        created = this.addSupplierTransaction(tx);
+      },
+      async (db) => {
+        if (!created) throw new Error('فشل تسجيل حركة المورد.');
+        const res = await db.query('SELECT id FROM supplier_transactions WHERE id = ?;', [created.id]);
+        if (!res.values || res.values.length !== 1) {
+          throw new Error('فشل التحقق من حفظ حركة المورد في SQLite.');
+        }
+      }
+    );
+    return created!;
+  }
+
+  static async addSupplierDualPaymentVerified(params: {
+    supplierId: string;
+    supplierName: string;
+    amountSYP: number;
+    amountUSD: number;
+    date?: string;
+    paymentMethod?: string;
+    exchangeRate?: number;
+    notes?: string;
+  }): Promise<SupplierTransaction[]> {
+    let created: SupplierTransaction[] = [];
+    await this.atomicVerified(
+      () => {
+        created = this.addSupplierDualPayment(params);
+      },
+      async (db) => {
+        for (const tx of created) {
+          const res = await db.query('SELECT id FROM supplier_transactions WHERE id = ?;', [tx.id]);
+          if (!res.values || res.values.length !== 1) {
+            throw new Error('فشل التحقق من حفظ دفعة المورد في SQLite.');
+          }
+        }
+      }
+    );
+    return created;
+  }
+
+  static async addSupplierCurrencySettlementVerified(params: {
+    supplierId: string;
+    supplierName: string;
+    fromCurrency: Currency;
+    fromAmount: number;
+    exchangeRate: number;
+    date?: string;
+    notes?: string;
+  }): Promise<SupplierTransaction> {
+    let created: SupplierTransaction | null = null;
+    await this.atomicVerified(
+      () => {
+        created = this.addSupplierCurrencySettlement(params);
+      },
+      async (db) => {
+        if (!created) throw new Error('فشل تسجيل تسوية العملة.');
+        const res = await db.query('SELECT id FROM supplier_transactions WHERE id = ?;', [created.id]);
+        if (!res.values || res.values.length !== 1) {
+          throw new Error('فشل التحقق من حفظ تسوية المورد في SQLite.');
+        }
+      }
+    );
+    return created!;
+  }
+
+  static async updateSupplierTransactionVerified(updatedTx: SupplierTransaction): Promise<void> {
+    await this.atomicVerified(
+      () => this.updateSupplierTransaction(updatedTx),
+      async (db) => {
+        const res = await db.query('SELECT id, amount, currency FROM supplier_transactions WHERE id = ?;', [updatedTx.id]);
+        if (!res.values || res.values.length !== 1) {
+          throw new Error('فشل التحقق من تحديث حركة المورد في SQLite.');
+        }
+      }
+    );
+  }
+
+  static async deleteSupplierTransactionsByIdsVerified(txIds: string[]): Promise<void> {
+    if (!txIds || txIds.length === 0) return;
+    await this.atomicVerified(
+      () => this.deleteSupplierTransactionsByIds(txIds),
+      async (db) => {
+        for (const id of txIds) {
+          const res = await db.query('SELECT id FROM supplier_transactions WHERE id = ?;', [id]);
+          if (res.values && res.values.length > 0) {
+            throw new Error('فشل التحقق من حذف حركة المورد من SQLite.');
+          }
+        }
+      }
+    );
   }
 
   /**
@@ -2657,7 +4384,7 @@ export class LocalDatabase {
 
   // Expenses
   static getExpenses(): Expense[] {
-    const list = loadItem<Expense[]>(STORAGE_KEYS.EXPENSES, initialExpenses);
+    const list = loadItem<Expense[]>(STORAGE_KEYS.EXPENSES, []);
     let changed = false;
     const sanitized = list.map((e) => {
       if (e.person === 'أحمد' || e.person === 'محمد' || e.person === 'احمد') {
@@ -2678,14 +4405,38 @@ export class LocalDatabase {
 
   static addExpense(expense: Omit<Expense, 'id' | 'createdAt'>): Expense {
     const expenses = this.getExpenses();
+    const isAccrued = expense.paymentStatus === 'accrued';
     const newExpense: Expense = {
       ...expense,
+      paymentStatus: isAccrued ? 'accrued' : 'paid',
+      paidFromCash: !isAccrued,
+      paidDate: isAccrued ? expense.paidDate : expense.paidDate || expense.date,
       id: 'exp_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
       createdAt: new Date().toISOString(),
     };
     expenses.unshift(newExpense);
     this.saveExpenses(expenses);
     return newExpense;
+  }
+
+  static settleAccruedExpense(expenseId: string, paidDate?: string): Expense {
+    return this.atomic(() => {
+      const expenses = this.getExpenses();
+      const idx = expenses.findIndex((e) => e.id === expenseId);
+      if (idx === -1) {
+        throw new Error('المصروف المطلوب سداده غير موجود.');
+      }
+      const settledDate = paidDate || new Date().toISOString();
+      const updated: Expense = {
+        ...expenses[idx],
+        paymentStatus: 'paid',
+        paidDate: settledDate,
+        paidFromCash: true,
+      };
+      expenses[idx] = updated;
+      this.saveExpenses(expenses);
+      return updated;
+    });
   }
 
   static deleteExpense(expenseId: string): void {
@@ -3950,7 +5701,7 @@ export class LocalDatabase {
 
   // Cash Transactions (Deposits, Abdallah/Partner Withdrawals, Special Expenses)
   static getCashTransactions(): CashTransaction[] {
-    return loadItem<CashTransaction[]>(STORAGE_KEYS.CASH_TRANSACTIONS, initialCashTransactions);
+    return loadItem<CashTransaction[]>(STORAGE_KEYS.CASH_TRANSACTIONS, []);
   }
 
   static saveCashTransactions(txs: CashTransaction[]): void {
@@ -4425,6 +6176,8 @@ export class LocalDatabase {
     const rate = settings.exchangeRate || 15000;
 
     let totalDepositedUSD = 0;
+    let originalDepositedUSD = 0;
+    let additionalDepositedUSD = 0;
     let totalRefundedUSD = 0;
     let totalDepositedSYP = 0;
     let totalRefundedSYP = 0;
@@ -4436,6 +6189,11 @@ export class LocalDatabase {
 
       if (t.type === 'deposit') {
         totalDepositedUSD += usdVal;
+        if (t.capitalKind === 'additional') {
+          additionalDepositedUSD += usdVal;
+        } else {
+          originalDepositedUSD += usdVal;
+        }
         if (t.currency === 'SYP') totalDepositedSYP += t.amount;
         else totalDepositedSYP += t.amount * (t.exchangeRate || rate);
       } else {
@@ -4450,6 +6208,8 @@ export class LocalDatabase {
 
     return {
       totalDepositedUSD: Number(totalDepositedUSD.toFixed(2)),
+      originalDepositedUSD: Number(originalDepositedUSD.toFixed(2)),
+      additionalDepositedUSD: Number(additionalDepositedUSD.toFixed(2)),
       totalRefundedUSD: Number(totalRefundedUSD.toFixed(2)),
       remainingCapitalUSD,
       totalDepositedSYP,
@@ -4516,12 +6276,16 @@ export class LocalDatabase {
     const cashTxs = this.getCashTransactions();
     const goodsWithdrawals = this.getGoodsWithdrawals();
 
-    // Partner Cash Withdrawals (excluding capital repayments)
+    // Partner Cash Withdrawals (excluding capital repayments and opening non-cash)
     let partnerCashSYP = 0;
     let partnerCashUSD = 0;
-    // Abdallah Cash Withdrawals
+    let partnerOpeningSYP = 0;
+    let partnerOpeningUSD = 0;
+    // Abdallah Cash Withdrawals (excluding opening non-cash)
     let abdallahCashSYP = 0;
     let abdallahCashUSD = 0;
+    let abdallahOpeningSYP = 0;
+    let abdallahOpeningUSD = 0;
 
     for (const ctx of cashTxs) {
       if (ctx.type === 'out') {
@@ -4536,11 +6300,21 @@ export class LocalDatabase {
           continue;
         }
         if (ctx.category === 'partner_withdrawal' || ((ctx.category as string) === 'سحب الشريك' && ctx.person === (settings.partnerName || 'الشريك'))) {
-          if (ctx.currency === 'USD') partnerCashUSD += ctx.amount;
-          else partnerCashSYP += ctx.amount;
+          if (ctx.isOpeningNonCash) {
+            if (ctx.currency === 'USD') partnerOpeningUSD += ctx.amount;
+            else partnerOpeningSYP += ctx.amount;
+          } else {
+            if (ctx.currency === 'USD') partnerCashUSD += ctx.amount;
+            else partnerCashSYP += ctx.amount;
+          }
         } else if (ctx.category === 'abdallah_withdrawal' || ((ctx.category as string) === 'سحب عبدالله' && ctx.person === 'عبدالله')) {
-          if (ctx.currency === 'USD') abdallahCashUSD += ctx.amount;
-          else abdallahCashSYP += ctx.amount;
+          if (ctx.isOpeningNonCash) {
+            if (ctx.currency === 'USD') abdallahOpeningUSD += ctx.amount;
+            else abdallahOpeningSYP += ctx.amount;
+          } else {
+            if (ctx.currency === 'USD') abdallahCashUSD += ctx.amount;
+            else abdallahCashSYP += ctx.amount;
+          }
         }
       }
     }
@@ -4561,9 +6335,21 @@ export class LocalDatabase {
       }
     }
 
-    // Totals in USD equivalent
-    const partnerTotalWithdrawnUSD = partnerCashUSD + (partnerCashSYP / rate) + partnerGoodsUSD + (partnerGoodsSYP / rate);
-    const abdallahTotalWithdrawnUSD = abdallahCashUSD + (abdallahCashSYP / rate) + abdallahGoodsUSD + (abdallahGoodsSYP / rate);
+    // Totals in USD equivalent (including opening non-cash withdrawals)
+    const partnerTotalWithdrawnUSD =
+      partnerCashUSD +
+      (partnerCashSYP / rate) +
+      partnerGoodsUSD +
+      (partnerGoodsSYP / rate) +
+      partnerOpeningUSD +
+      (partnerOpeningSYP / rate);
+    const abdallahTotalWithdrawnUSD =
+      abdallahCashUSD +
+      (abdallahCashSYP / rate) +
+      abdallahGoodsUSD +
+      (abdallahGoodsSYP / rate) +
+      abdallahOpeningUSD +
+      (abdallahOpeningSYP / rate);
 
     return {
       partnerName: settings.partnerName || 'الشريك',
@@ -4576,11 +6362,15 @@ export class LocalDatabase {
       partnerCashUSD,
       partnerGoodsSYP,
       partnerGoodsUSD,
+      partnerOpeningSYP,
+      partnerOpeningUSD,
       partnerTotalWithdrawnUSD,
       abdallahCashSYP,
       abdallahCashUSD,
       abdallahGoodsSYP,
       abdallahGoodsUSD,
+      abdallahOpeningSYP,
+      abdallahOpeningUSD,
       abdallahTotalWithdrawnUSD,
       capitalSummary: capSummary,
     };
@@ -4612,19 +6402,44 @@ export class LocalDatabase {
       notes?: string;
     }> = [];
 
-    // 1. Sales Invoices Cash Paid (Real cash only, excluding credits applied)
+    // 1. Sales Invoices Cash Paid (Real cash only, excluding credits applied; respects paymentDistribution & actual payment currency)
     const invoices = this.getInvoices();
     for (const inv of invoices) {
-      const realCashPaid = Math.max(0, (inv.paidAmount || 0) - (inv.creditUsed || inv.creditApplied || 0));
+      let realCashPaid = 0;
+      let cashCurrency: Currency = inv.currency;
+
+      if (inv.paymentDistribution) {
+        realCashPaid = inv.paymentDistribution.receivedAmount || 0;
+        cashCurrency =
+          inv.paymentDistribution.receivedCurrency ||
+          inv.paidOriginalCurrency ||
+          inv.currency;
+      } else if (
+        inv.paidOriginalCurrency &&
+        inv.paidOriginalAmount !== undefined &&
+        inv.paidOriginalAmount > 0 &&
+        inv.paidOriginalCurrency !== inv.currency
+      ) {
+        realCashPaid = inv.paidOriginalAmount;
+        cashCurrency = inv.paidOriginalCurrency;
+      } else {
+        realCashPaid = Math.max(
+          0,
+          (inv.paidAmount || 0) - (inv.creditUsed || inv.creditApplied || 0)
+        );
+        cashCurrency = inv.currency;
+      }
+
       if (realCashPaid > 0) {
+        const methodSuffix = inv.paymentMethod === 'transfer' ? ' (حوالة)' : '';
         list.push({
           id: 'cash_inv_' + inv.id,
           source: 'sale',
           type: 'in',
           category: 'مبيعات نقدية',
-          title: `مقبوضات فاتورة بيع ${inv.invoiceNumber} (${inv.customerName})`,
+          title: `مقبوضات فاتورة بيع ${inv.invoiceNumber} (${inv.customerName})${methodSuffix}`,
           amount: realCashPaid,
-          currency: inv.currency,
+          currency: cashCurrency,
           date: inv.date || inv.createdAt,
           person: inv.customerName,
           notes: inv.notes,
@@ -4632,9 +6447,12 @@ export class LocalDatabase {
       }
     }
 
-    // 2. Customer Debt Payments
+    // 2. Customer Debt Payments (skip linked split payments whose cash is already counted on invoice cash_inv_ to guarantee zero double-counting)
     const custPayments = this.getCustomerPayments();
     for (const cp of custPayments) {
+      if (cp.relatedInvoiceId && cp.includedInInvoiceCash) {
+        continue;
+      }
       if (cp.amount > 0) {
         list.push({
           id: 'cash_cp_' + cp.id,
@@ -4697,9 +6515,12 @@ export class LocalDatabase {
       }
     }
 
-    // 4. Supplier Debt Payments (from ledger)
+    // 4. Supplier Debt Payments (from ledger) — exclude direct supplier payments from partner capital
     const suppTxs = this.getSupplierTransactions();
     for (const st of suppTxs) {
+      if (st.relatedCapitalTransactionId || st.notes?.includes('سداد مباشر لمورد من رأس مال الشريك')) {
+        continue;
+      }
       if (st.type === 'payment' && st.amount > 0) {
         list.push({
           id: 'cash_st_' + st.id,
@@ -4716,9 +6537,12 @@ export class LocalDatabase {
       }
     }
 
-    // 5. Operating Expenses
+    // 5. Operating Expenses (only cash-settled expenses reduce CashBox; accrued unpaid expenses stay in Liabilities)
     const expenses = this.getExpenses();
     for (const exp of expenses) {
+      if (exp.paymentStatus === 'accrued' && !exp.paidDate) {
+        continue;
+      }
       if (exp.amount > 0) {
         list.push({
           id: 'cash_exp_' + exp.id,
@@ -4728,7 +6552,7 @@ export class LocalDatabase {
           title: `مصروف: ${exp.category}`,
           amount: exp.amount,
           currency: exp.currency,
-          date: exp.date || exp.createdAt,
+          date: exp.paidDate || exp.date || exp.createdAt,
           person: exp.person,
           notes: exp.notes,
         });
@@ -4738,6 +6562,10 @@ export class LocalDatabase {
     // 6. Manual Cash Transactions (Deposits, Abdallah/Partner Withdrawals, Special Expenses, Adjustments)
     const cashTxs = this.getCashTransactions();
     for (const ctx of cashTxs) {
+      // Opening non-cash historical withdrawals must NEVER alter the current CashBox ledger
+      if (ctx.isOpeningNonCash) {
+        continue;
+      }
       // Prevent duplication of transactions that already have a dedicated primary source:
       if (
         ctx.category === 'customer_payment' ||
@@ -5252,10 +7080,14 @@ export class LocalDatabase {
     }
     const cashInUSD = cashUSD + (rate > 0 ? cashSYP / rate : 0);
 
-    // 3. Customer Receivables SYP & 4. Customer Receivables USD (PART 10 & 11)
+    // 3. Customer Receivables SYP & 4. Customer Receivables USD + Unapplied Customer Credits (Liabilities)
     const customers = this.getCustomers();
+    const allInvoicesForBal = this.getInvoices();
+    const allCustomerPayments = this.getCustomerPayments();
     let customerReceivablesSYP = 0;
     let customerReceivablesUSD = 0;
+    let legacyCustomerCreditSYP = 0;
+    let legacyCustomerCreditUSD = 0;
     for (const cust of customers) {
       let syp = cust.initialDebtSYP !== undefined
         ? cust.initialDebtSYP
@@ -5264,7 +7096,7 @@ export class LocalDatabase {
         ? cust.initialDebtUSD
         : (cust.currency === 'USD' ? (cust.initialDebt || 0) : (cust.initialDebtUSD || 0));
 
-      const custInvoices = this.getInvoices().filter((inv) => inv.customerId === cust.id && isBeforeDate(inv.date));
+      const custInvoices = allInvoicesForBal.filter((inv) => inv.customerId === cust.id && isBeforeDate(inv.date));
       for (const inv of custInvoices) {
         if (inv.isFixedUSD && inv.fixedUSDAmount) {
           const paidUSD = inv.paidAmount > 0 ? (inv.paidAmount / (inv.fixedExchangeRate || inv.exchangeRate || rate)) : 0;
@@ -5276,7 +7108,7 @@ export class LocalDatabase {
         }
       }
 
-      const custPayments = this.getCustomerPayments().filter((p) => p.customerId === cust.id && isBeforeDate(p.date));
+      const custPayments = allCustomerPayments.filter((p) => p.customerId === cust.id && isBeforeDate(p.date));
       for (const p of custPayments) {
         if (p.allocation) {
           syp -= (p.allocation.sypDebtCovered || 0);
@@ -5313,9 +7145,39 @@ export class LocalDatabase {
       }
 
       if (syp > 0) customerReceivablesSYP += syp;
+      else if (syp < -0.01) legacyCustomerCreditSYP += Math.abs(syp);
       if (usd > 0) customerReceivablesUSD += usd;
+      else if (usd < -0.0001) legacyCustomerCreditUSD += Math.abs(usd);
     }
     const customerReceivablesInUSD = customerReceivablesUSD + (rate > 0 ? customerReceivablesSYP / rate : 0);
+
+    // Unapplied CustomerCredits (سلف وفوائض دفع العملاء - التزام علينا) respecting asOfDate
+    const invoiceDateById = new Map<string, string>();
+    for (const inv of allInvoicesForBal) {
+      invoiceDateById.set(inv.id, inv.date || inv.createdAt);
+    }
+    const creditAllocations = this.getCustomerCreditAllocations();
+    const allCustomerCredits = this.getCustomerCredits();
+    let customerCreditsSYP = legacyCustomerCreditSYP;
+    let customerCreditsUSD = legacyCustomerCreditUSD;
+    for (const cred of allCustomerCredits) {
+      if (!isBeforeDate(cred.date || cred.createdAt)) continue;
+      let effectiveRemaining = cred.remainingAmount || 0;
+      if (filterDate) {
+        for (const alloc of creditAllocations) {
+          if (alloc.creditId !== cred.id) continue;
+          const allocDate = invoiceDateById.get(alloc.invoiceId) || alloc.createdAt;
+          if (!isBeforeDate(allocDate)) {
+            effectiveRemaining += alloc.amountUsed || 0;
+          }
+        }
+      }
+      if (effectiveRemaining > 0.0001) {
+        if (cred.currency === 'USD') customerCreditsUSD += effectiveRemaining;
+        else customerCreditsSYP += effectiveRemaining;
+      }
+    }
+    const customerCreditsInUSD = customerCreditsUSD + (rate > 0 ? customerCreditsSYP / rate : 0);
 
     // 5. Other & Personal Project Receivables and Payables (الديون الشخصية والالتزامات الأخرى للمشروع)
     const otherDebts = this.getOtherDebts().filter((d) => isBeforeDate(d.date));
@@ -5441,82 +7303,105 @@ export class LocalDatabase {
     const inventoryCostSYP = histInv.inventoryCostSYP;
     const inventoryInUSD = histInv.inventoryInUSD;
 
-    // TOTAL BUSINESS ASSETS (Cash + Customers + Other & Personal Receivables + Inventory)
-    const totalAssetsUSD =
-      cashInUSD + customerReceivablesInUSD + otherReceivablesInUSD + personalReceivablesInUSD + inventoryInUSD;
-
-    // B. BUSINESS LIABILITIES
-    // 1. Supplier Debt SYP & 2. Supplier Debt USD
+    // B. BUSINESS LIABILITIES & SUPPLIER ADVANCES (using calculateSupplierDualBalances)
     const suppliers = this.getSuppliers();
+    const allPurchaseInvoices = this.getPurchaseInvoices();
+    const allSupplierTxs = this.getSupplierTransactions();
     let supplierDebtSYP = 0;
     let supplierDebtUSD = 0;
+    let supplierAdvancesSYP = 0;
+    let supplierAdvancesUSD = 0;
     for (const supp of suppliers) {
-      const opening = resolveSupplierOpeningBalances(supp);
-      let syp = opening.syp;
-      let usd = opening.usd;
+      const suppPurchaseInvoices = allPurchaseInvoices.filter((p) => p.supplierId === supp.id && isBeforeDate(p.date));
+      const suppTxs = allSupplierTxs.filter((t) => t.supplierId === supp.id && isBeforeDate(t.date));
+      const { syp, usd } = calculateSupplierDualBalances(supp, suppPurchaseInvoices, suppTxs);
 
-      const purchaseInvoices = this.getPurchaseInvoices().filter((p) => p.supplierId === supp.id && isBeforeDate(p.date));
-      for (const pur of purchaseInvoices) {
-        if (pur.currency === 'USD') {
-          usd += Math.max(0, (pur.finalTotal || 0) - (pur.paidAmount || 0));
-        } else if (pur.currency === 'SYP') {
-          syp += Math.max(0, (pur.finalTotal || 0) - (pur.paidAmount || 0));
-        } else {
-          if (pur.remainingDebtUSD !== undefined) {
-            usd += pur.remainingDebtUSD;
-          } else {
-            usd += Math.max(0, (pur.finalTotal || 0) - (pur.paidAmount || 0));
-          }
-        }
-      }
+      if (syp > 0.01) supplierDebtSYP += syp;
+      else if (syp < -0.01) supplierAdvancesSYP += Math.abs(syp);
 
-      const suppTxs = this.getSupplierTransactions().filter((t) => t.supplierId === supp.id && isBeforeDate(t.date));
-      for (const t of suppTxs) {
-        if (t.type === 'currency_settlement' && t.settlementDetails) {
-          const { fromCurrency, toCurrency, fromAmount, toAmount } = t.settlementDetails;
-          if (fromCurrency === 'SYP') syp -= fromAmount;
-          else if (fromCurrency === 'USD') usd -= fromAmount;
-          if (toCurrency === 'SYP') syp += toAmount;
-          else if (toCurrency === 'USD') usd += toAmount;
-          continue;
-        }
-        const sign = t.type === 'purchase' ? 1 : -1;
-        if (t.currency === 'USD') usd += sign * t.amount;
-        else syp += sign * t.amount;
-      }
-
-      if (syp > 0) supplierDebtSYP += syp;
-      if (usd > 0) supplierDebtUSD += usd;
+      if (usd > 0.0001) supplierDebtUSD += usd;
+      else if (usd < -0.0001) supplierAdvancesUSD += Math.abs(usd);
     }
     const supplierDebtInUSD = supplierDebtUSD + (rate > 0 ? supplierDebtSYP / rate : 0);
+    const supplierAdvancesInUSD = supplierAdvancesUSD + (rate > 0 ? supplierAdvancesSYP / rate : 0);
 
-    // 3. Other & Personal Project Payables SYP & USD
-    const totalLiabilitiesUSD = supplierDebtInUSD + otherPayablesInUSD + personalPayablesInUSD;
+    // TOTAL BUSINESS ASSETS (Cash + Customers + Other & Personal Receivables + Inventory + Supplier Advances)
+    const totalAssetsUSD =
+      cashInUSD +
+      customerReceivablesInUSD +
+      otherReceivablesInUSD +
+      personalReceivablesInUSD +
+      inventoryInUSD +
+      supplierAdvancesInUSD;
+
+    // Accrued unpaid operating expenses (التزامات مستحقة غير مدفوعة نقداً)
+    const allExpensesForBal = this.getExpenses().filter((exp) => isBeforeDate(exp.date || exp.createdAt));
+    let accruedExpensesSYP = 0;
+    let accruedExpensesUSD = 0;
+    for (const exp of allExpensesForBal) {
+      if (exp.paymentStatus === 'accrued' && !exp.paidDate) {
+        if (exp.currency === 'USD') accruedExpensesUSD += exp.amount;
+        else accruedExpensesSYP += exp.amount;
+      }
+    }
+    const accruedExpensesInUSD = accruedExpensesUSD + (rate > 0 ? accruedExpensesSYP / rate : 0);
+
+    // TOTAL BUSINESS LIABILITIES (Supplier Debt + Customer Credits + Other & Personal Payables + Accrued Unpaid Expenses)
+    const totalLiabilitiesUSD =
+      supplierDebtInUSD +
+      customerCreditsInUSD +
+      otherPayablesInUSD +
+      personalPayablesInUSD +
+      accruedExpensesInUSD;
 
     // ENDING BUSINESS NET ASSETS (صافي الموجودات الحالي = الأصول - الالتزامات)
     const netBusinessAssetsUSD = totalAssetsUSD - totalLiabilitiesUSD;
     const endingBusinessEquityUSD = netBusinessAssetsUSD;
 
-    // C. EQUITY MOVEMENTS
+    // C. EQUITY MOVEMENTS (Original vs Additional Capital)
     const capSummary = this.getPartnerCapitalSummary(asOfDate);
-    const initialCapitalUSD = settings.partnerCapitalUSD || capSummary.totalDepositedUSD || 0;
-    const additionalCapitalUSD = 0;
+    let initialCapitalUSD = capSummary.originalDepositedUSD || 0;
+    const additionalCapitalUSD = capSummary.additionalDepositedUSD || 0;
+    if (capSummary.transactionsCount === 0 && (settings.partnerCapitalUSD || 0) > 0) {
+      initialCapitalUSD = settings.partnerCapitalUSD || 0;
+    } else if ((settings.partnerCapitalUSD || 0) > initialCapitalUSD + additionalCapitalUSD) {
+      initialCapitalUSD += (settings.partnerCapitalUSD || 0) - (initialCapitalUSD + additionalCapitalUSD);
+    }
     const capitalRepaymentsUSD = capSummary.totalRefundedUSD || 0;
     const netInvestedCapitalUSD = initialCapitalUSD + additionalCapitalUSD - capitalRepaymentsUSD;
 
     let abdallahCashWithdrawalsSYP = 0;
     let abdallahCashWithdrawalsUSD = 0;
+    let abdallahOpeningWithdrawalsSYP = 0;
+    let abdallahOpeningWithdrawalsUSD = 0;
     let partnerCashWithdrawalsSYP = 0;
     let partnerCashWithdrawalsUSD = 0;
+    let partnerOpeningWithdrawalsSYP = 0;
+    let partnerOpeningWithdrawalsUSD = 0;
+    let specialExpensesSYP = 0;
+    let specialExpensesUSD = 0;
 
     const cashTxs = this.getCashTransactions().filter((ctx) => isBeforeDate(ctx.date || ctx.createdAt));
     for (const ctx of cashTxs) {
       if (ctx.category === 'partner_withdrawal') {
-        if (ctx.currency === 'USD') partnerCashWithdrawalsUSD += ctx.amount;
-        else partnerCashWithdrawalsSYP += ctx.amount;
+        if (ctx.isOpeningNonCash) {
+          if (ctx.currency === 'USD') partnerOpeningWithdrawalsUSD += ctx.amount;
+          else partnerOpeningWithdrawalsSYP += ctx.amount;
+        } else {
+          if (ctx.currency === 'USD') partnerCashWithdrawalsUSD += ctx.amount;
+          else partnerCashWithdrawalsSYP += ctx.amount;
+        }
       } else if (ctx.category === 'abdallah_withdrawal') {
-        if (ctx.currency === 'USD') abdallahCashWithdrawalsUSD += ctx.amount;
-        else abdallahCashWithdrawalsSYP += ctx.amount;
+        if (ctx.isOpeningNonCash) {
+          if (ctx.currency === 'USD') abdallahOpeningWithdrawalsUSD += ctx.amount;
+          else abdallahOpeningWithdrawalsSYP += ctx.amount;
+        } else {
+          if (ctx.currency === 'USD') abdallahCashWithdrawalsUSD += ctx.amount;
+          else abdallahCashWithdrawalsSYP += ctx.amount;
+        }
+      } else if (ctx.category === 'special_expense') {
+        if (ctx.currency === 'USD') specialExpensesUSD += ctx.amount;
+        else specialExpensesSYP += ctx.amount;
       }
     }
 
@@ -5538,13 +7423,18 @@ export class LocalDatabase {
 
     const abdallahCashWithdrawalsInUSD = abdallahCashWithdrawalsUSD + (rate > 0 ? abdallahCashWithdrawalsSYP / rate : 0);
     const abdallahGoodsWithdrawalsInUSD = abdallahGoodsWithdrawalsUSD + (rate > 0 ? abdallahGoodsWithdrawalsSYP / rate : 0);
-    const abdallahTotalWithdrawalsUSD = abdallahCashWithdrawalsInUSD + abdallahGoodsWithdrawalsInUSD;
+    const abdallahOpeningWithdrawalsInUSD = abdallahOpeningWithdrawalsUSD + (rate > 0 ? abdallahOpeningWithdrawalsSYP / rate : 0);
+    const abdallahTotalWithdrawalsUSD =
+      abdallahCashWithdrawalsInUSD + abdallahGoodsWithdrawalsInUSD + abdallahOpeningWithdrawalsInUSD;
 
     const partnerCashWithdrawalsInUSD = partnerCashWithdrawalsUSD + (rate > 0 ? partnerCashWithdrawalsSYP / rate : 0);
     const partnerGoodsWithdrawalsInUSD = partnerGoodsWithdrawalsUSD + (rate > 0 ? partnerGoodsWithdrawalsSYP / rate : 0);
-    const partnerTotalWithdrawalsUSD = partnerCashWithdrawalsInUSD + partnerGoodsWithdrawalsInUSD;
+    const partnerOpeningWithdrawalsInUSD = partnerOpeningWithdrawalsUSD + (rate > 0 ? partnerOpeningWithdrawalsSYP / rate : 0);
+    const partnerTotalWithdrawalsUSD =
+      partnerCashWithdrawalsInUSD + partnerGoodsWithdrawalsInUSD + partnerOpeningWithdrawalsInUSD;
 
     const totalWithdrawalsUSD = abdallahTotalWithdrawalsUSD + partnerTotalWithdrawalsUSD;
+    const openingWithdrawalsEquityOffsetUSD = abdallahOpeningWithdrawalsInUSD + partnerOpeningWithdrawalsInUSD;
 
     // D. OPERATING EXPENSES & OPERATING PROFIT (PART 5 & PART 6)
     const products = this.getProducts();
@@ -5575,23 +7465,26 @@ export class LocalDatabase {
 
     let totalOperatingExpensesSYP = 0;
     let totalOperatingExpensesUSD = 0;
-    const filteredExpenses = this.getExpenses().filter((exp) => isBeforeDate(exp.date));
-    for (const exp of filteredExpenses) {
+    for (const exp of allExpensesForBal) {
       if (exp.currency === 'USD') totalOperatingExpensesUSD += exp.amount;
       else totalOperatingExpensesSYP += exp.amount;
     }
     const totalOperatingExpensesInUSD = totalOperatingExpensesUSD + (rate > 0 ? totalOperatingExpensesSYP / rate : 0);
+    const specialExpensesInUSD = specialExpensesUSD + (rate > 0 ? specialExpensesSYP / rate : 0);
 
-    const operatingProfitUSD = Number((totalSalesRevenueUSD - totalCostOfGoodsSoldUSD - totalOperatingExpensesInUSD).toFixed(2));
+    const operatingProfitUSD = Number(
+      (totalSalesRevenueUSD - totalCostOfGoodsSoldUSD - totalOperatingExpensesInUSD - specialExpensesInUSD).toFixed(2)
+    );
 
-    // PROFIT/LOSS = ENDING BUSINESS NET ASSETS - INITIAL CAPITAL - ADDITIONAL CAPITAL + CAPITAL REPAYMENTS - OPENING DEBTS EQUITY OFFSET + OWNER/PARTNER WITHDRAWALS
+    // PROFIT/LOSS = ENDING BUSINESS NET ASSETS - INITIAL CAPITAL - ADDITIONAL CAPITAL + CAPITAL REPAYMENTS - OPENING DEBTS EQUITY OFFSET - OPENING WITHDRAWALS OFFSET + OWNER/PARTNER WITHDRAWALS
     const netBusinessProfitLossUSD = Number(
       (
         netBusinessAssetsUSD -
         initialCapitalUSD -
         additionalCapitalUSD +
         capitalRepaymentsUSD -
-        openingDebtsEquityOffsetUSD +
+        openingDebtsEquityOffsetUSD -
+        openingWithdrawalsEquityOffsetUSD +
         totalWithdrawalsUSD
       ).toFixed(2)
     );
@@ -5603,6 +7496,7 @@ export class LocalDatabase {
     const expectedEquityUSD =
       netInvestedCapitalUSD +
       openingDebtsEquityOffsetUSD +
+      openingWithdrawalsEquityOffsetUSD +
       operatingProfitUSD +
       fxValuationGainLossUSD -
       totalWithdrawalsUSD;
@@ -5624,8 +7518,8 @@ export class LocalDatabase {
       isExactZero: settlementDifferenceUSD === 0,
       notes: [
         'المعادلة المحاسبية المعتمدة: صافي الموجودات = صافي رأس المال + صافي الأرصدة الافتتاحية للديون + الأرباح التشغيلية + أثر الصرف - المسحوبات',
-        'الديون الشخصية والالتزامات الأخرى تخص المشروع وتدخل في الأصول والالتزامات وصافي القيمة دون تعديل الصندوق إلا عند حركة نقدية فعلية',
-        'المصاريف التشغيلية منعكسة في الصندوق ولا تخصم مرتين',
+        'الديون الشخصية والالتزامات الأخرى تخص المشروع وتدخل في الأصول والالتزامات وصافي القيمة دون تعديل الصندوق إلا عند حركة نقدية فعلية (وتُستبعد الديون الخاصة خارج المشروع)',
+        'المصاريف المدفوعة تنعكس في الصندوق، والمصاريف المستحقة غير المدفوعة تدخل في الالتزامات والأرباح دون المساس بالصندوق حتى سدادها',
       ],
     };
 
@@ -5654,10 +7548,16 @@ export class LocalDatabase {
       inventoryCostSYP,
       inventoryCostUSD,
       inventoryInUSD: Number(inventoryInUSD.toFixed(2)),
+      supplierAdvancesSYP: Math.round(supplierAdvancesSYP),
+      supplierAdvancesUSD: Number(supplierAdvancesUSD.toFixed(2)),
+      supplierAdvancesInUSD: Number(supplierAdvancesInUSD.toFixed(2)),
       totalAssetsUSD: Number(totalAssetsUSD.toFixed(2)),
-      supplierDebtSYP,
-      supplierDebtUSD,
+      supplierDebtSYP: Math.round(supplierDebtSYP),
+      supplierDebtUSD: Number(supplierDebtUSD.toFixed(2)),
       supplierDebtInUSD: Number(supplierDebtInUSD.toFixed(2)),
+      customerCreditsSYP: Math.round(customerCreditsSYP),
+      customerCreditsUSD: Number(customerCreditsUSD.toFixed(2)),
+      customerCreditsInUSD: Number(customerCreditsInUSD.toFixed(2)),
       otherPayablesSYP,
       otherPayablesUSD,
       otherPayablesInUSD: Number(otherPayablesInUSD.toFixed(2)),
@@ -5667,8 +7567,12 @@ export class LocalDatabase {
       combinedOtherAndPersonalPayablesSYP,
       combinedOtherAndPersonalPayablesUSD,
       combinedOtherAndPersonalPayablesInUSD: Number(combinedOtherAndPersonalPayablesInUSD.toFixed(2)),
+      accruedExpensesSYP: Math.round(accruedExpensesSYP),
+      accruedExpensesUSD: Number(accruedExpensesUSD.toFixed(2)),
+      accruedExpensesInUSD: Number(accruedExpensesInUSD.toFixed(2)),
       totalLiabilitiesUSD: Number(totalLiabilitiesUSD.toFixed(2)),
       openingDebtsEquityOffsetUSD: Number(openingDebtsEquityOffsetUSD.toFixed(2)),
+      openingWithdrawalsEquityOffsetUSD: Number(openingWithdrawalsEquityOffsetUSD.toFixed(2)),
       netBusinessAssetsUSD: Number(netBusinessAssetsUSD.toFixed(2)),
       endingBusinessEquityUSD: Number(endingBusinessEquityUSD.toFixed(2)),
       abdallahCashWithdrawalsSYP,
@@ -5677,6 +7581,8 @@ export class LocalDatabase {
       abdallahGoodsWithdrawalsSYP,
       abdallahGoodsWithdrawalsUSD,
       abdallahGoodsWithdrawalsInUSD: Number(abdallahGoodsWithdrawalsInUSD.toFixed(2)),
+      abdallahOpeningWithdrawalsSYP,
+      abdallahOpeningWithdrawalsUSD,
       abdallahTotalWithdrawalsUSD: Number(abdallahTotalWithdrawalsUSD.toFixed(2)),
       partnerCashWithdrawalsSYP,
       partnerCashWithdrawalsUSD,
@@ -5684,11 +7590,16 @@ export class LocalDatabase {
       partnerGoodsWithdrawalsSYP,
       partnerGoodsWithdrawalsUSD,
       partnerGoodsWithdrawalsInUSD: Number(partnerGoodsWithdrawalsInUSD.toFixed(2)),
+      partnerOpeningWithdrawalsSYP,
+      partnerOpeningWithdrawalsUSD,
       partnerTotalWithdrawalsUSD: Number(partnerTotalWithdrawalsUSD.toFixed(2)),
       totalWithdrawalsUSD: Number(totalWithdrawalsUSD.toFixed(2)),
       totalOperatingExpensesSYP,
       totalOperatingExpensesUSD,
       totalOperatingExpensesInUSD: Number(totalOperatingExpensesInUSD.toFixed(2)),
+      specialExpensesSYP: Math.round(specialExpensesSYP),
+      specialExpensesUSD: Number(specialExpensesUSD.toFixed(2)),
+      specialExpensesInUSD: Number(specialExpensesInUSD.toFixed(2)),
       operatingProfitUSD,
       fxValuationGainLossUSD,
       netBusinessProfitLossUSD,
@@ -5817,6 +7728,51 @@ export class LocalDatabase {
       ).toFixed(2)
     );
 
+    // Opening Non-Cash Withdrawals (مسحوبات افتتاحية سابقة بدون حركة صندوق)
+    let openingAbdallahWithdrawalsSYP = 0;
+    let openingAbdallahWithdrawalsUSD = 0;
+    let openingPartnerWithdrawalsSYP = 0;
+    let openingPartnerWithdrawalsUSD = 0;
+    const openingWithdrawalsList: Array<{
+      id: string;
+      person: 'abdallah' | 'partner';
+      personLabel: string;
+      amount: number;
+      currency: Currency;
+      date: string;
+      notes?: string;
+    }> = [];
+
+    for (const ctx of this.getCashTransactions()) {
+      if (!ctx.isOpeningNonCash || !isBeforeDate(ctx.date || ctx.createdAt)) continue;
+      if (ctx.category !== 'abdallah_withdrawal' && ctx.category !== 'partner_withdrawal') continue;
+      const isPartner = ctx.category === 'partner_withdrawal';
+      if (isPartner) {
+        if (ctx.currency === 'USD') openingPartnerWithdrawalsUSD += ctx.amount;
+        else openingPartnerWithdrawalsSYP += ctx.amount;
+      } else {
+        if (ctx.currency === 'USD') openingAbdallahWithdrawalsUSD += ctx.amount;
+        else openingAbdallahWithdrawalsSYP += ctx.amount;
+      }
+      openingWithdrawalsList.push({
+        id: ctx.id,
+        person: isPartner ? 'partner' : 'abdallah',
+        personLabel: isPartner ? (settings.partnerName || 'الشريك') : 'عبدالله',
+        amount: ctx.amount,
+        currency: ctx.currency,
+        date: ctx.date || ctx.createdAt,
+        notes: ctx.notes || ctx.title,
+      });
+    }
+
+    const openingWithdrawalsInUSD = Number(
+      (
+        openingAbdallahWithdrawalsUSD +
+        openingPartnerWithdrawalsUSD +
+        (rate > 0 ? (openingAbdallahWithdrawalsSYP + openingPartnerWithdrawalsSYP) / rate : 0)
+      ).toFixed(2)
+    );
+
     const totalOpeningAssetsUSD = Number(
       (cashOpeningInUSD + customerOpeningInUSD + personalAndOtherOpeningReceivablesInUSD).toFixed(2)
     );
@@ -5845,6 +7801,12 @@ export class LocalDatabase {
       personalAndOtherOpeningPayablesUSD,
       personalAndOtherOpeningPayablesInUSD,
       openingDebtsList,
+      openingAbdallahWithdrawalsSYP,
+      openingAbdallahWithdrawalsUSD,
+      openingPartnerWithdrawalsSYP,
+      openingPartnerWithdrawalsUSD,
+      openingWithdrawalsInUSD,
+      openingWithdrawalsList,
       totalOpeningAssetsUSD,
       totalOpeningLiabilitiesUSD,
       netOpeningWorthUSD,
@@ -5940,6 +7902,8 @@ export class LocalDatabase {
     }
 
     const suppliers = this.getSuppliers();
+    const allPurchaseInvoicesForAudit = this.getPurchaseInvoices();
+    const allSupplierTxsForAudit = this.getSupplierTransactions();
     const supplierDebtsList: Array<{
       id: string;
       name: string;
@@ -5950,41 +7914,11 @@ export class LocalDatabase {
     }> = [];
 
     for (const supp of suppliers) {
-      const opening = resolveSupplierOpeningBalances(supp);
-      let syp = opening.syp;
-      let usd = opening.usd;
+      const purchaseInvoices = allPurchaseInvoicesForAudit.filter((p) => p.supplierId === supp.id && isBeforeDate(p.date));
+      const txs = allSupplierTxsForAudit.filter((t) => t.supplierId === supp.id && isBeforeDate(t.date));
+      const { syp, usd } = calculateSupplierDualBalances(supp, purchaseInvoices, txs);
 
-      const purchaseInvoices = this.getPurchaseInvoices().filter((p) => p.supplierId === supp.id && isBeforeDate(p.date));
-      for (const pur of purchaseInvoices) {
-        if (pur.currency === 'USD') {
-          usd += Math.max(0, (pur.finalTotal || 0) - (pur.paidAmount || 0));
-        } else if (pur.currency === 'SYP') {
-          syp += Math.max(0, (pur.finalTotal || 0) - (pur.paidAmount || 0));
-        } else {
-          if (pur.remainingDebtUSD !== undefined) {
-            usd += pur.remainingDebtUSD;
-          } else {
-            usd += Math.max(0, (pur.finalTotal || 0) - (pur.paidAmount || 0));
-          }
-        }
-      }
-
-      const txs = this.getSupplierTransactions().filter((t) => t.supplierId === supp.id && isBeforeDate(t.date));
-      for (const t of txs) {
-        if (t.type === 'currency_settlement' && t.settlementDetails) {
-          const { fromCurrency, toCurrency, fromAmount, toAmount } = t.settlementDetails;
-          if (fromCurrency === 'SYP') syp -= fromAmount;
-          else if (fromCurrency === 'USD') usd -= fromAmount;
-          if (toCurrency === 'SYP') syp += toAmount;
-          else if (toCurrency === 'USD') usd += toAmount;
-          continue;
-        }
-        const sign = t.type === 'purchase' ? 1 : -1;
-        if (t.currency === 'USD') usd += sign * t.amount;
-        else syp += sign * t.amount;
-      }
-
-      if (syp !== 0 || usd !== 0) {
+      if (Math.abs(syp) > 0.01 || Math.abs(usd) > 0.0001) {
         supplierDebtsList.push({
           id: supp.id,
           name: supp.name,
@@ -6061,11 +7995,15 @@ export class LocalDatabase {
       partnerCashUSD: capReconciliation.partnerCashWithdrawalsUSD,
       partnerGoodsSYP: capReconciliation.partnerGoodsWithdrawalsSYP,
       partnerGoodsUSD: capReconciliation.partnerGoodsWithdrawalsUSD,
+      partnerOpeningSYP: capReconciliation.partnerOpeningWithdrawalsSYP || 0,
+      partnerOpeningUSD: capReconciliation.partnerOpeningWithdrawalsUSD || 0,
       partnerTotalWithdrawnUSD: capReconciliation.partnerTotalWithdrawalsUSD,
       abdallahCashSYP: capReconciliation.abdallahCashWithdrawalsSYP,
       abdallahCashUSD: capReconciliation.abdallahCashWithdrawalsUSD,
       abdallahGoodsSYP: capReconciliation.abdallahGoodsWithdrawalsSYP,
       abdallahGoodsUSD: capReconciliation.abdallahGoodsWithdrawalsUSD,
+      abdallahOpeningSYP: capReconciliation.abdallahOpeningWithdrawalsSYP || 0,
+      abdallahOpeningUSD: capReconciliation.abdallahOpeningWithdrawalsUSD || 0,
       abdallahTotalWithdrawnUSD: capReconciliation.abdallahTotalWithdrawalsUSD,
     };
 
@@ -6088,7 +8026,9 @@ export class LocalDatabase {
       notes: capReconciliation.reconciliationBreakdown.notes,
     };
 
-    const personalDebts = this.getPersonalDebts().filter((d) => d.status !== 'settled' && isBeforeDate(d.date));
+    const personalDebts = this.getPersonalDebts().filter(
+      (d) => d.status !== 'settled' && d.isBusiness !== false && isBeforeDate(d.date)
+    );
     let personalDebtsSYP = 0;
     let personalDebtsUSD = 0;
     for (const pd of personalDebts) {
@@ -6112,6 +8052,12 @@ export class LocalDatabase {
       supplierDebtUSD: capReconciliation.supplierDebtUSD,
       supplierDebtsInUSD: capReconciliation.supplierDebtInUSD,
       supplierDebtsList,
+      supplierAdvancesSYP: capReconciliation.supplierAdvancesSYP || 0,
+      supplierAdvancesUSD: capReconciliation.supplierAdvancesUSD || 0,
+      supplierAdvancesInUSD: capReconciliation.supplierAdvancesInUSD || 0,
+      customerCreditsSYP: capReconciliation.customerCreditsSYP || 0,
+      customerCreditsUSD: capReconciliation.customerCreditsUSD || 0,
+      customerCreditsInUSD: capReconciliation.customerCreditsInUSD || 0,
       otherReceivablesSYP: capReconciliation.otherReceivablesSYP,
       otherReceivablesUSD: capReconciliation.otherReceivablesUSD,
       otherReceivablesInUSD: capReconciliation.otherReceivablesInUSD,
@@ -6156,6 +8102,54 @@ export class LocalDatabase {
       openingBalancesReport: this.getOpeningBalancesReport(rate, asOfDate),
       migrationReport: this.getLastMigrationReport(),
     };
+  }
+
+  // ----------------------------------------------------
+  // القسم 11 ب: محرك التقييم المالي الحقيقي وكشف الربح والخسارة التراكمي
+  // ----------------------------------------------------
+  static evaluateFinancialValuationSnapshot(
+    input: PartialValuationInput
+  ): FinancialValuationSnapshotResult {
+    return evaluateValuationSnapshotFn(input);
+  }
+
+  static getTrueProjectValuation(
+    customRate?: number,
+    asOfDate?: string
+  ): TrueFinancialValuationReport {
+    const settings = this.getSettings();
+    const rate = customRate && customRate > 0 ? customRate : (settings.exchangeRate || 15000);
+    const capReconciliation = this.getCapitalReconciliation(asOfDate, rate);
+    const historicalInventory = this.getHistoricalInventoryValuation(asOfDate, rate);
+
+    return computeTrueProjectValuation(
+      {
+        settings,
+        capReconciliation,
+        products: this.getProducts(),
+        batches: this.getInventoryBatches(),
+        historicalInventory,
+        invoices: this.getInvoices(),
+        purchases: this.getPurchaseInvoices(),
+        customers: this.getCustomers(),
+        customerPayments: this.getCustomerPayments(),
+        suppliers: this.getSuppliers(),
+        supplierTransactions: this.getSupplierTransactions(),
+        expenses: this.getExpenses(),
+        cashTransactions: this.getCashTransactions(),
+        cashLedger: this.getCashBoxUnifiedLedger(),
+        usdPurchases: this.getUsdPurchases(),
+        goodsWithdrawals: this.getGoodsWithdrawals(),
+        partnerCapitalTransactions: this.getPartnerCapitalTransactions(),
+        otherDebts: this.getOtherDebts(),
+        otherDebtPayments: this.getOtherDebtPayments(),
+        personalDebts: this.getPersonalDebts(),
+        physicalAuditSessions: this.getPhysicalAuditSessions(),
+        getCustomerDualBalance: (customerId: string) => this.getCustomerDualBalance(customerId),
+      },
+      rate,
+      asOfDate
+    );
   }
 
   // ----------------------------------------------------
@@ -6222,17 +8216,45 @@ export class LocalDatabase {
       const batches = this.getInventoryBatches();
       const settings = this.getSettings();
       const rate = settings.exchangeRate || 15000;
+      const auditedProductIds = new Set<string>();
 
       for (const item of itemsToSettle) {
-        if (item.differencePieces === 0) continue;
+        if (item.actualPieces < 0) {
+          throw new Error(`الكمية الفعلية للصنف (${item.productName}) لا يمكن أن تكون سالبة.`);
+        }
 
         const product = products.find((p) => p.id === item.productId);
         if (!product) continue;
 
+        const actualDiff = item.actualPieces - product.totalPiecesInStock;
+        if (actualDiff === 0) continue;
+
+        auditedProductIds.add(product.id);
+        const existingProdBatches = batches.filter((b) => b.productId === item.productId);
+
+        // If product previously tracked stock without batches, seed baseline opening batch first so batch parity stays 100% intact
+        if (existingProdBatches.length === 0 && product.totalPiecesInStock > 0) {
+          batches.push({
+            id: 'batch_open_audit_' + product.id + '_' + Date.now(),
+            productId: product.id,
+            productName: product.name,
+            supplierId: 'opening_stock',
+            supplierName: 'رصيد افتتاحي للمستودع',
+            date: product.createdAt || auditDate,
+            quantityTotalPieces: product.totalPiecesInStock,
+            remainingPieces: product.totalPiecesInStock,
+            unitCost: product.purchaseCost || 0,
+            currency: product.costCurrency || 'SYP',
+            exchangeRate: rate,
+            notes: 'دفعة تأسيسية لضمان تطابق الجرد مع طبقات المخزون',
+            createdAt: product.createdAt || new Date().toISOString(),
+          });
+        }
+
         product.totalPiecesInStock = item.actualPieces;
         product.updatedAt = new Date().toISOString();
 
-        if (item.differencePieces > 0) {
+        if (actualDiff > 0) {
           batches.push({
             id: 'batch_audit_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
             productId: item.productId,
@@ -6240,8 +8262,8 @@ export class LocalDatabase {
             supplierId: 'audit_surplus',
             supplierName: 'تسوية جرد فعلي (فائض)',
             date: auditDate,
-            quantityTotalPieces: item.differencePieces,
-            remainingPieces: item.differencePieces,
+            quantityTotalPieces: actualDiff,
+            remainingPieces: actualDiff,
             unitCost: item.unitCost,
             currency: item.costCurrency,
             exchangeRate: rate,
@@ -6249,21 +8271,94 @@ export class LocalDatabase {
             createdAt: new Date().toISOString(),
           });
         } else {
-          let piecesToDeduct = Math.abs(item.differencePieces);
-          for (const b of batches) {
-            if (b.productId === item.productId && b.remainingPieces > 0) {
-              const deduct = Math.min(piecesToDeduct, b.remainingPieces);
-              b.remainingPieces -= deduct;
-              piecesToDeduct -= deduct;
-              if (piecesToDeduct <= 0) break;
-            }
+          let piecesToDeduct = Math.abs(actualDiff);
+          const sortedProdBatches = batches
+            .filter((b) => b.productId === item.productId && b.remainingPieces > 0)
+            .sort((a, b) => {
+              const openA = a.supplierId === 'opening_stock';
+              const openB = b.supplierId === 'opening_stock';
+              if (openA !== openB) return openA ? -1 : 1;
+              const dateDiff = new Date(a.date).getTime() - new Date(b.date).getTime();
+              if (dateDiff !== 0) return dateDiff;
+              return (a.createdAt || '').localeCompare(b.createdAt || '');
+            });
+
+          for (const b of sortedProdBatches) {
+            const deduct = Math.min(piecesToDeduct, b.remainingPieces);
+            b.remainingPieces -= deduct;
+            piecesToDeduct -= deduct;
+            if (piecesToDeduct <= 0) break;
+          }
+
+          if (piecesToDeduct > 0) {
+            throw new Error(
+              `كمية العجز في الصنف (${product.name}) تتجاوز مجموع الرصيد المتوفر في دفعات المخزون (${piecesToDeduct} قطعة متبقية).`
+            );
           }
         }
       }
 
       this.saveProducts(products);
       this.saveInventoryBatches(batches);
+
+      const discrepancies = this.reconcileInventory().filter((d) => auditedProductIds.has(d.productId));
+      if (discrepancies.length > 0) {
+        throw new Error(
+          `انحراف في مطابقة المخزون مع الدفعات بعد الجرد الفعلي: ${discrepancies
+            .map((d) => `${d.productName} (الرصيد: ${d.productStock}، الدفعات: ${d.batchesRemaining})`)
+            .join(', ')}`
+        );
+      }
     });
+  }
+
+  static async applyStockAuditSettlementVerified(
+    itemsToSettle: PhysicalStockAuditItem[],
+    auditDate: string,
+    cashAudits: PhysicalCashAuditItem[],
+    notes?: string
+  ): Promise<PhysicalAuditSession> {
+    const settledItems = itemsToSettle.filter((i) => i.differencePieces !== 0);
+    if (settledItems.length === 0) {
+      throw new Error('لا توجد فروقات بين المخزون الدفتري والفعلي لتسويتها.');
+    }
+
+    const rate = this.getSettings().exchangeRate || 15000;
+    let session: PhysicalAuditSession | null = null;
+    await this.atomicVerified(
+      () => {
+        this.applyStockAuditSettlement(settledItems, auditDate, notes);
+        session = this.recordPhysicalAuditSession({
+          date: auditDate,
+          type: 'comprehensive',
+          exchangeRate: rate,
+          cashAudits,
+          stockAudits: settledItems.map((it) => ({ ...it, isSettled: true })),
+          totalStockDiscrepancyUSD: settledItems.reduce((sum, i) => sum + i.costDifferenceUSD, 0),
+          notes: notes || 'تمت مطابقة وتسوية الجرد الفعلي للمخزون والصندوق بنجاح.',
+        });
+      },
+      async (db) => {
+        if (!session) throw new Error('فشل توثيق جلسة الجرد الفعلي.');
+        const sRes = await db.query('SELECT id FROM physical_audit_sessions WHERE id = ?;', [session.id]);
+        if (!sRes.values || sRes.values.length !== 1) {
+          throw new Error('فشل التحقق من حفظ جلسة الجرد الفعلي في SQLite.');
+        }
+        for (const it of settledItems) {
+          const pRes = await db.query('SELECT totalPiecesInStock FROM products WHERE id = ?;', [it.productId]);
+          const bRes = await db.query(
+            'SELECT COALESCE(SUM(remainingPieces), 0) AS batchSum FROM inventory_batches WHERE productId = ?;',
+            [it.productId]
+          );
+          const pStock = Number(pRes.values?.[0]?.totalPiecesInStock ?? -1);
+          const bSum = Number(bRes.values?.[0]?.batchSum ?? -1);
+          if (pStock !== it.actualPieces || pStock !== bSum) {
+            throw new Error(`فشل مطابقة الكمية المجرودة للصنف (${it.productName}) داخل SQLite.`);
+          }
+        }
+      }
+    );
+    return session!;
   }
 
   static applyCashAuditSettlement(
@@ -6295,6 +8390,27 @@ export class LocalDatabase {
       notes: reason || cashAudit.reason || 'تسوية جرد نقدي معتمد من قبل المستخدم',
       exchangeRate: rate,
     });
+  }
+
+  static async applyCashAuditSettlementVerified(
+    cashAudit: PhysicalCashAuditItem,
+    auditDate: string,
+    reason?: string
+  ): Promise<CashTransaction> {
+    let created: CashTransaction | null = null;
+    await this.atomicVerified(
+      () => {
+        created = this.applyCashAuditSettlement(cashAudit, auditDate, reason);
+      },
+      async (db) => {
+        if (!created) throw new Error('فشل تسجيل تسوية الصندوق.');
+        const res = await db.query('SELECT id FROM cash_transactions WHERE id = ?;', [created.id]);
+        if (!res.values || res.values.length !== 1) {
+          throw new Error('فشل التحقق من حفظ تسوية الصندوق في SQLite.');
+        }
+      }
+    );
+    return created!;
   }
 
   // Automatic and Safety Backup System
@@ -6502,17 +8618,17 @@ export class LocalDatabase {
 
   static resetToDefault(): void {
     this.atomic(() => {
-      this.saveSettings(initialSettings);
-      this.saveProducts(initialProducts);
-      this.saveInventoryBatches(initialInventoryBatches);
-      this.saveCustomers(initialCustomers);
-      this.saveInvoices(initialInvoices);
-      this.savePurchaseInvoices(initialPurchaseInvoices);
-      this.saveCustomerPayments(initialCustomerPayments);
-      this.saveSuppliers(initialSuppliers);
-      this.saveSupplierTransactions(initialSupplierTransactions);
-      this.saveExpenses(initialExpenses);
-      this.saveCashTransactions(initialCashTransactions);
+      this.saveSettings({ ...DEFAULT_SETTINGS });
+      this.saveProducts([]);
+      this.saveInventoryBatches([]);
+      this.saveCustomers([]);
+      this.saveInvoices([]);
+      this.savePurchaseInvoices([]);
+      this.saveCustomerPayments([]);
+      this.saveSuppliers([]);
+      this.saveSupplierTransactions([]);
+      this.saveExpenses([]);
+      this.saveCashTransactions([]);
       this.saveUsdPurchases([]);
       this.saveGoodsWithdrawals([]);
       this.savePartnerCapitals([]);
@@ -6523,6 +8639,9 @@ export class LocalDatabase {
       this.savePersonalDebts([]);
       this.saveCustomerCredits([]);
       this.saveCustomerCreditAllocations([]);
+      saveItem(STORAGE_KEYS.DAILY_AUDITS, []);
+      saveItem(STORAGE_KEYS.PHYSICAL_AUDITS, []);
+      setStorageItem(STORAGE_KEYS.CLEAN_INIT_MARKER, 'true');
     });
   }
 }

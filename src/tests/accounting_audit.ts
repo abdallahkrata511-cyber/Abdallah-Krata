@@ -138,8 +138,14 @@ if (typeof localStorage === 'undefined') {
 // 7. Delete Goods Withdrawal restores inventory
 {
   // Setup a test product
-  const products = LocalDatabase.getProducts();
-  const testProduct = products[0];
+  const testProduct = LocalDatabase.addProduct({
+    name: 'صنف اختبار سحب بضاعة',
+    unit: 'كرتونة',
+    piecesPerCarton: 10,
+    costCurrency: 'USD',
+    purchaseCost: 20,
+    totalPiecesInStock: 50,
+  });
   const initialStock = testProduct.totalPiecesInStock;
 
   // Add goods withdrawal of 5 pieces

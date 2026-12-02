@@ -14,6 +14,7 @@ import {
   Printer,
   FileText,
   CheckCircle2,
+  AlertCircle,
 } from 'lucide-react';
 import {
   Supplier,
@@ -35,10 +36,10 @@ interface SuppliersViewProps {
   transactions: SupplierTransaction[];
   purchaseInvoices?: PurchaseInvoice[];
   settings: AppSettings;
-  onAddSupplier: (supplier: Omit<Supplier, 'id' | 'createdAt'>) => void;
-  onUpdateSupplier: (supplier: Supplier) => void;
-  onDeleteSupplier: (supplierId: string) => void;
-  onAddTransaction: (tx: Omit<SupplierTransaction, 'id' | 'createdAt'>) => void;
+  onAddSupplier: (supplier: Omit<Supplier, 'id' | 'createdAt'>) => void | Promise<void>;
+  onUpdateSupplier: (supplier: Supplier) => void | Promise<void>;
+  onDeleteSupplier: (supplierId: string) => void | Promise<void>;
+  onAddTransaction: (tx: Omit<SupplierTransaction, 'id' | 'createdAt'>) => void | Promise<void>;
   onAddDualPayment?: (params: {
     supplierId: string;
     supplierName: string;
@@ -48,7 +49,7 @@ interface SuppliersViewProps {
     paymentMethod?: string;
     exchangeRate?: number;
     notes?: string;
-  }) => void;
+  }) => void | Promise<void>;
   onAddCurrencySettlement?: (params: {
     supplierId: string;
     supplierName: string;
@@ -57,10 +58,10 @@ interface SuppliersViewProps {
     exchangeRate: number;
     date?: string;
     notes?: string;
-  }) => void;
-  onUpdateTransaction?: (tx: SupplierTransaction) => void;
-  onDeleteTransaction: (txId: string) => void;
-  onDeleteTransactions?: (txIds: string[]) => void;
+  }) => void | Promise<void>;
+  onUpdateTransaction?: (tx: SupplierTransaction) => void | Promise<void>;
+  onDeleteTransaction: (txId: string) => void | Promise<void>;
+  onDeleteTransactions?: (txIds: string[]) => void | Promise<void>;
   getSupplierBalance: (supplierId: string) => number;
 }
 
@@ -131,11 +132,18 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
   const [notes, setNotes] = useState('');
   const [openingBalanceSYP, setOpeningBalanceSYP] = useState(0);
   const [openingBalanceUSD, setOpeningBalanceUSD] = useState(0);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [txError, setTxError] = useState<string | null>(null);
+  const [settlementError, setSettlementError] = useState<string | null>(null);
+  const [editTxError, setEditTxError] = useState<string | null>(null);
+  const [blockedReason, setBlockedReason] = useState<string | null>(null);
 
   const rate = settings.exchangeRate || 15000;
 
   const handleOpenAdd = () => {
     setEditingSupplier(null);
+    setFormError(null);
     setName('');
     setPhone('');
     setAddress('');
@@ -148,6 +156,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
   const handleOpenEdit = (s: Supplier) => {
     const opening = resolveSupplierOpeningBalances(s);
     setEditingSupplier(s);
+    setFormError(null);
     setName(s.name);
     setPhone(s.phone || '');
     setAddress(s.address || '');
@@ -157,48 +166,61 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
     setIsAddSupplierOpen(true);
   };
 
-  const handleSaveSupplier = (e: React.FormEvent) => {
+  const handleSaveSupplier = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (isSubmitting) return;
+    if (!name.trim()) {
+      setFormError('يرجى إدخال اسم المورد.');
+      return;
+    }
 
     const cleanSYP = Math.max(0, Number(openingBalanceSYP || 0));
     const cleanUSD = Math.max(0, Number(openingBalanceUSD || 0));
+    setFormError(null);
+    setIsSubmitting(true);
 
-    if (editingSupplier) {
-      onUpdateSupplier({
-        ...editingSupplier,
-        name: name.trim(),
-        phone: phone.trim(),
-        address: address.trim(),
-        notes: notes.trim(),
-        openingBalanceSYP: cleanSYP,
-        openingBalanceUSD: cleanUSD,
-        initialDebtSYP: cleanSYP,
-        initialDebtUSD: cleanUSD,
-        initialDebt: cleanUSD > 0 && cleanSYP === 0 ? cleanUSD : cleanSYP,
-        currency: cleanUSD > 0 && cleanSYP === 0 ? 'USD' : 'SYP',
-      });
-    } else {
-      onAddSupplier({
-        name: name.trim(),
-        company: '',
-        phone: phone.trim(),
-        address: address.trim(),
-        notes: notes.trim(),
-        openingBalanceSYP: cleanSYP,
-        openingBalanceUSD: cleanUSD,
-        initialDebtSYP: cleanSYP,
-        initialDebtUSD: cleanUSD,
-        initialDebt: cleanUSD > 0 && cleanSYP === 0 ? cleanUSD : cleanSYP,
-        currency: cleanUSD > 0 && cleanSYP === 0 ? 'USD' : 'SYP',
-      });
+    try {
+      if (editingSupplier) {
+        await onUpdateSupplier({
+          ...editingSupplier,
+          name: name.trim(),
+          phone: phone.trim(),
+          address: address.trim(),
+          notes: notes.trim(),
+          openingBalanceSYP: cleanSYP,
+          openingBalanceUSD: cleanUSD,
+          initialDebtSYP: cleanSYP,
+          initialDebtUSD: cleanUSD,
+          initialDebt: cleanUSD > 0 && cleanSYP === 0 ? cleanUSD : cleanSYP,
+          currency: cleanUSD > 0 && cleanSYP === 0 ? 'USD' : 'SYP',
+        });
+      } else {
+        await onAddSupplier({
+          name: name.trim(),
+          company: '',
+          phone: phone.trim(),
+          address: address.trim(),
+          notes: notes.trim(),
+          openingBalanceSYP: cleanSYP,
+          openingBalanceUSD: cleanUSD,
+          initialDebtSYP: cleanSYP,
+          initialDebtUSD: cleanUSD,
+          initialDebt: cleanUSD > 0 && cleanSYP === 0 ? cleanUSD : cleanSYP,
+          currency: cleanUSD > 0 && cleanSYP === 0 ? 'USD' : 'SYP',
+        });
+      }
+
+      setIsAddSupplierOpen(false);
+    } catch (err: any) {
+      setFormError(err?.message || 'حدث خطأ أثناء حفظ بيانات المورد.');
+    } finally {
+      setIsSubmitting(false);
     }
-
-    setIsAddSupplierOpen(false);
   };
 
   const handleOpenTx = (supplierId?: string, type: 'purchase' | 'payment' = 'payment') => {
     const targetId = supplierId || txSupplierId || suppliers[0]?.id || '';
+    setTxError(null);
     setTxSupplierId(targetId);
     setTxType(type);
     setTxPaidSYP(0);
@@ -212,6 +234,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
 
   const handleOpenSettlement = (supplierId?: string) => {
     const targetId = supplierId || suppliers[0]?.id || '';
+    setSettlementError(null);
     setSettlementSupplierId(targetId);
     setSettlementFromCurrency('SYP');
     setSettlementFromAmount(0);
@@ -220,63 +243,89 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
     setIsSettlementModalOpen(true);
   };
 
-  const handleSaveTx = (e: React.FormEvent) => {
+  const handleSaveTx = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     const supp = suppliers.find((s) => s.id === txSupplierId);
-    if (!supp) return;
-
-    if (txType === 'payment') {
-      const syp = Math.max(0, Number(txPaidSYP || 0));
-      const usd = Math.max(0, Number(txPaidUSD || 0));
-      if (syp <= 0 && usd <= 0) return;
-
-      if (onAddDualPayment) {
-        onAddDualPayment({
-          supplierId: supp.id,
-          supplierName: supp.name,
-          amountSYP: syp,
-          amountUSD: usd,
-          date: new Date().toISOString(),
-          paymentMethod: txPaymentMethod,
-          exchangeRate: rate,
-          notes: txNotes.trim(),
-        });
-      } else {
-        LocalDatabase.addSupplierDualPayment({
-          supplierId: supp.id,
-          supplierName: supp.name,
-          amountSYP: syp,
-          amountUSD: usd,
-          date: new Date().toISOString(),
-          paymentMethod: txPaymentMethod,
-          exchangeRate: rate,
-          notes: txNotes.trim(),
-        });
-      }
-      setIsTxModalOpen(false);
+    if (!supp) {
+      setTxError('يرجى اختيار المورد.');
       return;
     }
 
-    if (txAmount <= 0) return;
+    setTxError(null);
+    setIsSubmitting(true);
 
-    onAddTransaction({
-      supplierId: supp.id,
-      supplierName: supp.name,
-      type: 'purchase',
-      amount: txAmount,
-      currency: txCurrency,
-      date: new Date().toISOString(),
-      exchangeRate: rate,
-      notes: txNotes.trim(),
-    });
+    try {
+      if (txType === 'payment') {
+        const syp = Math.max(0, Number(txPaidSYP || 0));
+        const usd = Math.max(0, Number(txPaidUSD || 0));
+        if (syp <= 0 && usd <= 0) {
+          setTxError('يرجى إدخال مبلغ دفع أكبر من صفر بالليرة أو بالدولار.');
+          return;
+        }
 
-    setIsTxModalOpen(false);
+        if (onAddDualPayment) {
+          await onAddDualPayment({
+            supplierId: supp.id,
+            supplierName: supp.name,
+            amountSYP: syp,
+            amountUSD: usd,
+            date: new Date().toISOString(),
+            paymentMethod: txPaymentMethod,
+            exchangeRate: rate,
+            notes: txNotes.trim(),
+          });
+        } else {
+          await LocalDatabase.addSupplierDualPaymentVerified({
+            supplierId: supp.id,
+            supplierName: supp.name,
+            amountSYP: syp,
+            amountUSD: usd,
+            date: new Date().toISOString(),
+            paymentMethod: txPaymentMethod,
+            exchangeRate: rate,
+            notes: txNotes.trim(),
+          });
+        }
+        setIsTxModalOpen(false);
+        return;
+      }
+
+      if (txAmount <= 0) {
+        setTxError('يرجى إدخال مبلغ أكبر من صفر.');
+        return;
+      }
+
+      await onAddTransaction({
+        supplierId: supp.id,
+        supplierName: supp.name,
+        type: 'purchase',
+        amount: txAmount,
+        currency: txCurrency,
+        date: new Date().toISOString(),
+        exchangeRate: rate,
+        notes: txNotes.trim(),
+      });
+
+      setIsTxModalOpen(false);
+    } catch (err: any) {
+      setTxError(err?.message || 'حدث خطأ أثناء تسجيل الحركة.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleSaveSettlement = (e: React.FormEvent) => {
+  const handleSaveSettlement = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     const supp = suppliers.find((s) => s.id === settlementSupplierId);
-    if (!supp || settlementFromAmount <= 0 || settlementRate <= 0) return;
+    if (!supp || settlementFromAmount <= 0 || settlementRate <= 0) {
+      setSettlementError('يرجى إدخال مورد ومبلغ وسعر صرف صحيح.');
+      return;
+    }
+
+    setSettlementError(null);
+    setIsSubmitting(true);
 
     const payload = {
       supplierId: supp.id,
@@ -288,16 +337,22 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
       notes: settlementNotes.trim(),
     };
 
-    if (onAddCurrencySettlement) {
-      onAddCurrencySettlement(payload);
-    } else {
-      LocalDatabase.addSupplierCurrencySettlement(payload);
+    try {
+      if (onAddCurrencySettlement) {
+        await onAddCurrencySettlement(payload);
+      } else {
+        await LocalDatabase.addSupplierCurrencySettlementVerified(payload);
+      }
+      setIsSettlementModalOpen(false);
+    } catch (err: any) {
+      setSettlementError(err?.message || 'حدث خطأ أثناء تثبيت التسوية.');
+    } finally {
+      setIsSubmitting(false);
     }
-
-    setIsSettlementModalOpen(false);
   };
 
   const handleOpenEditTx = (tx: SupplierTransaction) => {
+    setEditTxError(null);
     setEditingTx(tx);
     setEditTxAmount(tx.amount);
     setEditTxCurrency(tx.currency);
@@ -307,9 +362,12 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
     setEditTxNotes(tx.notes || '');
   };
 
-  const handleSaveEditTx = (e: React.FormEvent) => {
+  const handleSaveEditTx = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingTx || editTxAmount <= 0) return;
+    if (isSubmitting || !editingTx || editTxAmount <= 0) return;
+
+    setEditTxError(null);
+    setIsSubmitting(true);
 
     const updatedTx: SupplierTransaction = {
       ...editingTx,
@@ -321,12 +379,18 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
       notes: editTxNotes.trim(),
     };
 
-    if (onUpdateTransaction) {
-      onUpdateTransaction(updatedTx);
-    } else {
-      LocalDatabase.updateSupplierTransaction(updatedTx);
+    try {
+      if (onUpdateTransaction) {
+        await onUpdateTransaction(updatedTx);
+      } else {
+        await LocalDatabase.updateSupplierTransactionVerified(updatedTx);
+      }
+      setEditingTx(null);
+    } catch (err: any) {
+      setEditTxError(err?.message || 'حدث خطأ أثناء تعديل الحركة.');
+    } finally {
+      setIsSubmitting(false);
     }
-    setEditingTx(null);
   };
 
   // Filter suppliers with Arabic normalization
@@ -512,7 +576,14 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setDeleteSupplierTarget(supp)}
+                      onClick={() => {
+                        const safety = LocalDatabase.canDeleteSupplier(supp.id);
+                        if (!safety.safe) {
+                          setBlockedReason(safety.reason || 'لا يمكن حذف هذا المورد.');
+                          return;
+                        }
+                        setDeleteSupplierTarget(supp);
+                      }}
                       className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-slate-800 rounded-lg transition cursor-pointer"
                       title="حذف المورد"
                     >
@@ -711,6 +782,12 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
         subtitle="بيانات المورد والرصيد الافتتاحي المستحق بالليرة السورية والدولار"
       >
         <form onSubmit={handleSaveSupplier} className="space-y-4">
+          {formError && (
+            <div className="p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 rounded-xl text-xs font-bold flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{formError}</span>
+            </div>
+          )}
           <div>
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
               اسم المورد *
@@ -808,9 +885,10 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
           <div className="pt-2">
             <button
               type="submit"
-              className="w-full py-3 bg-amber-600 hover:bg-amber-700 text-white font-black rounded-xl shadow-md transition active:scale-95 text-base cursor-pointer"
+              disabled={isSubmitting}
+              className="w-full py-3 bg-amber-600 hover:bg-amber-700 text-white font-black rounded-xl shadow-md transition active:scale-95 text-base cursor-pointer disabled:opacity-50"
             >
-              {editingSupplier ? 'حفظ التعديلات' : 'إضافة المورد'}
+              {isSubmitting ? 'جاري الحفظ والتوثيق...' : editingSupplier ? 'حفظ التعديلات' : 'إضافة المورد'}
             </button>
           </div>
         </form>
@@ -824,6 +902,12 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
         subtitle="الدفع بالليرة السورية أو الدولار أو بالعملتين معاً بدون تحويل تلقائي"
       >
         <form onSubmit={handleSaveTx} className="space-y-4">
+          {txError && (
+            <div className="p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 rounded-xl text-xs font-bold flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{txError}</span>
+            </div>
+          )}
           <div>
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
               اختر المورد *
@@ -1018,10 +1102,10 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
           <div className="pt-2">
             <button
               type="submit"
-              disabled={txType === 'payment' ? txPaidSYP <= 0 && txPaidUSD <= 0 : txAmount <= 0}
+              disabled={isSubmitting || (txType === 'payment' ? txPaidSYP <= 0 && txPaidUSD <= 0 : txAmount <= 0)}
               className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl shadow-md transition active:scale-95 text-base disabled:opacity-50 cursor-pointer"
             >
-              {txType === 'payment' ? 'تثبيت الدفعة' : 'تثبيت العملية'}
+              {isSubmitting ? 'جاري الحفظ والتوثيق...' : txType === 'payment' ? 'تثبيت الدفعة' : 'تثبيت العملية'}
             </button>
           </div>
         </form>
@@ -1035,6 +1119,12 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
         subtitle="تحويل دين المورد بين الليرة السورية والدولار بسعر صرف واضح وتفاصيل مسجلة"
       >
         <form onSubmit={handleSaveSettlement} className="space-y-4">
+          {settlementError && (
+            <div className="p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 rounded-xl text-xs font-bold flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{settlementError}</span>
+            </div>
+          )}
           <div>
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
               اختر المورد *
@@ -1143,10 +1233,10 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
 
           <button
             type="submit"
-            disabled={settlementFromAmount <= 0 || settlementRate <= 0}
+            disabled={isSubmitting || settlementFromAmount <= 0 || settlementRate <= 0}
             className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-xl shadow-md transition active:scale-95 text-sm disabled:opacity-50 cursor-pointer"
           >
-            تثبيت عملية التسوية
+            {isSubmitting ? 'جاري التثبيت...' : 'تثبيت عملية التسوية'}
           </button>
         </form>
       </Modal>
@@ -1508,30 +1598,70 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
         );
       })()}
 
+      {/* Blocked Delete Supplier Reason Modal */}
+      <Modal
+        isOpen={!!blockedReason}
+        onClose={() => setBlockedReason(null)}
+        title="تعذّر حذف المورد"
+        subtitle="حماية سلامة الأرصدة والميزانية العامة"
+      >
+        <div className="space-y-4">
+          <div className="p-3.5 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded-xl text-xs font-bold text-amber-900 dark:text-amber-200 flex items-start gap-2.5 leading-relaxed">
+            <AlertCircle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <span>{blockedReason}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setBlockedReason(null)}
+            className="w-full py-2.5 bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white font-bold rounded-xl text-sm transition cursor-pointer"
+          >
+            فهمت، إغلاق
+          </button>
+        </div>
+      </Modal>
+
       {/* Confirm Delete Supplier Modal */}
       <ConfirmDeleteModal
         isOpen={!!deleteSupplierTarget}
         onClose={() => setDeleteSupplierTarget(null)}
-        onConfirm={() => {
-          if (deleteSupplierTarget) {
-            onDeleteSupplier(deleteSupplierTarget.id);
-            setDeleteSupplierTarget(null);
+        onConfirm={async () => {
+          if (deleteSupplierTarget && !isSubmitting) {
+            const target = deleteSupplierTarget;
+            setIsSubmitting(true);
+            try {
+              await onDeleteSupplier(target.id);
+              setDeleteSupplierTarget(null);
+            } catch (err: any) {
+              setDeleteSupplierTarget(null);
+              setBlockedReason(err?.message || 'تعذّر حذف المورد.');
+            } finally {
+              setIsSubmitting(false);
+            }
           }
         }}
         title="تأكيد حذف المورد"
         itemName={deleteSupplierTarget?.name}
-        warningDetails="سيتم حذف هذا المورد وجميع الحركات المرتبطة به. لا يمكن التراجع عن هذه العملية."
-        confirmButtonText="نعم، حذف المورد"
+        warningDetails="سيتم حذف هذا المورد نهائياً بعد التحقق من خلو حسابه من الديون والفواتير."
+        confirmButtonText={isSubmitting ? 'جاري الحذف...' : 'نعم، حذف المورد'}
       />
 
       {/* Confirm Delete Supplier Transaction Modal */}
       <ConfirmDeleteModal
         isOpen={!!deleteTxTarget}
         onClose={() => setDeleteTxTarget(null)}
-        onConfirm={() => {
-          if (deleteTxTarget) {
-            onDeleteTransaction(deleteTxTarget.id);
-            setDeleteTxTarget(null);
+        onConfirm={async () => {
+          if (deleteTxTarget && !isSubmitting) {
+            const target = deleteTxTarget;
+            setIsSubmitting(true);
+            try {
+              await onDeleteTransaction(target.id);
+              setDeleteTxTarget(null);
+            } catch (err: any) {
+              setDeleteTxTarget(null);
+              setBlockedReason(err?.message || 'تعذّر حذف حركة المورد.');
+            } finally {
+              setIsSubmitting(false);
+            }
           }
         }}
         title="تأكيد حذف حركة المورد"
@@ -1547,27 +1677,36 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
             : undefined
         }
         warningDetails="سيتم إلغاء هذه الحركة وتصحيح رصيد المورد والصندوق تلقائياً."
-        confirmButtonText="نعم، حذف وتصحيح الحساب"
+        confirmButtonText={isSubmitting ? 'جاري الحذف...' : 'نعم، حذف وتصحيح الحساب'}
       />
 
       {/* Confirm Delete Grouped Dual Payment Modal */}
       <ConfirmDeleteModal
         isOpen={!!deleteTxIdsTarget}
         onClose={() => setDeleteTxIdsTarget(null)}
-        onConfirm={() => {
-          if (deleteTxIdsTarget) {
-            if (onDeleteTransactions) {
-              onDeleteTransactions(deleteTxIdsTarget.ids);
-            } else {
-              LocalDatabase.deleteSupplierTransactionsByIds(deleteTxIdsTarget.ids);
+        onConfirm={async () => {
+          if (deleteTxIdsTarget && !isSubmitting) {
+            const target = deleteTxIdsTarget;
+            setIsSubmitting(true);
+            try {
+              if (onDeleteTransactions) {
+                await onDeleteTransactions(target.ids);
+              } else {
+                await LocalDatabase.deleteSupplierTransactionsByIdsVerified(target.ids);
+              }
+              setDeleteTxIdsTarget(null);
+            } catch (err: any) {
+              setDeleteTxIdsTarget(null);
+              setBlockedReason(err?.message || 'تعذّر حذف الدفعة.');
+            } finally {
+              setIsSubmitting(false);
             }
-            setDeleteTxIdsTarget(null);
           }
         }}
         title="تأكيد حذف دفعة المورد متعددة العملات"
         itemName={deleteTxIdsTarget?.label}
         warningDetails="سيتم إلغاء هذه الدفعة بعملتيها وتصحيح رصيد المورد والصندوق تلقائياً."
-        confirmButtonText="نعم، حذف وتصحيح الحساب"
+        confirmButtonText={isSubmitting ? 'جاري الحذف...' : 'نعم، حذف وتصحيح الحساب'}
       />
 
       {/* Edit Supplier Payment / Transaction Modal (Stage 5) */}
@@ -1579,6 +1718,12 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
       >
         {editingTx && (
           <form onSubmit={handleSaveEditTx} className="space-y-4">
+            {editTxError && (
+              <div className="p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 rounded-xl text-xs font-bold flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{editTxError}</span>
+              </div>
+            )}
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 اسم المورد
@@ -1691,10 +1836,10 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
             <div className="grid grid-cols-2 gap-3 pt-2">
               <button
                 type="submit"
-                disabled={editTxAmount <= 0}
+                disabled={isSubmitting || editTxAmount <= 0}
                 className="py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl transition text-sm disabled:opacity-50 cursor-pointer"
               >
-                حفظ التعديلات
+                {isSubmitting ? 'جاري الحفظ...' : 'حفظ التعديلات'}
               </button>
               <button
                 type="button"

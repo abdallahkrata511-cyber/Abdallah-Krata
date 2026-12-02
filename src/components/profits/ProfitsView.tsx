@@ -97,24 +97,31 @@ export const ProfitsView: React.FC<ProfitsViewProps> = ({
     let costSYP = 0;
     let salesUSD = 0;
     let costUSD = 0;
+    let totalSalesInUSD = 0;
+    let totalCostInUSD = 0;
 
     filteredInvoices.forEach((inv) => {
       const isUSD = inv.currency === 'USD';
+      const invRate = inv.exchangeRate || rate;
 
       // Invoice total sale
       const invTotal = inv.finalTotal;
 
-      // Invoice cost of goods sold (COGS) at sale time
+      // Invoice cost of goods sold (COGS) at sale time (matches FIFO engine)
       let invCost = 0;
-      if (inv.totalCost !== undefined && inv.totalCost > 0) {
-        invCost = inv.totalCost;
-      } else if (inv.items && inv.items.length > 0) {
-        // Fallback sum of items totalCostAtSale
+      const hasItemFifoCosts = inv.items && inv.items.some((it) => it.totalCostAtSale !== undefined);
+      if (hasItemFifoCosts) {
         invCost = inv.items.reduce((sum, item) => {
           if (item.totalCostAtSale !== undefined) {
             return sum + item.totalCostAtSale;
           }
-          // Estimating cost if older invoice without totalCostAtSale
+          const c = item.costPriceAtSale || 0;
+          return sum + item.cartons * c + (item.pieces * c) / (item.piecesPerCarton || 1);
+        }, 0);
+      } else if (inv.totalCost !== undefined && inv.totalCost > 0) {
+        invCost = inv.totalCost;
+      } else if (inv.items && inv.items.length > 0) {
+        invCost = inv.items.reduce((sum, item) => {
           const c = item.costPriceAtSale || 0;
           return sum + item.cartons * c + (item.pieces * c) / (item.piecesPerCarton || 1);
         }, 0);
@@ -123,9 +130,13 @@ export const ProfitsView: React.FC<ProfitsViewProps> = ({
       if (isUSD) {
         salesUSD += invTotal;
         costUSD += invCost;
+        totalSalesInUSD += invTotal;
+        totalCostInUSD += invCost;
       } else {
         salesSYP += invTotal;
         costSYP += invCost;
+        totalSalesInUSD += invRate > 0 ? invTotal / invRate : 0;
+        totalCostInUSD += invRate > 0 ? invCost / invRate : 0;
       }
     });
 
@@ -144,9 +155,7 @@ export const ProfitsView: React.FC<ProfitsViewProps> = ({
     const netProfitSYP = grossProfitSYP - expensesSYP;
     const netProfitUSD = grossProfitUSD - expensesUSD;
 
-    // Combined in USD
-    const totalSalesInUSD = salesUSD + (rate > 0 ? salesSYP / rate : 0);
-    const totalCostInUSD = costUSD + (rate > 0 ? costSYP / rate : 0);
+    // Combined in USD (historical FX for invoices, audit FX for operating expenses - consistent with Capital Reconciliation)
     const totalGrossProfitInUSD = totalSalesInUSD - totalCostInUSD;
     const totalExpensesInUSD = expensesUSD + (rate > 0 ? expensesSYP / rate : 0);
     const totalNetProfitInUSD = totalGrossProfitInUSD - totalExpensesInUSD;
@@ -184,7 +193,7 @@ export const ProfitsView: React.FC<ProfitsViewProps> = ({
     const invVal = LocalDatabase.getInventoryValuationBreakdown(rate);
     const capRec = LocalDatabase.getCapitalReconciliation(undefined, rate);
     return { invVal, capRec };
-  }, [invoices, expenses, products, rate]);
+  }, [invoices, expenses, products, settings, rate]);
 
   // Search filtered invoices
   const displayedInvoices = useMemo(() => {

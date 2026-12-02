@@ -69,6 +69,8 @@ export const PersonalDebtsView: React.FC<PersonalDebtsViewProps> = ({
     if (onRefreshData) onRefreshData();
   };
 
+  const [isBusiness, setIsBusiness] = useState<boolean>(true);
+
   const handleOpenAdd = () => {
     setEditingDebt(null);
     setDebtType(activeTab);
@@ -76,6 +78,7 @@ export const PersonalDebtsView: React.FC<PersonalDebtsViewProps> = ({
     setAmountSYP(0);
     setAmountUSD(0);
     setEntryMode('opening_balance');
+    setIsBusiness(true);
     setDate(new Date().toISOString().slice(0, 10));
     setNotes('');
     setFormError(null);
@@ -99,6 +102,7 @@ export const PersonalDebtsView: React.FC<PersonalDebtsViewProps> = ({
         ? 'business_cash'
         : 'non_cash_project');
     setEntryMode(derivedMode);
+    setIsBusiness(d.isBusiness !== false);
     setDate(d.date ? d.date.slice(0, 10) : new Date().toISOString().slice(0, 10));
     setNotes(d.notes || '');
     setFormError(null);
@@ -127,6 +131,8 @@ export const PersonalDebtsView: React.FC<PersonalDebtsViewProps> = ({
         ? 'opening_balance'
         : 'other_project_account';
 
+    const effectiveIsBusiness = entryMode === 'non_cash_project' ? isBusiness : true;
+
     try {
       if (editingDebt) {
         LocalDatabase.updatePersonalDebt({
@@ -137,7 +143,7 @@ export const PersonalDebtsView: React.FC<PersonalDebtsViewProps> = ({
           currency: primaryCurrency,
           amountSYP,
           amountUSD,
-          isBusiness: true,
+          isBusiness: effectiveIsBusiness,
           isOpeningBalance,
           entryMode,
           source: debtType === 'receivable' ? cashChannel : editingDebt.source || cashChannel,
@@ -154,7 +160,7 @@ export const PersonalDebtsView: React.FC<PersonalDebtsViewProps> = ({
           currency: primaryCurrency,
           amountSYP,
           amountUSD,
-          isBusiness: true,
+          isBusiness: effectiveIsBusiness,
           isOpeningBalance,
           entryMode,
           source: cashChannel,
@@ -655,17 +661,49 @@ export const PersonalDebtsView: React.FC<PersonalDebtsViewProps> = ({
               >
                 <div className="font-bold text-xs flex items-center gap-1.5">
                   <User className="w-3.5 h-3.5 text-amber-400" />
-                  <span>التزام / ذمة مشروع بدون حركة صندوق (حساب آخر)</span>
+                  <span>التزام / ذمة بدون حركة صندوق (حساب آخر)</span>
                 </div>
                 <p
                   className={`text-[10px] mt-1 ${
                     entryMode === 'non_cash_project' ? 'text-slate-200' : 'text-slate-500'
                   }`}
                 >
-                  يُسجّل ضمن موجودات أو التزامات المشروع في الميزانية وصافي القيمة دون تعديل الصندوق
+                  يمكن تصنيفه كدين يخص المشروع أو دين شخصي خاص مستبعد من التقييم
                 </p>
               </button>
             </div>
+
+            {entryMode === 'non_cash_project' && (
+              <div className="mt-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2">
+                <div className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                  علاقة الدين بميزانية المشروع:
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsBusiness(true)}
+                    className={`py-2 px-2 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                      isBusiness
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                    }`}
+                  >
+                    يخص المشروع ويدخل في الميزانية
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsBusiness(false)}
+                    className={`py-2 px-2 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                      !isBusiness
+                        ? 'bg-slate-800 text-white border-slate-800'
+                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                    }`}
+                  >
+                    دين خاص خارج المشروع (مستبعد)
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           <div>

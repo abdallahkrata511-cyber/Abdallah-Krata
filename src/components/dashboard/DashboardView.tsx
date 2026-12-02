@@ -99,7 +99,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   // Capital & Balance Sheet Reconciliation (Section 11)
   const capReconciliation = useMemo(() => {
     return LocalDatabase.getCapitalReconciliation(undefined, settings.exchangeRate || 15000);
-  }, [settings.exchangeRate, invoices, products, customers, suppliers, expenses]);
+  }, [settings, invoices, products, customers, suppliers, expenses]);
 
   // Compute CashBox Expected Balance
   const cashBoxSummary = useMemo(() => {
@@ -109,37 +109,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   // Comprehensive 16-Point Financial Audit Summary for Dashboard (Requirement 14)
   const auditData = useMemo(() => {
     return LocalDatabase.getDailyInventoryAudit(settings.exchangeRate || 15000);
-  }, [settings.exchangeRate, invoices, products, customers, suppliers]);
+  }, [settings, invoices, products, customers, suppliers, expenses]);
 
-  // Compute Customer Debts total (dual currency and USD valuation)
+  // Compute Customer Debts total (aligned with central accounting engine)
   const customerDebtsSummary = useMemo(() => {
-    const custs = customers.length > 0 ? customers : LocalDatabase.getCustomers();
-    let syp = 0;
-    let usd = 0;
-    for (const c of custs) {
-      const dual = LocalDatabase.getCustomerDualBalance(c.id);
-      syp += dual.syp;
-      usd += dual.usd;
-    }
-    const r = settings.exchangeRate || 15000;
-    const valuationUSD = usd + (r > 0 ? syp / r : 0);
-    return { syp, usd, valuationUSD };
-  }, [customers, settings.exchangeRate]);
+    return {
+      syp: auditData.customerDebtSYP,
+      usd: auditData.customerDebtUSD,
+      valuationUSD: auditData.customerDebtsInUSD,
+    };
+  }, [auditData]);
 
-  // Compute Supplier Debts total (dual currency and USD valuation - Requirement 2)
+  // Compute Supplier Debts total (aligned with central accounting engine)
   const supplierDebtsSummary = useMemo(() => {
-    const sups = suppliers.length > 0 ? suppliers : LocalDatabase.getSuppliers();
-    let syp = 0;
-    let usd = 0;
-    for (const s of sups) {
-      const dual = LocalDatabase.getSupplierDualBalance(s.id);
-      syp += dual.syp;
-      usd += dual.usd;
-    }
-    const r = settings.exchangeRate || 15000;
-    const valuationUSD = usd + (r > 0 ? syp / r : 0);
-    return { syp, usd, valuationUSD };
-  }, [suppliers, settings.exchangeRate]);
+    return {
+      syp: auditData.supplierDebtSYP,
+      usd: auditData.supplierDebtUSD,
+      valuationUSD: auditData.supplierDebtsInUSD,
+      advancesUSD: auditData.supplierAdvancesInUSD || 0,
+    };
+  }, [auditData]);
 
   const totalCustomerDebt = customerDebtsSummary.syp + customerDebtsSummary.usd * (settings.exchangeRate || 15000);
   const totalSupplierDebt = supplierDebtsSummary.valuationUSD;
@@ -192,13 +181,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return list;
   }, []);
 
-  // Calculate a representative efficiency percentage for the circular gauge (like the 80% in photo)
+  // Calculate representative collection percentage for the circular gauge
   const collectionPercentage = useMemo(() => {
     const totalPaid = invoices.reduce((sum, inv) => sum + (inv.paidAmount || 0), 0);
     const totalBilled = invoices.reduce((sum, inv) => sum + (inv.finalTotal || 0), 0);
-    if (totalBilled <= 0) return 85;
+    if (totalBilled <= 0) return 0;
     const ratio = Math.round((totalPaid / totalBilled) * 100);
-    return Math.min(Math.max(ratio, 35), 98);
+    return Math.min(Math.max(ratio, 0), 100);
   }, [invoices]);
 
   // Sort recent transactions for the timeline
@@ -550,7 +539,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               ${Math.round(supplierDebtsSummary.valuationUSD).toLocaleString('en-US')} USD
             </div>
             <span className="text-[10px] text-slate-500 font-mono block mt-0.5">
-              {supplierDebtsSummary.usd > 0 ? `$${supplierDebtsSummary.usd} ` : ''}{supplierDebtsSummary.syp > 0 ? `+ ${supplierDebtsSummary.syp.toLocaleString('en-US')} ل.س` : ''}
+              {supplierDebtsSummary.usd > 0 ? `$${supplierDebtsSummary.usd.toLocaleString('en-US')} ` : ''}
+              {supplierDebtsSummary.syp > 0 ? `${supplierDebtsSummary.usd > 0 ? '+ ' : ''}${supplierDebtsSummary.syp.toLocaleString('en-US')} ل.س` : ''}
+              {supplierDebtsSummary.usd <= 0 && supplierDebtsSummary.syp <= 0 ? 'لا ديون مستحقة' : ''}
+              {supplierDebtsSummary.advancesUSD > 0 ? ` • رصيد لنا: $${Math.round(supplierDebtsSummary.advancesUSD).toLocaleString('en-US')}` : ''}
             </span>
           </div>
 
@@ -618,31 +610,58 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
               <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700 flex justify-between">
                 <span className="text-slate-500 font-sans">9. مسحوبات عبدالله نقدية:</span>
-                <span className="font-bold text-slate-800 dark:text-slate-200">{auditData.partnerSummary.abdallahCashSYP.toLocaleString('en-US')} ل.س</span>
+                <span className="font-bold text-slate-800 dark:text-slate-200">
+                  {auditData.partnerSummary.abdallahCashSYP.toLocaleString('en-US')} ل.س
+                  {auditData.partnerSummary.abdallahCashUSD > 0 ? ` + $${auditData.partnerSummary.abdallahCashUSD.toLocaleString('en-US')}` : ''}
+                  {((auditData.partnerSummary.abdallahOpeningSYP || 0) > 0 || (auditData.partnerSummary.abdallahOpeningUSD || 0) > 0)
+                    ? ` (افتتاحي: ${(auditData.partnerSummary.abdallahOpeningSYP || 0).toLocaleString('en-US')} ل.س${(auditData.partnerSummary.abdallahOpeningUSD || 0) > 0 ? ` + $${auditData.partnerSummary.abdallahOpeningUSD}` : ''})`
+                    : ''}
+                </span>
               </div>
               <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700 flex justify-between">
                 <span className="text-slate-500 font-sans">10. مسحوبات الشريك نقدية:</span>
-                <span className="font-bold text-slate-800 dark:text-slate-200">{auditData.partnerSummary.partnerCashSYP.toLocaleString('en-US')} ل.س</span>
+                <span className="font-bold text-slate-800 dark:text-slate-200">
+                  {auditData.partnerSummary.partnerCashSYP.toLocaleString('en-US')} ل.س
+                  {auditData.partnerSummary.partnerCashUSD > 0 ? ` + $${auditData.partnerSummary.partnerCashUSD.toLocaleString('en-US')}` : ''}
+                  {((auditData.partnerSummary.partnerOpeningSYP || 0) > 0 || (auditData.partnerSummary.partnerOpeningUSD || 0) > 0)
+                    ? ` (افتتاحي: ${(auditData.partnerSummary.partnerOpeningSYP || 0).toLocaleString('en-US')} ل.س${(auditData.partnerSummary.partnerOpeningUSD || 0) > 0 ? ` + $${auditData.partnerSummary.partnerOpeningUSD}` : ''})`
+                    : ''}
+                </span>
               </div>
               <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700 flex justify-between">
                 <span className="text-slate-500 font-sans">11. مسحوبات عبدالله بضاعة (بالتكلفة):</span>
-                <span className="font-bold text-slate-800 dark:text-slate-200">{auditData.partnerSummary.abdallahGoodsSYP.toLocaleString('en-US')} ل.س</span>
+                <span className="font-bold text-slate-800 dark:text-slate-200">
+                  {auditData.partnerSummary.abdallahGoodsSYP.toLocaleString('en-US')} ل.س
+                  {auditData.partnerSummary.abdallahGoodsUSD > 0 ? ` + $${auditData.partnerSummary.abdallahGoodsUSD.toLocaleString('en-US')}` : ''}
+                </span>
               </div>
               <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700 flex justify-between">
                 <span className="text-slate-500 font-sans">12. مسحوبات الشريك بضاعة (بالتكلفة):</span>
-                <span className="font-bold text-slate-800 dark:text-slate-200">{auditData.partnerSummary.partnerGoodsSYP.toLocaleString('en-US')} ل.س</span>
+                <span className="font-bold text-slate-800 dark:text-slate-200">
+                  {auditData.partnerSummary.partnerGoodsSYP.toLocaleString('en-US')} ل.س
+                  {auditData.partnerSummary.partnerGoodsUSD > 0 ? ` + $${auditData.partnerSummary.partnerGoodsUSD.toLocaleString('en-US')}` : ''}
+                </span>
               </div>
               <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700 flex justify-between">
                 <span className="text-slate-500 font-sans">13. المصاريف والنفقات:</span>
-                <span className="font-bold text-orange-600">{(cashBoxSummary.operatingExpensesOutSYP + cashBoxSummary.specialExpensesSYP).toLocaleString('en-US')} ل.س</span>
+                <span className="font-bold text-orange-600">
+                  {(cashBoxSummary.operatingExpensesOutSYP + cashBoxSummary.specialExpensesSYP).toLocaleString('en-US')} ل.س
+                  {cashBoxSummary.operatingExpensesOutUSD + cashBoxSummary.specialExpensesUSD > 0
+                    ? ` + $${(cashBoxSummary.operatingExpensesOutUSD + cashBoxSummary.specialExpensesUSD).toLocaleString('en-US')}`
+                    : ''}
+                </span>
               </div>
               <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700 flex justify-between">
                 <span className="text-slate-500 font-sans">14. الأرباح المحققة:</span>
                 <span className={`font-bold ${auditData.reconciliation.operatingProfitUSD >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>${Math.round(auditData.reconciliation.operatingProfitUSD).toLocaleString('en-US')}</span>
               </div>
               <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700 flex justify-between">
-                <span className="text-slate-500 font-sans">15. أثر تغير سعر الصرف:</span>
-                <span className="font-bold text-indigo-600">{auditData.reconciliation.unexplainedDifferenceUSD !== 0 ? `فارق تقييم: ${auditData.reconciliation.unexplainedDifferenceUSD > 0 ? '+' : ''}${auditData.reconciliation.unexplainedDifferenceUSD} $` : 'متطابق ومحفوظ'}</span>
+                <span className="text-slate-500 font-sans">15. أثر تغير سعر الصرف (معزول):</span>
+                <span className="font-bold text-indigo-600">
+                  {(auditData.fxValuationGainLossUSD || 0) >= 0 ? '+' : ''}
+                  ${(auditData.fxValuationGainLossUSD || 0).toFixed(2)}
+                  {auditData.reconciliation.isBalanced ? ' • متطابق' : ''}
+                </span>
               </div>
               <div className="p-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 flex justify-between font-black">
                 <span className="text-indigo-950 dark:text-indigo-200 font-sans">16. صافي قيمة المشروع بالدولار:</span>
@@ -666,6 +685,40 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
         {/* Bento Grid layout with Peach Pastel, Cream, and Teal Cards */}
         <div className="grid grid-cols-2 gap-3">
+          {/* Card 0A: True Financial Valuation & Cumulative Profit/Loss */}
+          <motion.div
+            whileTap={{ scale: 0.97 }}
+            onClick={() => navigateTo('financial_valuation')}
+            className="p-5 rounded-[28px] bg-[#153243] text-white border border-[#1f475f] flex flex-col justify-between h-38 cursor-pointer shadow-md shadow-[#153243]/20 hover:bg-[#1b3f54] transition-all col-span-2"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="w-9 h-9 rounded-2xl bg-white/15 text-[#FFAA47] flex items-center justify-center mb-2">
+                  <Scale className="w-5 h-5 stroke-[2.5]" />
+                </div>
+                <h3 className="text-sm sm:text-base font-bold text-white font-display">
+                  التقييم المالي الحقيقي للمشروع
+                </h3>
+                <p className="text-[11px] text-slate-300 mt-0.5 font-display">
+                  هل المشروع رابح أم خاسر؟ صافي القيمة بالدولار وكشف الربح التراكمي
+                </p>
+              </div>
+              <span className="text-[10px] font-black text-slate-950 bg-[#FFAA47] px-2.5 py-1 rounded-lg font-display shrink-0">
+                كشف شامل
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between pt-1">
+              <span className="text-[10px] text-emerald-300 font-bold font-display">
+                الأصول − الالتزامات + المسحوبات − رأس المال
+              </span>
+              <span className="text-[10px] text-slate-300 font-display flex items-center gap-1">
+                <span>فتح التقرير</span>
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </span>
+            </div>
+          </motion.div>
+
           {/* Card 0: Profits & Sales Analysis (قسم الأرباح) */}
           <motion.div
             whileTap={{ scale: 0.97 }}

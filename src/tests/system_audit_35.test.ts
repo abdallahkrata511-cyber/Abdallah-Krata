@@ -976,6 +976,14 @@ console.log('\n--- TEST 34: Non-Duplication of Cash Transactions in Unified Ledg
 // 35. بقاء البيانات بعد تحديث التطبيق والعمل دون إنترنت
 console.log('\n--- TEST 35: Offline-First Data Persistence Integrity ---');
 {
+  LocalDatabase.addProduct({
+    name: 'منتج اختبار الاستمرارية بدون إنترنت',
+    unit: 'كرتونة',
+    piecesPerCarton: 12,
+    costCurrency: 'USD',
+    purchaseCost: 10,
+    totalPiecesInStock: 24,
+  });
   const products = LocalDatabase.getProducts();
   const settings = LocalDatabase.getSettings();
   assert(products.length > 0, 'Products remain accessible in offline mode');

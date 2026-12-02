@@ -40,9 +40,9 @@ interface PurchasesViewProps {
   settings: AppSettings;
   onCreatePurchaseInvoice: (
     invoice: Omit<PurchaseInvoice, 'id' | 'createdAt' | 'updatedAt'>
-  ) => PurchaseInvoice;
-  onUpdatePurchaseInvoice: (invoice: PurchaseInvoice) => void;
-  onDeletePurchaseInvoice: (invoiceId: string) => void;
+  ) => PurchaseInvoice | Promise<PurchaseInvoice>;
+  onUpdatePurchaseInvoice: (invoice: PurchaseInvoice) => void | Promise<void>;
+  onDeletePurchaseInvoice: (invoiceId: string) => void | Promise<void>;
   getSupplierBalance: (supplierId: string) => number;
   isCreateModalOpenInitially?: boolean;
   onCloseInitialModal?: () => void;
@@ -68,6 +68,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
   const [viewingInvoice, setViewingInvoice] = useState<PurchaseInvoice | null>(null);
   const [deletePurchaseTarget, setDeletePurchaseTarget] = useState<PurchaseInvoice | null>(null);
   const [blockedReason, setBlockedReason] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
   // Form State
   const [selectedSupplierId, setSelectedSupplierId] = useState<string>(
@@ -277,8 +278,9 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
   };
 
   // Save Purchase Invoice
-  const handleSaveInvoice = (e: React.FormEvent) => {
+  const handleSaveInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     if (items.length === 0) {
       setFormError('يرجى إضافة صنف واحد على الأقل إلى فاتورة المشتريات');
       return;
@@ -290,9 +292,10 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
       return;
     }
     setFormError(null);
+    setIsSubmitting(true);
 
     const invoicePayload = {
-      invoiceNumber: editingInvoice ? editingInvoice.invoiceNumber : `PUR-${Math.floor(1000 + Math.random() * 9000)}`,
+      invoiceNumber: editingInvoice ? editingInvoice.invoiceNumber : LocalDatabase.getNextPurchaseInvoiceNumber(),
       supplierId: supplier.id,
       supplierName: supplier.name,
       supplierCompany: supplier.company,
@@ -324,11 +327,11 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
           ...invoicePayload,
           updatedAt: new Date().toISOString(),
         };
-        onUpdatePurchaseInvoice(updated);
+        await onUpdatePurchaseInvoice(updated);
         setIsCreateModalOpen(false);
         setViewingInvoice(updated);
       } else {
-        const created = onCreatePurchaseInvoice(invoicePayload);
+        const created = await onCreatePurchaseInvoice(invoicePayload);
         setIsCreateModalOpen(false);
         setViewingInvoice(created);
       }
@@ -336,6 +339,8 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
       if (onCloseInitialModal) onCloseInitialModal();
     } catch (err: any) {
       setFormError(err?.message || 'حدث خطأ أثناء حفظ الفاتورة');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -1093,10 +1098,14 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
           <div className="pt-2">
             <button
               type="submit"
-              disabled={items.length === 0}
-              className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-xl shadow-md transition active:scale-95 text-base disabled:opacity-40 disabled:cursor-not-allowed"
+              disabled={items.length === 0 || isSubmitting}
+              className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-xl shadow-md transition active:scale-95 text-base disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
             >
-              {editingInvoice ? 'حفظ تعديلات فاتورة المشتريات وتصحيح المخزون' : 'تثبيت فاتورة المشتريات وإضافة البضاعة للمخزون'}
+              {isSubmitting
+                ? 'جاري الحفظ والتوثيق...'
+                : editingInvoice
+                ? 'حفظ تعديلات فاتورة المشتريات وتصحيح المخزون'
+                : 'تثبيت فاتورة المشتريات وإضافة البضاعة للمخزون'}
             </button>
           </div>
         </form>
@@ -1342,19 +1351,50 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
         }}
       />
 
+      {/* Blocked Edit/Delete Reason Modal */}
+      <Modal
+        isOpen={!!blockedReason}
+        onClose={() => setBlockedReason(null)}
+        title="تعذّر تعديل أو حذف فاتورة المشتريات"
+        subtitle="حماية سلامة تسعير FIFO والأرباح التاريخية"
+      >
+        <div className="space-y-4">
+          <div className="p-3.5 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded-xl text-xs font-bold text-amber-900 dark:text-amber-200 flex items-start gap-2.5 leading-relaxed">
+            <AlertCircle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <span>{blockedReason}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setBlockedReason(null)}
+            className="w-full py-2.5 bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white font-bold rounded-xl text-sm transition cursor-pointer"
+          >
+            فهمت، إغلاق
+          </button>
+        </div>
+      </Modal>
+
       {/* Confirm Delete Purchase Invoice Modal */}
       <ConfirmDeleteModal
         isOpen={!!deletePurchaseTarget}
         onClose={() => setDeletePurchaseTarget(null)}
-        onConfirm={() => {
-          if (deletePurchaseTarget) {
-            onDeletePurchaseInvoice(deletePurchaseTarget.id);
-            setDeletePurchaseTarget(null);
+        onConfirm={async () => {
+          if (deletePurchaseTarget && !isSubmitting) {
+            const target = deletePurchaseTarget;
+            setIsSubmitting(true);
+            try {
+              await onDeletePurchaseInvoice(target.id);
+              setDeletePurchaseTarget(null);
+            } catch (err: any) {
+              setDeletePurchaseTarget(null);
+              setBlockedReason(err?.message || 'تعذر حذف فاتورة المشتريات.');
+            } finally {
+              setIsSubmitting(false);
+            }
           }
         }}
         title="حذف فاتورة المشتريات"
         description={`هل أنت متأكد من حذف فاتورة المشتريات رقم (${deletePurchaseTarget?.invoiceNumber}) من المورد (${deletePurchaseTarget?.supplierName})؟ سيتم تلقائياً عكس الكميات من المخزون وتصحيح حساب المورد والصندوق.`}
-        confirmText="نعم، احذف الفاتورة وعكس المخزون"
+        confirmText={isSubmitting ? 'جاري الحذف...' : 'نعم، احذف الفاتورة وعكس المخزون'}
       />
     </div>
   );

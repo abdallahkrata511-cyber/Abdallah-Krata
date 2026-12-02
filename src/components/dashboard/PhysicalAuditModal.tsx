@@ -22,6 +22,7 @@ import {
   Product,
 } from '../../types';
 import { LocalDatabase } from '../../services/db';
+import { NumberInput } from '../common/NumberInput';
 
 interface PhysicalAuditModalProps {
   isOpen: boolean;
@@ -39,31 +40,39 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
   const [activeTab, setActiveTab] = useState<'daily_cash' | 'comprehensive'>('daily_cash');
   const [auditDate, setAuditDate] = useState<string>(new Date().toISOString().slice(0, 10));
 
+  const [auditRefreshTick, setAuditRefreshTick] = useState<number>(0);
+
   // Quick Daily Cash Audit State
   const cashBoxSummary = useMemo(() => {
     return LocalDatabase.getCashBoxSummary();
-  }, [isOpen]);
+  }, [isOpen, auditRefreshTick]);
 
   const [actualCashSYP, setActualCashSYP] = useState<number>(cashBoxSummary.expectedCashSYP);
   const [actualCashUSD, setActualCashUSD] = useState<number>(cashBoxSummary.expectedCashUSD);
   const [cashReasonSYP, setCashReasonSYP] = useState<string>('');
   const [cashReasonUSD, setCashReasonUSD] = useState<string>('');
   const [cashSettlementStatus, setCashSettlementStatus] = useState<string | null>(null);
+  const [cashAuditError, setCashAuditError] = useState<string | null>(null);
 
   // Comprehensive Stock Audit State
   const [stockAuditItems, setStockAuditItems] = useState<PhysicalStockAuditItem[]>([]);
   const [stockSettlementStatus, setStockSettlementStatus] = useState<string | null>(null);
+  const [stockAuditError, setStockAuditError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
   // Initialize stock audit items when modal opens
   React.useEffect(() => {
     if (isOpen) {
+      const latestCash = LocalDatabase.getCashBoxSummary();
       setStockAuditItems(LocalDatabase.getInitialStockAuditItems(settings.exchangeRate));
-      setActualCashSYP(cashBoxSummary.expectedCashSYP);
-      setActualCashUSD(cashBoxSummary.expectedCashUSD);
+      setActualCashSYP(latestCash.expectedCashSYP);
+      setActualCashUSD(latestCash.expectedCashUSD);
       setCashSettlementStatus(null);
       setStockSettlementStatus(null);
+      setCashAuditError(null);
+      setStockAuditError(null);
     }
-  }, [isOpen, cashBoxSummary, settings.exchangeRate]);
+  }, [isOpen, settings.exchangeRate]);
 
   if (!isOpen) return null;
 
@@ -103,10 +112,12 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
   };
 
   // Settle Cash Audit (SYP)
-  const handleSettleCashSYP = () => {
-    if (diffSYP === 0) return;
+  const handleSettleCashSYP = async () => {
+    if (diffSYP === 0 || isSubmitting) return;
+    setCashAuditError(null);
+    setIsSubmitting(true);
     try {
-      LocalDatabase.applyCashAuditSettlement(
+      await LocalDatabase.applyCashAuditSettlementVerified(
         {
           currency: 'SYP',
           bookAmount: cashBoxSummary.expectedCashSYP,
@@ -118,19 +129,27 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
         auditDate,
         cashReasonSYP
       );
-      setCashSettlementStatus('تمت تسوية فرق صندوق الليرة بنجاح وتسجيل الحركة في الدفاتر ✓');
+      const refreshedCash = LocalDatabase.getCashBoxSummary();
+      setActualCashSYP(refreshedCash.expectedCashSYP);
+      setCashReasonSYP('');
+      setAuditRefreshTick((t) => t + 1);
+      setCashSettlementStatus('تمت تسوية فرق صندوق الليرة بنجاح وتوثيقه في قاعدة البيانات ✓');
       if (onDataReload) onDataReload();
       setTimeout(() => setCashSettlementStatus(null), 4000);
     } catch (err: any) {
-      alert(err.message || 'فشلت التسوية');
+      setCashAuditError(err?.message || 'فشلت تسوية فرق الليرة السورية');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   // Settle Cash Audit (USD)
-  const handleSettleCashUSD = () => {
-    if (diffUSD === 0) return;
+  const handleSettleCashUSD = async () => {
+    if (diffUSD === 0 || isSubmitting) return;
+    setCashAuditError(null);
+    setIsSubmitting(true);
     try {
-      LocalDatabase.applyCashAuditSettlement(
+      await LocalDatabase.applyCashAuditSettlementVerified(
         {
           currency: 'USD',
           bookAmount: cashBoxSummary.expectedCashUSD,
@@ -142,35 +161,36 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
         auditDate,
         cashReasonUSD
       );
-      setCashSettlementStatus('تمت تسوية فرق صندوق الدولار بنجاح وتسجيل الحركة في الدفاتر ✓');
+      const refreshedCash = LocalDatabase.getCashBoxSummary();
+      setActualCashUSD(refreshedCash.expectedCashUSD);
+      setCashReasonUSD('');
+      setAuditRefreshTick((t) => t + 1);
+      setCashSettlementStatus('تمت تسوية فرق صندوق الدولار بنجاح وتوثيقه في قاعدة البيانات ✓');
       if (onDataReload) onDataReload();
       setTimeout(() => setCashSettlementStatus(null), 4000);
     } catch (err: any) {
-      alert(err.message || 'فشلت التسوية');
+      setCashAuditError(err?.message || 'فشلت تسوية فرق الدولار الأمريكي');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   // Settle Stock Differences
-  const handleSettleStockAudit = () => {
+  const handleSettleStockAudit = async () => {
+    if (isSubmitting) return;
     const itemsWithDiscrepancy = stockAuditItems.filter((i) => i.differencePieces !== 0);
     if (itemsWithDiscrepancy.length === 0) {
-      alert('لا توجد فروقات بين المخزون الدفتري والفعلي لتسويتها.');
+      setStockAuditError('لا توجد فروقات بين المخزون الدفتري والفعلي لتسويتها.');
       return;
     }
 
+    setStockAuditError(null);
+    setIsSubmitting(true);
     try {
-      LocalDatabase.applyStockAuditSettlement(
+      await LocalDatabase.applyStockAuditSettlementVerified(
         itemsWithDiscrepancy,
         auditDate,
-        'تسوية جرد مخزون فعلي معتمد'
-      );
-
-      // Record audit session
-      LocalDatabase.recordPhysicalAuditSession({
-        date: auditDate,
-        type: 'comprehensive',
-        exchangeRate: rate,
-        cashAudits: [
+        [
           {
             currency: 'SYP',
             bookAmount: cashBoxSummary.expectedCashSYP,
@@ -186,16 +206,18 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
             differenceUSD: diffUSD,
           },
         ],
-        stockAudits: itemsWithDiscrepancy,
-        totalStockDiscrepancyUSD: itemsWithDiscrepancy.reduce((sum, i) => sum + i.costDifferenceUSD, 0),
-        notes: 'تمت مطابقة وتسوية الجرد الفعلي للمخزون والصندوق بنجاح.',
-      });
+        'تمت مطابقة وتسوية الجرد الفعلي للمخزون والصندوق بنجاح.'
+      );
 
+      setStockAuditItems(LocalDatabase.getInitialStockAuditItems(settings.exchangeRate));
+      setAuditRefreshTick((t) => t + 1);
       setStockSettlementStatus('تمت تسوية فروقات المخزون بالكامل وتحديث طبقات التكلفة والمخزون بنجاح ✓');
       if (onDataReload) onDataReload();
       setTimeout(() => setStockSettlementStatus(null), 5000);
     } catch (err: any) {
-      alert(err.message || 'فشلت تسوية المخزون');
+      setStockAuditError(err?.message || 'فشلت تسوية المخزون');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -292,10 +314,24 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
             </div>
           )}
 
+          {cashAuditError && (
+            <div className="p-3.5 rounded-2xl bg-red-50 dark:bg-red-950/50 text-red-800 dark:text-red-200 border border-red-200 dark:border-red-800 flex items-center gap-2 font-bold">
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+              <span>{cashAuditError}</span>
+            </div>
+          )}
+
           {stockSettlementStatus && (
             <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 flex items-center gap-2 font-bold">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
               <span>{stockSettlementStatus}</span>
+            </div>
+          )}
+
+          {stockAuditError && (
+            <div className="p-3.5 rounded-2xl bg-red-50 dark:bg-red-950/50 text-red-800 dark:text-red-200 border border-red-200 dark:border-red-800 flex items-center gap-2 font-bold">
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+              <span>{stockAuditError}</span>
             </div>
           )}
 
@@ -332,11 +368,11 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
                       <label className="text-slate-500 font-sans block text-[11px]">
                         الرصيد الفعلي المعدود في الدرج:
                       </label>
-                      <input
-                        type="number"
+                      <NumberInput
                         value={actualCashSYP}
-                        onChange={(e) => setActualCashSYP(Number(e.target.value) || 0)}
-                        className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold text-sm"
+                        onChange={(v) => setActualCashSYP(Math.max(0, v))}
+                        min={0}
+                        step={50000}
                       />
                     </div>
 
@@ -365,10 +401,11 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
                         <button
                           type="button"
                           onClick={handleSettleCashSYP}
-                          className="w-full py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1.5"
+                          disabled={isSubmitting}
+                          className="w-full py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
                         >
                           <Save className="w-3.5 h-3.5" />
-                          <span>اعتماد تسوية فرق الليرة السورية</span>
+                          <span>{isSubmitting ? 'جاري التسوية...' : 'اعتماد تسوية فرق الليرة السورية'}</span>
                         </button>
                       </div>
                     )}
@@ -395,11 +432,11 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
                       <label className="text-slate-500 font-sans block text-[11px]">
                         الرصيد الفعلي المعدود في الدرج:
                       </label>
-                      <input
-                        type="number"
+                      <NumberInput
                         value={actualCashUSD}
-                        onChange={(e) => setActualCashUSD(Number(e.target.value) || 0)}
-                        className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold text-sm"
+                        onChange={(v) => setActualCashUSD(Math.max(0, v))}
+                        min={0}
+                        step={10}
                       />
                     </div>
 
@@ -428,10 +465,11 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
                         <button
                           type="button"
                           onClick={handleSettleCashUSD}
-                          className="w-full py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1.5"
+                          disabled={isSubmitting}
+                          className="w-full py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
                         >
                           <Save className="w-3.5 h-3.5" />
-                          <span>اعتماد تسوية فرق الدولار</span>
+                          <span>{isSubmitting ? 'جاري التسوية...' : 'اعتماد تسوية فرق الدولار'}</span>
                         </button>
                       </div>
                     )}
@@ -469,10 +507,11 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
                   <button
                     type="button"
                     onClick={handleSettleStockAudit}
-                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-bold text-xs font-sans shadow-xs transition cursor-pointer flex items-center gap-1.5"
+                    disabled={isSubmitting}
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-bold text-xs font-sans shadow-xs transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
                   >
                     <CheckCircle2 className="w-4 h-4" />
-                    <span>اعتماد تسوية فروقات المخزون</span>
+                    <span>{isSubmitting ? 'جاري الاعتماد...' : 'اعتماد تسوية فروقات المخزون'}</span>
                   </button>
                 </div>
               </div>
@@ -508,12 +547,11 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
                           <td className="p-3 text-slate-700 dark:text-slate-300">
                             {bookCartons} ك {bookLoose > 0 ? `+ ${bookLoose} ق` : ''} ({item.bookPieces})
                           </td>
-                          <td className="p-3">
-                            <input
-                              type="number"
+                          <td className="p-3 min-w-[110px]">
+                            <NumberInput
                               value={item.actualPieces}
-                              onChange={(e) => handleActualStockChange(item.productId, Number(e.target.value) || 0)}
-                              className="w-24 px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold"
+                              onChange={(v) => handleActualStockChange(item.productId, Math.max(0, Math.round(v)))}
+                              min={0}
                             />
                           </td>
                           <td className="p-3">

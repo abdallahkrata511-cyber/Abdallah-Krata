@@ -180,31 +180,40 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
     amount: number;
     currency: Currency;
   } | null>(null);
+  const [deleteTxError, setDeleteTxError] = useState<string | null>(null);
 
-  const confirmDeleteTx = () => {
+  const confirmDeleteTx = async () => {
     if (deleteTxTarget) {
       const id = deleteTxTarget.id;
-      if (deleteTxTarget.source === 'sale') {
-        const realId = id.replace('cash_sale_', '');
-        LocalDatabase.deleteInvoice(realId);
-      } else if (deleteTxTarget.source === 'customer_payment') {
-        const realId = id.replace('cash_cp_', '');
-        LocalDatabase.deleteCustomerPayment(realId);
-      } else if (deleteTxTarget.source === 'purchase') {
-        const realId = id.replace('cash_pur_', '');
-        LocalDatabase.deletePurchaseInvoice(realId);
-      } else if (deleteTxTarget.source === 'supplier_payment') {
-        const realId = id.replace('cash_st_', '');
-        LocalDatabase.deleteSupplierTransaction(realId);
-      } else if (deleteTxTarget.source === 'expense') {
-        const realId = id.replace('cash_exp_', '');
-        LocalDatabase.deleteExpense(realId);
-      } else {
-        const realId = id.replace('cash_ctx_', '');
-        LocalDatabase.deleteCashTransaction(realId);
+      setDeleteTxError(null);
+      try {
+        if (deleteTxTarget.source === 'sale') {
+          const realId = id.replace(/^cash_(sale|inv)_/, '');
+          await LocalDatabase.deleteInvoiceVerified(realId);
+        } else if (deleteTxTarget.source === 'customer_payment') {
+          const realId = id.replace('cash_cp_', '');
+          LocalDatabase.deleteCustomerPayment(realId);
+        } else if (deleteTxTarget.source === 'purchase') {
+          const realId = id.replace(/^cash_pur_(usd_|syp_)?/, '');
+          await LocalDatabase.deletePurchaseInvoiceVerified(realId);
+        } else if (deleteTxTarget.source === 'supplier_payment') {
+          const realId = id.replace('cash_st_', '');
+          await LocalDatabase.deleteSupplierTransactionsByIdsVerified([realId]);
+        } else if (deleteTxTarget.source === 'expense') {
+          const realId = id.replace('cash_exp_', '');
+          LocalDatabase.deleteExpense(realId);
+        } else {
+          const realId = id.replace('cash_ctx_', '');
+          LocalDatabase.deleteCashTransaction(realId);
+        }
+        setDeleteTxTarget(null);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'تعذر حذف الحركة المالية.';
+        setDeleteTxError(msg);
+        setDeleteTxTarget(null);
+      } finally {
+        onRefreshData();
       }
-      setDeleteTxTarget(null);
-      onRefreshData();
     }
   };
 
@@ -717,6 +726,19 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
             ))}
           </div>
         </div>
+
+        {deleteTxError && (
+          <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 flex items-center justify-between gap-2 text-xs font-bold text-red-700 dark:text-red-300">
+            <span>{deleteTxError}</span>
+            <button
+              type="button"
+              onClick={() => setDeleteTxError(null)}
+              className="px-2 py-0.5 rounded-lg bg-red-100 dark:bg-red-900/50 text-red-800 dark:text-red-200"
+            >
+              إغلاق
+            </button>
+          </div>
+        )}
 
         {/* Secondary Filter Controls */}
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">

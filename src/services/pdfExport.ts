@@ -3,7 +3,7 @@ import html2canvas from 'html2canvas-pro';
 import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
-import { Invoice, AppSettings } from '../types';
+import { Invoice, AppSettings, CustomerStatementSummary } from '../types';
 import { formatInvoiceItemPrice } from '../utils/pricing';
 
 export type PdfPageSize = '80mm' | 'a4';
@@ -35,12 +35,60 @@ export const buildInvoiceHtml = (
 ): string => {
   const rate = settings.exchangeRate || 15000;
   const isUSD = invoice.currency === 'USD';
-  const toSYP = (amt: number) => (isUSD ? Math.round(amt * rate) : amt);
+  const currLabel = isUSD ? '$' : 'ل.س';
 
-  const finalTotalSYP = toSYP(invoice.finalTotal);
-  const paidAmountSYP = toSYP(invoice.paidAmount);
-  const previousBalanceSYP = toSYP(invoice.previousCustomerBalance || 0);
-  const remainingCustomerSYP = previousBalanceSYP + finalTotalSYP - paidAmountSYP;
+  const fmtVal = (amt: number, curr: 'SYP' | 'USD' = invoice.currency) => {
+    if (curr === 'USD') {
+      const rounded = Math.round(amt * 100) / 100;
+      return rounded === Math.round(rounded)
+        ? rounded.toLocaleString('en-US')
+        : rounded.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    return Math.round(amt).toLocaleString('en-US');
+  };
+
+  const dist = invoice.paymentDistribution;
+  const hasSplitPayment =
+    !!dist &&
+    (dist.allocatedToOldUSD > 0.0001 ||
+      dist.allocatedToOldSYP > 0.5 ||
+      dist.excessCreditAmount > 0.0001 ||
+      (dist.receivedAmount > 0 && dist.receivedCurrency !== invoice.currency));
+
+  const hasCrossCurrencyPayment =
+    !!invoice.paidOriginalCurrency &&
+    invoice.paidOriginalCurrency !== invoice.currency &&
+    (invoice.paidOriginalAmount || 0) > 0;
+
+  const hasDualPrev =
+    invoice.previousCustomerBalanceSYP !== undefined ||
+    invoice.previousCustomerBalanceUSD !== undefined;
+
+  const prevSYP = invoice.previousCustomerBalanceSYP || 0;
+  const prevUSD = invoice.previousCustomerBalanceUSD || 0;
+  const invIsUSD = !!invoice.isFixedUSD || isUSD;
+  const fixedFx = invoice.fixedExchangeRate || invoice.exchangeRate || rate;
+  const deltaUSD = invIsUSD
+    ? (invoice.isFixedUSD && invoice.fixedUSDAmount
+        ? Math.max(0, invoice.fixedUSDAmount - ((invoice.paidAmount || 0) / fixedFx))
+        : Math.max(0, (invoice.finalTotal || 0) - (invoice.paidAmount || 0)))
+    : 0;
+  const deltaSYP = !invIsUSD
+    ? Math.max(0, (invoice.finalTotal || 0) - (invoice.paidAmount || 0))
+    : 0;
+  const toOldSYP = dist?.allocatedToOldSYP || 0;
+  const toOldUSD = dist?.allocatedToOldUSD || 0;
+  const remainingSYP = Math.max(0, Math.round(prevSYP - toOldSYP + deltaSYP));
+  const remainingUSD = Math.max(0, Number((prevUSD - toOldUSD + deltaUSD).toFixed(4)));
+  const appliedPriorCredit = invoice.creditApplied || invoice.creditUsed || 0;
+  const effectivePayMethodLabel =
+    (invoice.paymentMethod || dist?.paymentMethod) === 'transfer' ? 'حوالة' : 'نقداً';
+
+  const legacyPrev = invoice.previousCustomerBalance || 0;
+  const legacyRemaining =
+    legacyPrev > 0
+      ? legacyPrev + invoice.finalTotal - invoice.paidAmount
+      : invoice.remainingDebt;
 
   const dateFormatted = new Date(invoice.date).toLocaleString('ar-SY', {
     year: 'numeric',
@@ -57,18 +105,17 @@ export const buildInvoiceHtml = (
   const rowsHtml = invoice.items
     .map((item, idx) => {
       const pInfo = formatInvoiceItemPrice(item);
-      const totalSYP = toSYP(item.itemTotal);
 
       let priceHtml = '';
       if (pInfo.isMixed) {
         priceHtml = `
           <div style="font-size: 11px; line-height: 1.2;">
-            <div>${toSYP(pInfo.cartonPrice).toLocaleString('en-US')}/ك</div>
-            <div style="color: #64748b; font-size: 10px;">${toSYP(pInfo.piecePrice).toLocaleString('en-US')}/ق</div>
+            <div>${fmtVal(pInfo.cartonPrice)}/ك</div>
+            <div style="color: #64748b; font-size: 10px;">${fmtVal(pInfo.piecePrice)}/ق</div>
           </div>
         `;
       } else {
-        priceHtml = `${toSYP(pInfo.effectiveUnitPrice).toLocaleString('en-US')}`;
+        priceHtml = `${fmtVal(pInfo.effectiveUnitPrice)}`;
       }
 
       return `
@@ -83,12 +130,107 @@ export const buildInvoiceHtml = (
             ${priceHtml}
           </td>
           <td style="padding: 7px 4px; text-align: left; font-weight: 800; color: #0f172a; font-family: monospace;">
-            ${totalSYP.toLocaleString('en-US')} ل.س
+            ${fmtVal(item.itemTotal)} ${currLabel}
           </td>
         </tr>
       `;
     })
     .join('');
+
+  const previousBalanceHtml = hasDualPrev
+    ? `
+      ${prevSYP > 0.5 ? `
+        <div style="display: flex; justify-content: space-between; padding: 3px 0; color: #475569;">
+          <span>الرصيد السابق (ل.س):</span>
+          <span style="font-weight: 700; font-family: monospace; color: #0f172a;">
+            ${fmtVal(prevSYP, 'SYP')} ل.س
+          </span>
+        </div>
+      ` : ''}
+      ${prevUSD > 0.005 ? `
+        <div style="display: flex; justify-content: space-between; padding: 3px 0; color: #475569;">
+          <span>الرصيد السابق (USD):</span>
+          <span style="font-weight: 700; font-family: monospace; color: #0f172a;">
+            $${fmtVal(prevUSD, 'USD')}
+          </span>
+        </div>
+      ` : ''}
+    `
+    : legacyPrev > 0
+    ? `
+      <div style="display: flex; justify-content: space-between; padding: 3px 0; color: #475569;">
+        <span>الرصيد السابق بذمّة العميل:</span>
+        <span style="font-weight: 700; font-family: monospace; color: #0f172a;">
+          ${fmtVal(legacyPrev)} ${currLabel}
+        </span>
+      </div>
+    `
+    : '';
+
+  const paidDisplayHtml =
+    hasSplitPayment && dist
+      ? `${fmtVal(dist.receivedAmount, dist.receivedCurrency)} ${dist.receivedCurrency === 'USD' ? '$' : 'ل.س'}`
+      : hasCrossCurrencyPayment
+      ? `${fmtVal(invoice.paidOriginalAmount || 0, invoice.paidOriginalCurrency)} ${invoice.paidOriginalCurrency === 'USD' ? '$' : 'ل.س'} (= ${fmtVal(invoice.paidAmount)} ${currLabel})`
+      : `${fmtVal(invoice.paidAmount)} ${currLabel}`;
+
+  const splitBreakdownHtml =
+    hasSplitPayment && dist
+      ? `
+      <div style="margin: 3px 0 4px 0; padding: 4px 8px; border-right: 2px solid #cbd5e1; background-color: #f8fafc; font-size: ${is80mm ? '10px' : '11px'}; color: #334155;">
+        <div style="display: flex; justify-content: space-between;">
+          <span>مخصص للفاتورة الحالية:</span>
+          <span style="font-weight: 700; font-family: monospace;">${fmtVal(dist.allocatedToCurrentInvoiceInInvoiceCurrency)} ${currLabel}</span>
+        </div>
+        ${toOldUSD > 0.0001 ? `
+          <div style="display: flex; justify-content: space-between;">
+            <span>سداد دين سابق ($):</span>
+            <span style="font-weight: 700; font-family: monospace; color: #1d4ed8;">$${fmtVal(toOldUSD, 'USD')}</span>
+          </div>
+        ` : ''}
+        ${toOldSYP > 0.5 ? `
+          <div style="display: flex; justify-content: space-between;">
+            <span>سداد دين سابق (ل.س):</span>
+            <span style="font-weight: 700; font-family: monospace; color: #1d4ed8;">${fmtVal(toOldSYP, 'SYP')} ل.س</span>
+          </div>
+        ` : ''}
+        ${dist.excessCreditAmount > 0.0001 ? `
+          <div style="display: flex; justify-content: space-between;">
+            <span>فائض محفوظ كرصيد دائن:</span>
+            <span style="font-weight: 700; font-family: monospace; color: #6d28d9;">${fmtVal(dist.excessCreditAmount, dist.excessCreditCurrency)} ${dist.excessCreditCurrency === 'USD' ? '$' : 'ل.س'}</span>
+          </div>
+        ` : ''}
+      </div>
+    `
+      : '';
+
+  const grandRemainingHtml = hasDualPrev
+    ? `
+      ${(remainingSYP > 0.5 || (!invIsUSD && remainingUSD <= 0.005)) ? `
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: ${remainingUSD > 0.005 ? '4px' : '0'};">
+          <span>صافي الحساب المتبقي (ل.س):</span>
+          <span style="font-family: monospace; color: #ffaa47;">
+            ${fmtVal(remainingSYP, 'SYP')} ل.س
+          </span>
+        </div>
+      ` : ''}
+      ${(remainingUSD > 0.005 || (invIsUSD && remainingSYP <= 0.5)) ? `
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <span>صافي الحساب المتبقي (USD):</span>
+          <span style="font-family: monospace; color: #ffaa47;">
+            $${fmtVal(remainingUSD, 'USD')}
+          </span>
+        </div>
+      ` : ''}
+    `
+    : `
+      <div style="display: flex; justify-content: space-between; align-items: center;">
+        <span>صافي الحساب المتبقي:</span>
+        <span style="font-family: monospace; color: #ffaa47;">
+          ${fmtVal(legacyRemaining)} ${currLabel}
+        </span>
+      </div>
+    `;
 
   return `
     <div style="
@@ -152,33 +294,37 @@ export const buildInvoiceHtml = (
 
       <!-- Financial Totals -->
       <div style="border-top: 2px dashed #94a3b8; padding-top: 10px; font-size: ${is80mm ? '11px' : '13px'};">
-        <div style="display: flex; justify-content: space-between; padding: 3px 0; color: #475569;">
-          <span>الرصيد السابق بذمّة العميل:</span>
-          <span style="font-weight: 700; font-family: monospace; color: #0f172a;">
-            ${previousBalanceSYP.toLocaleString('en-US')} ل.س
-          </span>
-        </div>
+        ${previousBalanceHtml}
 
         <div style="display: flex; justify-content: space-between; padding: 3px 0; color: #0f172a; font-weight: 800;">
           <span>قيمة الفاتورة الحالية:</span>
           <span style="font-family: monospace;">
-            ${finalTotalSYP.toLocaleString('en-US')} ل.س
+            ${fmtVal(invoice.finalTotal)} ${currLabel}
           </span>
         </div>
 
         ${invoice.discount > 0 ? `
           <div style="display: flex; justify-content: space-between; padding: 3px 0; color: #16a34a; font-weight: 700;">
             <span>الخصم الممنوح:</span>
-            <span style="font-family: monospace;">- ${toSYP(invoice.discount).toLocaleString('en-US')} ل.س</span>
+            <span style="font-family: monospace;">- ${fmtVal(invoice.discount)} ${currLabel}</span>
           </div>
         ` : ''}
 
         <div style="display: flex; justify-content: space-between; padding: 3px 0; color: #475569;">
-          <span>المبلغ المدفوع نقداً:</span>
+          <span>${hasSplitPayment ? `المبلغ المستلم (${effectivePayMethodLabel}):` : `المبلغ المدفوع (${effectivePayMethodLabel}):`}</span>
           <span style="font-weight: 700; font-family: monospace; color: #15803d;">
-            ${paidAmountSYP.toLocaleString('en-US')} ل.س
+            ${paidDisplayHtml}
           </span>
         </div>
+
+        ${splitBreakdownHtml}
+
+        ${appliedPriorCredit > 0 ? `
+          <div style="display: flex; justify-content: space-between; padding: 3px 0; color: #6d28d9; font-weight: 700;">
+            <span>رصيد دائن مطبق:</span>
+            <span style="font-family: monospace;">- ${fmtVal(appliedPriorCredit)} ${currLabel}</span>
+          </div>
+        ` : ''}
 
         <!-- Grand Remaining Balance -->
         <div style="
@@ -187,16 +333,10 @@ export const buildInvoiceHtml = (
           background-color: #153243;
           color: #ffffff;
           border-radius: 6px;
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
           font-weight: 900;
           font-size: ${is80mm ? '13px' : '15px'};
         ">
-          <span>صافي الحساب المتبقي:</span>
-          <span style="font-family: monospace; color: #ffaa47;">
-            ${remainingCustomerSYP.toLocaleString('en-US')} ل.س
-          </span>
+          ${grandRemainingHtml}
         </div>
       </div>
 
@@ -516,6 +656,20 @@ export const buildInventoryAuditHtml = (
               <td style="padding: 8px; color: #e11d48; font-weight: bold;">$ ${(auditData.combinedOtherAndPersonalPayablesUSD || auditData.otherPayablesUSD || 0).toLocaleString()}</td>
               <td style="padding: 8px; color: #e11d48; font-weight: bold;">$ ${Math.round(auditData.combinedOtherAndPersonalPayablesInUSD || auditData.otherPayablesInUSD || 0).toLocaleString()}</td>
             </tr>
+            ${(auditData.supplierAdvancesInUSD || 0) > 0 ? `
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+              <td style="padding: 8px; font-weight: bold;">سلف ورصيد دائن لنا عند الموردين (أصل)</td>
+              <td style="padding: 8px; color: #059669; font-weight: bold;">${(auditData.supplierAdvancesSYP || 0).toLocaleString()} ل.س</td>
+              <td style="padding: 8px; color: #059669; font-weight: bold;">$ ${(auditData.supplierAdvancesUSD || 0).toLocaleString()}</td>
+              <td style="padding: 8px; color: #059669; font-weight: bold;">$ ${Math.round(auditData.supplierAdvancesInUSD || 0).toLocaleString()}</td>
+            </tr>` : ''}
+            ${(auditData.customerCreditsInUSD || 0) > 0 ? `
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+              <td style="padding: 8px; font-weight: bold;">أرصدة دائنة وسلف العملاء (التزام علينا)</td>
+              <td style="padding: 8px; color: #dc2626; font-weight: bold;">${(auditData.customerCreditsSYP || 0).toLocaleString()} ل.س</td>
+              <td style="padding: 8px; color: #dc2626; font-weight: bold;">$ ${(auditData.customerCreditsUSD || 0).toLocaleString()}</td>
+              <td style="padding: 8px; color: #dc2626; font-weight: bold;">$ ${Math.round(auditData.customerCreditsInUSD || 0).toLocaleString()}</td>
+            </tr>` : ''}
           </tbody>
         </table>
       </div>
@@ -577,6 +731,13 @@ export const buildInventoryAuditHtml = (
               <td style="padding: 6px 8px; color: #dc2626;">$ ${auditData.openingBalancesReport.personalAndOtherOpeningPayablesUSD.toLocaleString()} + ${auditData.openingBalancesReport.personalAndOtherOpeningPayablesSYP.toLocaleString()} ل.س</td>
               <td style="padding: 6px 8px; font-weight: bold; color: #dc2626;">المعادل: $ ${Math.round(auditData.openingBalancesReport.personalAndOtherOpeningPayablesInUSD).toLocaleString()}</td>
             </tr>
+            ${(auditData.openingBalancesReport.openingWithdrawalsInUSD || 0) > 0 ? `
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+              <td style="padding: 6px 8px; font-weight: bold;">المسحوبات الافتتاحية السابقة (بدون صندوق)</td>
+              <td style="padding: 6px 8px; color: #7c3aed;">عبدالله: ${(auditData.openingBalancesReport.openingAbdallahWithdrawalsSYP || 0).toLocaleString()} ل.س + $${(auditData.openingBalancesReport.openingAbdallahWithdrawalsUSD || 0).toLocaleString()} | الشريك: ${(auditData.openingBalancesReport.openingPartnerWithdrawalsSYP || 0).toLocaleString()} ل.س + $${(auditData.openingBalancesReport.openingPartnerWithdrawalsUSD || 0).toLocaleString()}</td>
+              <td style="padding: 6px 8px; font-weight: bold; color: #7c3aed;">المعادل: $ ${Math.round(auditData.openingBalancesReport.openingWithdrawalsInUSD || 0).toLocaleString()}</td>
+            </tr>
+            ` : ''}
             <tr>
               <td style="padding: 6px 8px; font-weight: bold;">صافي القيمة الافتتاحية للمشروع</td>
               <td style="padding: 6px 8px;">${auditData.openingBalancesReport.netOpeningWorthSYP.toLocaleString()} ل.س</td>
@@ -1257,33 +1418,29 @@ export const exportCustomerAuditPdf = async (
   }
 };
 
+const escapeHtmlStr = (val?: string): string => {
+  if (!val) return '';
+  return val
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+};
+
 /**
- * Builds HTML for an individual Customer Statement (كشف حساب عميل)
- * Compliant with Requirement 17: opening balance, invoices, payments, credits, dates, currencies, historical rates, running balance, current USD valuation
+ * Builds HTML for an individual unified Customer Statement (كشف حساب عميل)
+ * Includes opening balance, invoices, checkout split payments, standalone payments,
+ * applied credits, running dual balances (SYP & USD), and payment allocation details.
  */
 export const buildCustomerStatementHtml = (
-  customer: any,
-  events: Array<{
-    date: string;
-    description: string;
-    invoiceNumber?: string;
-    amount: number;
-    currency: string;
-    type: 'invoice' | 'payment' | 'initial';
-    paidAmount?: number;
-    impactSYP: number;
-    impactUSD: number;
-    balanceAfterSYP: number;
-    balanceAfterUSD: number;
-    exchangeRate: number;
-    notes?: string;
-  }>,
-  finalBalance: { syp: number; usd: number },
+  statement: CustomerStatementSummary,
   settings: AppSettings,
   currentRate: number,
   startDate?: string,
   endDate?: string
 ): string => {
+  const { customer } = statement;
   const dateFormatted = new Date().toLocaleDateString('ar-SY');
   const periodText =
     startDate && endDate
@@ -1294,36 +1451,92 @@ export const buildCustomerStatementHtml = (
       ? `حتى ${endDate}`
       : 'جميع الحركات المسجلة';
 
-  const rows = events
-    .map(
-      (ev, idx) => `
+  const fmtUSD = (n: number) =>
+    Number((n || 0).toFixed(4)).toLocaleString('en-US', {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    });
+
+  const rowsHtml = statement.rows
+    .map((row, idx) => {
+      const sypNet = row.sypDebit - row.sypCredit;
+      const usdNet = row.usdDebit - row.usdCredit;
+      const sypDisplay =
+        row.sypDebit > 0
+          ? `+${Math.round(row.sypDebit).toLocaleString('en-US')} ل.س`
+          : row.sypCredit > 0
+          ? `−${Math.round(row.sypCredit).toLocaleString('en-US')} ل.س`
+          : '—';
+      const usdDisplay =
+        row.usdDebit > 0
+          ? `+$${fmtUSD(row.usdDebit)}`
+          : row.usdCredit > 0
+          ? `−$${fmtUSD(row.usdCredit)}`
+          : '—';
+
+      const detailParts: string[] = [];
+      if (row.originalAmount !== undefined && row.currency) {
+        const sym = row.currency === 'USD' ? '$' : 'ل.س';
+        const pmLabel = row.paymentMethod === 'transfer' ? 'حوالة' : row.paymentMethod === 'cash' ? 'نقداً' : '';
+        detailParts.push(
+          `الأصل: ${row.currency === 'USD' ? fmtUSD(row.originalAmount) : Math.round(row.originalAmount).toLocaleString('en-US')} ${sym}${pmLabel ? ` (${pmLabel})` : ''}`
+        );
+      }
+      if (row.exchangeRate) {
+        detailParts.push(`صرف: ${row.exchangeRate.toLocaleString('en-US')}`);
+      }
+      if (row.allocationSummary) {
+        detailParts.push(row.allocationSummary);
+      }
+      if (row.notes) {
+        detailParts.push(`ملاحظة: ${row.notes}`);
+      }
+
+      const balParts: string[] = [];
+      if (Math.abs(row.balanceAfterSYP) > 0.5) {
+        balParts.push(`${Math.round(row.balanceAfterSYP).toLocaleString('en-US')} ل.س`);
+      }
+      if (Math.abs(row.balanceAfterUSD) > 0.005) {
+        balParts.push(`$${fmtUSD(row.balanceAfterUSD)}`);
+      }
+      if (balParts.length === 0) balParts.push('0');
+
+      const credParts: string[] = [];
+      if (row.creditAfterSYP > 0.5) credParts.push(`${Math.round(row.creditAfterSYP).toLocaleString('en-US')} ل.س`);
+      if (row.creditAfterUSD > 0.005) credParts.push(`$${fmtUSD(row.creditAfterUSD)}`);
+
+      return `
       <tr style="border-bottom: 1px solid #e2e8f0; font-size: 11px;">
         <td style="padding: 6px 4px; text-align: center; color: #64748b;">${idx + 1}</td>
         <td style="padding: 6px 4px; font-family: monospace; white-space: nowrap;">
-          ${new Date(ev.date).toLocaleDateString('ar-SY')}
+          ${new Date(row.date).toLocaleDateString('ar-SY')}
         </td>
-        <td style="padding: 6px 4px; font-weight: 700;">
-          ${ev.invoiceNumber ? `<span style="font-family: monospace; color: #2563eb;">${ev.invoiceNumber}</span> • ` : ''}
-          ${ev.description}
+        <td style="padding: 6px 4px; font-weight: 700; color: #0f172a;">
+          ${escapeHtmlStr(row.title)}
+          ${detailParts.length > 0 ? `<div style="font-size: 9px; font-weight: 500; color: #475569; margin-top: 2px;">${escapeHtmlStr(detailParts.join(' • '))}</div>` : ''}
         </td>
-        <td style="padding: 6px 4px; text-align: center; color: ${ev.type === 'invoice' ? '#dc2626' : '#059669'}; font-weight: 700; font-family: monospace;">
-          ${ev.type === 'invoice' ? '+' : '−'}${ev.amount.toLocaleString('en-US')} ${ev.currency}
+        <td style="padding: 6px 4px; text-align: center; font-family: monospace; font-weight: 700; color: ${
+          sypNet > 0 ? '#dc2626' : sypNet < 0 ? '#059669' : '#94a3b8'
+        };">
+          ${sypDisplay}
         </td>
-        <td style="padding: 6px 4px; text-align: center; color: #475569; font-family: monospace; font-size: 10px;">
-          1$ = ${(ev.exchangeRate || currentRate).toLocaleString('en-US')}
+        <td style="padding: 6px 4px; text-align: center; font-family: monospace; font-weight: 700; color: ${
+          usdNet > 0 ? '#1d4ed8' : usdNet < 0 ? '#059669' : '#94a3b8'
+        };">
+          ${usdDisplay}
         </td>
         <td style="padding: 6px 4px; text-align: left; font-weight: 800; font-family: monospace; color: #1e293b;">
-          ${ev.balanceAfterSYP !== 0 ? `${ev.balanceAfterSYP.toLocaleString('en-US')} ل.س` : ''}
-          ${ev.balanceAfterSYP !== 0 && ev.balanceAfterUSD !== 0 ? ' • ' : ''}
-          ${ev.balanceAfterUSD !== 0 ? `$${ev.balanceAfterUSD.toLocaleString('en-US')}` : ''}
-          ${ev.balanceAfterSYP === 0 && ev.balanceAfterUSD === 0 ? '0' : ''}
+          <div>${balParts.join(' • ')}</div>
+          ${credParts.length > 0 ? `<div style="font-size: 9px; color: #059669;">دائن: ${credParts.join(' • ')}</div>` : ''}
         </td>
       </tr>
-    `
-    )
+    `;
+    })
     .join('');
 
-  const currentValuationUSD = Number((finalBalance.usd + (currentRate > 0 ? finalBalance.syp / currentRate : 0)).toFixed(2));
+  const currentValuationUSD = Number(
+    (statement.currentDebtUSD + (currentRate > 0 ? statement.currentDebtSYP / currentRate : 0)).toFixed(2)
+  );
 
   return `
     <div dir="rtl" style="font-family: 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif; background-color: #ffffff; color: #0f172a; padding: 24px; width: 780px; box-sizing: border-box;">
@@ -1331,43 +1544,63 @@ export const buildCustomerStatementHtml = (
       <div style="border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 16px;">
         <div style="display: flex; justify-content: space-between; align-items: flex-start;">
           <div>
-            <h1 style="font-size: 20px; font-weight: 900; margin: 0; color: #0f172a;">${settings.centerName}</h1>
-            <p style="font-size: 12px; color: #475569; margin: 2px 0 0 0;">${settings.centerAddress || 'سوق الهال المركزي'}</p>
-            <p style="font-size: 11px; color: #64748b; margin: 2px 0 0 0;">هاتف: ${settings.centerPhone || '—'}</p>
+            <h1 style="font-size: 20px; font-weight: 900; margin: 0; color: #0f172a;">${escapeHtmlStr(settings.centerName)}</h1>
+            <p style="font-size: 12px; color: #475569; margin: 2px 0 0 0;">${escapeHtmlStr(settings.centerAddress || 'سوق الهال المركزي')}</p>
+            <p style="font-size: 11px; color: #64748b; margin: 2px 0 0 0;">هاتف: ${escapeHtmlStr(settings.centerPhone || '—')}</p>
           </div>
           <div style="text-align: left;">
-            <div style="display: inline-block; background-color: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; font-size: 12px; font-weight: 800; padding: 4px 12px; rounded: 8px; margin-bottom: 4px;">
-              كشف حساب عميل
+            <div style="display: inline-block; background-color: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; font-size: 12px; font-weight: 800; padding: 4px 12px; border-radius: 8px; margin-bottom: 4px;">
+              كشف حساب عميل موحد
             </div>
             <p style="font-size: 11px; color: #64748b; margin: 0; font-family: monospace;">تاريخ الاستخراج: ${dateFormatted}</p>
-            <p style="font-size: 10px; color: #94a3b8; margin: 2px 0 0 0;">الفترة: ${periodText}</p>
+            <p style="font-size: 10px; color: #94a3b8; margin: 2px 0 0 0;">الفترة: ${escapeHtmlStr(periodText)}</p>
           </div>
         </div>
       </div>
 
       <!-- Customer Summary Info Card -->
-      <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; margin-bottom: 16px;">
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; font-size: 12px;">
+      <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; margin-bottom: 14px;">
+        <div style="display: flex; justify-content: space-between; font-size: 12px;">
           <div>
             <span style="color: #64748b;">اسم العميل:</span>
-            <strong style="color: #0f172a; font-size: 13px; margin-right: 4px;">${customer.name}</strong>
-            ${customer.shopName ? `<span style="color: #475569; font-size: 11px;">(${customer.shopName})</span>` : ''}
+            <strong style="color: #0f172a; font-size: 13px; margin-right: 4px;">${escapeHtmlStr(customer.name)}</strong>
+            ${customer.shopName ? `<span style="color: #475569; font-size: 11px;">(${escapeHtmlStr(customer.shopName)})</span>` : ''}
           </div>
           <div style="text-align: left;">
             <span style="color: #64748b;">رقم الهاتف:</span>
-            <strong style="color: #0f172a; font-family: monospace;">${customer.phone || '—'}</strong>
+            <strong style="color: #0f172a; font-family: monospace;">${escapeHtmlStr(customer.phone || '—')}</strong>
+          </div>
+        </div>
+
+        <div style="display: flex; gap: 8px; margin-top: 10px;">
+          <div style="flex: 1; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 7px; text-align: center;">
+            <span style="font-size: 9px; color: #64748b; display: block;">الرصيد الافتتاحي</span>
+            <strong style="font-size: 11px; font-family: monospace;">${Math.round(statement.openingSYP).toLocaleString('en-US')} ل.س • $${fmtUSD(statement.openingUSD)}</strong>
+          </div>
+          <div style="flex: 1; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 6px; padding: 7px; text-align: center;">
+            <span style="font-size: 9px; color: #1d4ed8; display: block;">إجمالي الفواتير (${statement.totalInvoicesCount})</span>
+            <strong style="font-size: 11px; font-family: monospace; color: #1e40af;">${Math.round(statement.totalInvoicesSYP).toLocaleString('en-US')} ل.س • $${fmtUSD(statement.totalInvoicesUSD)}</strong>
+          </div>
+          <div style="flex: 1; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 6px; padding: 7px; text-align: center;">
+            <span style="font-size: 9px; color: #15803d; display: block;">المقبوضات الفعلية</span>
+            <strong style="font-size: 11px; font-family: monospace; color: #166534;">${Math.round(statement.totalCashPaidSYP).toLocaleString('en-US')} ل.س • $${fmtUSD(statement.totalCashPaidUSD)}</strong>
           </div>
         </div>
 
         <div style="margin-top: 10px; padding-top: 10px; border-top: 1px dashed #cbd5e1; display: flex; justify-content: space-between; align-items: center;">
           <div>
             <span style="font-size: 11px; color: #64748b;">الرصيد المتبقي بذمة العميل:</span>
-            <div style="font-size: 15px; font-weight: 900; color: #dc2626; font-family: monospace; margin-top: 2px;">
-              ${finalBalance.syp > 0 ? `${finalBalance.syp.toLocaleString('en-US')} ل.س` : ''}
-              ${finalBalance.syp > 0 && finalBalance.usd > 0 ? ' + ' : ''}
-              ${finalBalance.usd > 0 ? `$${finalBalance.usd.toLocaleString('en-US')}` : ''}
-              ${finalBalance.syp === 0 && finalBalance.usd === 0 ? 'خالص (0)' : ''}
+            <div style="font-size: 15px; font-weight: 900; color: ${statement.currentDebtSYP > 0.5 || statement.currentDebtUSD > 0.005 ? '#dc2626' : '#059669'}; font-family: monospace; margin-top: 2px;">
+              ${statement.currentDebtSYP > 0.5 ? `${Math.round(statement.currentDebtSYP).toLocaleString('en-US')} ل.س` : ''}
+              ${statement.currentDebtSYP > 0.5 && statement.currentDebtUSD > 0.005 ? ' + ' : ''}
+              ${statement.currentDebtUSD > 0.005 ? `$${fmtUSD(statement.currentDebtUSD)}` : ''}
+              ${statement.currentDebtSYP <= 0.5 && statement.currentDebtUSD <= 0.005 ? 'خالص (0)' : ''}
             </div>
+            ${statement.availableCreditSYP > 0.5 || statement.availableCreditUSD > 0.005 ? `
+              <div style="font-size: 11px; font-weight: 700; color: #059669; font-family: monospace; margin-top: 2px;">
+                رصيد دائن متاح للعميل: ${statement.availableCreditSYP > 0.5 ? `${Math.round(statement.availableCreditSYP).toLocaleString('en-US')} ل.س` : ''}${statement.availableCreditSYP > 0.5 && statement.availableCreditUSD > 0.005 ? ' • ' : ''}${statement.availableCreditUSD > 0.005 ? `$${fmtUSD(statement.availableCreditUSD)}` : ''}
+              </div>
+            ` : ''}
           </div>
           <div style="text-align: left; background-color: #f1f5f9; padding: 6px 12px; border-radius: 6px; border: 1px solid #cbd5e1;">
             <span style="font-size: 10px; color: #64748b; display: block;">التقييم الحالي بالدولار:</span>
@@ -1379,26 +1612,26 @@ export const buildCustomerStatementHtml = (
         </div>
       </div>
 
-      <!-- Events Table -->
+      <!-- Unified Ledger Table -->
       <table style="width: 100%; border-collapse: collapse; margin-bottom: 16px;">
         <thead>
-          <tr style="background-color: #0f172a; color: #ffffff; font-size: 11px; font-weight: 800;">
-            <th style="padding: 6px 4px; width: 28px; text-align: center;">#</th>
-            <th style="padding: 6px 4px; text-align: right; width: 75px;">التاريخ</th>
-            <th style="padding: 6px 4px; text-align: right;">البيان / رقم الفاتورة</th>
-            <th style="padding: 6px 4px; text-align: center; width: 130px;">المبلغ والحركة</th>
-            <th style="padding: 6px 4px; text-align: center; width: 100px;">سعر الصرف</th>
-            <th style="padding: 6px 4px; text-align: left; width: 150px;">الرصيد التراكمي</th>
+          <tr style="background-color: #0f172a; color: #ffffff; font-size: 10px; font-weight: 800;">
+            <th style="padding: 6px 4px; width: 25px; text-align: center;">#</th>
+            <th style="padding: 6px 4px; text-align: right; width: 72px;">التاريخ</th>
+            <th style="padding: 6px 4px; text-align: right;">الحركة وتفاصيل التوزيع</th>
+            <th style="padding: 6px 4px; text-align: center; width: 105px;">أثر الليرة (ل.س)</th>
+            <th style="padding: 6px 4px; text-align: center; width: 95px;">أثر الدولار ($)</th>
+            <th style="padding: 6px 4px; text-align: left; width: 145px;">الرصيد التراكمي</th>
           </tr>
         </thead>
         <tbody>
-          ${rows.length > 0 ? rows : `<tr><td colspan="6" style="padding: 16px; text-align: center; color: #94a3b8; font-size: 11px;">لا توجد حركات مسجلة خلال الفترة</td></tr>`}
+          ${rowsHtml.length > 0 ? rowsHtml : `<tr><td colspan="6" style="padding: 16px; text-align: center; color: #94a3b8; font-size: 11px;">لا توجد حركات مسجلة خلال الفترة</td></tr>`}
         </tbody>
       </table>
 
       <!-- Footer -->
       <div style="border-top: 1px solid #e2e8f0; padding-top: 12px; display: flex; justify-content: space-between; align-items: center; font-size: 10px; color: #64748b;">
-        <div>${settings.receiptFooter || 'شكراً لتعاملكم مع مركز العطايا لتوزيع المواد الغذائية'}</div>
+        <div>${escapeHtmlStr(settings.receiptFooter || 'شكراً لتعاملكم مع مركز العطايا لتوزيع المواد الغذائية')}</div>
         <div style="text-align: left;">توقيع وختم المركز: .......................................</div>
       </div>
     </div>
@@ -1406,22 +1639,20 @@ export const buildCustomerStatementHtml = (
 };
 
 /**
- * Generates and downloads or shares a Customer Statement PDF
+ * Generates, downloads, or shares a unified Customer Statement PDF
  */
 export const exportCustomerStatementPdf = async (
-  customer: any,
-  events: any[],
-  finalBalance: { syp: number; usd: number },
+  statement: CustomerStatementSummary,
   settings: AppSettings,
   currentRate: number,
   startDate?: string,
-  endDate?: string
+  endDate?: string,
+  mode: 'save' | 'share' = 'save'
 ): Promise<InvoicePdfResult> => {
+  const { customer } = statement;
   const filename = `customer-statement-${customer.name.replace(/\s+/g, '_')}-${new Date().toISOString().slice(0, 10)}.pdf`;
   const htmlString = buildCustomerStatementHtml(
-    customer,
-    events,
-    finalBalance,
+    statement,
     settings,
     currentRate,
     startDate,
@@ -1466,19 +1697,38 @@ export const exportCustomerStatementPdf = async (
         directory: Directory.Cache,
       });
 
-      await Share.share({
-        title: `كشف حساب العميل - ${customer.name}`,
-        text: `كشف حساب العميل ${customer.name} من مركز العطايا`,
-        url: fileResult.uri,
-        dialogTitle: `مشاركة كشف حساب العميل`,
-      });
+      if (mode === 'share') {
+        await Share.share({
+          title: `كشف حساب العميل - ${customer.name}`,
+          text: `كشف حساب العميل ${customer.name} من مركز العطايا`,
+          url: fileResult.uri,
+          dialogTitle: `مشاركة كشف حساب العميل`,
+        });
+      }
 
       return { success: true, filename, uri: fileResult.uri };
+    } else if (mode === 'share') {
+      const blob = new Blob([pdfArrayBuffer], { type: 'application/pdf' });
+      const file = new File([blob], filename, { type: 'application/pdf' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: `كشف حساب العميل - ${customer.name}`,
+          text: `كشف حساب العميل ${customer.name} من مركز العطايا`,
+        });
+        return { success: true, filename };
+      } else {
+        pdfDoc.save(filename);
+        return { success: true, filename };
+      }
     } else {
       pdfDoc.save(filename);
       return { success: true, filename };
     }
   } catch (error: any) {
+    if (error?.message && error.message.toLowerCase().includes('canceled')) {
+      return { success: true, filename };
+    }
     console.error('Error generating customer statement PDF:', error);
     return {
       success: false,

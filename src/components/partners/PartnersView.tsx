@@ -53,6 +53,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
   // Capital Transaction Modal State (إيداع / استرداد)
   const [editingCapitalTx, setEditingCapitalTx] = useState<PartnerCapitalTransaction | null>(null);
   const [capitalTxType, setCapitalTxType] = useState<PartnerCapitalTransactionType>('deposit');
+  const [capitalKind, setCapitalKind] = useState<'original' | 'additional'>('original');
   const [capitalAmount, setCapitalAmount] = useState<number>(0);
   const [capitalCurrency, setCapitalCurrency] = useState<Currency>('USD');
   const [capitalExchangeRate, setCapitalExchangeRate] = useState<number>(settings.exchangeRate || 15000);
@@ -67,13 +68,14 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
   const [cashCurrency, setCashCurrency] = useState<Currency>('SYP');
   const [cashNotes, setCashNotes] = useState<string>('');
   const [cashDate, setCashDate] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [isOpeningNonCashWithdrawal, setIsOpeningNonCashWithdrawal] = useState<boolean>(false);
 
   // Partner name state
   const [partnerName, setPartnerName] = useState<string>(settings.partnerName || 'الشريك');
 
   // Filter state for transactions
   const [personFilter, setPersonFilter] = useState<'all' | 'partner' | 'abdallah'>('all');
-  const [typeFilter, setTypeFilter] = useState<'all' | 'cash' | 'goods' | 'capital'>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | 'cash' | 'goods' | 'opening' | 'capital'>('all');
 
   // In-app deletion target state (Requirement 3: no window.confirm, real sourceId & sourceType)
   const [deleteTarget, setDeleteTarget] = useState<{
@@ -82,6 +84,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
     title: string;
     amount?: number;
     currency?: string;
+    isOpeningNonCash?: boolean;
   } | null>(null);
 
   const rate = settings.exchangeRate || 15000;
@@ -116,22 +119,23 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
     });
   }, [onRefreshData, isCashWithdrawalOpen]);
 
-  // Combined operations log (Requirement 3: strict sourceId and sourceType tracking)
+    // Combined operations log (Requirement 3: strict sourceId and sourceType tracking)
   const operationsLog = useMemo(() => {
     const list: Array<{
       id: string;
       sourceType: 'goods_withdrawal' | 'partner_capital' | 'cash_withdrawal';
       sourceId: string;
-      source: 'goods' | 'cash' | 'capital';
+      source: 'goods' | 'cash' | 'opening' | 'capital';
       person: 'partner' | 'abdallah';
       personLabel: string;
-      type: 'سحب بضاعة' | 'سحب نقدي' | 'رأس مال';
+      type: 'سحب بضاعة' | 'سحب نقدي' | 'سحب افتتاحي (بدون صندوق)' | 'رأس مال';
       title: string;
       amountOriginal: number;
       currency: Currency;
       amountUSD: number;
       date: string;
       notes?: string;
+      isOpeningNonCash?: boolean;
     }> = [];
 
     // Add goods withdrawals
@@ -163,21 +167,34 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
         c.person === 'الشريك' ||
         c.person === (settings.partnerName || 'الشريك');
       const usdVal = c.currency === 'USD' ? c.amount : c.amount / rate;
-      const opType = c.category === 'capital_deposit' ? 'رأس مال' : 'سحب نقدي';
+      const isOpening = Boolean(c.isOpeningNonCash);
+      const opType =
+        c.category === 'capital_deposit'
+          ? 'رأس مال'
+          : isOpening
+          ? 'سحب افتتاحي (بدون صندوق)'
+          : 'سحب نقدي';
       list.push({
         id: 'cash_' + c.id,
         sourceType: 'cash_withdrawal',
         sourceId: c.id,
-        source: 'cash',
+        source: isOpening ? 'opening' : 'cash',
         person: isPartner ? 'partner' : 'abdallah',
         personLabel: isPartner ? (settings.partnerName || 'الشريك') : 'عبدالله',
         type: opType,
-        title: c.title || (c.category === 'capital_deposit' ? 'إيداع رأس مال' : 'سحب نقدي'),
+        title:
+          c.title ||
+          (c.category === 'capital_deposit'
+            ? 'إيداع رأس مال'
+            : isOpening
+            ? 'مسحوبات افتتاحية سابقة (بدون صندوق)'
+            : 'سحب نقدي'),
         amountOriginal: c.amount,
         currency: c.currency,
         amountUSD: usdVal,
         date: c.date || c.createdAt,
         notes: c.notes,
+        isOpeningNonCash: isOpening,
       });
     }
 
@@ -212,12 +229,13 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
       if (personFilter !== 'all' && item.person !== personFilter) return false;
       if (typeFilter === 'cash' && item.type !== 'سحب نقدي') return false;
       if (typeFilter === 'goods' && item.type !== 'سحب بضاعة') return false;
+      if (typeFilter === 'opening' && item.type !== 'سحب افتتاحي (بدون صندوق)') return false;
       if (typeFilter === 'capital' && item.type !== 'رأس مال') return false;
       return true;
     });
   }, [operationsLog, personFilter, typeFilter]);
 
-  // Handle Save Cash Withdrawal
+  // Handle Save Cash Withdrawal (or Opening Non-Cash Historical Withdrawal)
   const handleSaveCashWithdrawal = (e: React.FormEvent) => {
     e.preventDefault();
     if (cashAmount <= 0) return;
@@ -228,17 +246,21 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
     LocalDatabase.addCashTransaction({
       type: 'out',
       category: isPartner ? 'partner_withdrawal' : 'abdallah_withdrawal',
-      title: `سحب نقدي شخصي - ${personName}`,
+      title: isOpeningNonCashWithdrawal
+        ? `رصيد مسحوبات افتتاحي (بدون صندوق) - ${personName}`
+        : `سحب نقدي شخصي - ${personName}`,
       amount: cashAmount,
       currency: cashCurrency,
       date: cashDate ? new Date(cashDate).toISOString() : new Date().toISOString(),
       person: personName,
       notes: cashNotes.trim() || undefined,
+      isOpeningNonCash: isOpeningNonCashWithdrawal || undefined,
     });
 
     setIsCashWithdrawalOpen(false);
     setCashAmount(0);
     setCashNotes('');
+    setIsOpeningNonCashWithdrawal(false);
     if (onRefreshData) onRefreshData();
   };
 
@@ -246,6 +268,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
   const handleOpenAddCapital = (type: PartnerCapitalTransactionType = 'deposit') => {
     setEditingCapitalTx(null);
     setCapitalTxType(type);
+    setCapitalKind(capitalSummary.transactionsCount > 0 ? 'additional' : 'original');
     setCapitalAmount(0);
     setCapitalCurrency('USD');
     setCapitalExchangeRate(settings.exchangeRate || 15000);
@@ -259,6 +282,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
   const handleOpenEditCapital = (tx: PartnerCapitalTransaction) => {
     setEditingCapitalTx(tx);
     setCapitalTxType(tx.type);
+    setCapitalKind(tx.capitalKind || 'original');
     setCapitalAmount(tx.amount);
     setCapitalCurrency(tx.currency);
     setCapitalExchangeRate(tx.exchangeRate || settings.exchangeRate || 15000);
@@ -286,6 +310,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
       LocalDatabase.updatePartnerCapitalTransaction({
         ...editingCapitalTx,
         type: capitalTxType,
+        capitalKind: capitalTxType === 'deposit' ? capitalKind : undefined,
         partnerName: partnerName.trim() || settings.partnerName || 'الشريك',
         amount: capitalAmount,
         currency: capitalCurrency,
@@ -300,6 +325,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
     } else {
       LocalDatabase.addPartnerCapitalTransaction({
         type: capitalTxType,
+        capitalKind: capitalTxType === 'deposit' ? capitalKind : undefined,
         partnerName: partnerName.trim() || settings.partnerName || 'الشريك',
         amount: capitalAmount,
         currency: capitalCurrency,
@@ -340,6 +366,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
       title: item.title,
       amount: item.amountOriginal,
       currency: item.currency,
+      isOpeningNonCash: item.isOpeningNonCash,
     });
   };
 
@@ -403,6 +430,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
             type="button"
             onClick={() => {
               setWithdrawer('partner');
+              setIsOpeningNonCashWithdrawal(false);
               setCashAmount(0);
               setCashNotes('');
               setCashDate(new Date().toISOString().slice(0, 10));
@@ -412,6 +440,23 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
           >
             <Coins className="w-4 h-4" />
             <span>سحب نقدي (كاش)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setWithdrawer('abdallah');
+              setIsOpeningNonCashWithdrawal(true);
+              setCashCurrency('SYP');
+              setCashAmount(0);
+              setCashNotes('');
+              setCashDate(new Date().toISOString().slice(0, 10));
+              setIsCashWithdrawalOpen(true);
+            }}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs transition cursor-pointer shadow-md active:scale-95"
+          >
+            <Clock className="w-4 h-4" />
+            <span>مسحوبات افتتاحية (بدون صندوق)</span>
           </button>
 
           <button
@@ -642,7 +687,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
           </div>
 
           {/* Breakdown cards */}
-          <div className="grid grid-cols-2 gap-3 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
             {/* Cash Withdrawals */}
             <div className="p-3 rounded-2xl bg-purple-50/60 dark:bg-purple-950/20 border border-purple-100 dark:border-purple-900/30">
               <span className="text-slate-500 dark:text-slate-400 block font-medium mb-1">
@@ -669,6 +714,21 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
               {partnerSummary.partnerGoodsUSD > 0 && (
                 <div className="font-bold text-xs text-purple-600 dark:text-purple-400 mt-0.5">
                   + ${partnerSummary.partnerGoodsUSD.toLocaleString()}
+                </div>
+              )}
+            </div>
+
+            {/* Opening Non-Cash Withdrawals */}
+            <div className="p-3 rounded-2xl bg-indigo-50/60 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-900/30">
+              <span className="text-slate-500 dark:text-slate-400 block font-medium mb-1">
+                مسحوبات افتتاحية (بدون صندوق):
+              </span>
+              <div className="font-black text-sm text-slate-900 dark:text-slate-100">
+                {(partnerSummary.partnerOpeningSYP || 0).toLocaleString()} <span className="text-[10px]">ل.س</span>
+              </div>
+              {(partnerSummary.partnerOpeningUSD || 0) > 0 && (
+                <div className="font-bold text-xs text-indigo-600 dark:text-indigo-400 mt-0.5">
+                  + ${(partnerSummary.partnerOpeningUSD || 0).toLocaleString()}
                 </div>
               )}
             </div>
@@ -724,11 +784,11 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
           </div>
 
           {/* Breakdown cards */}
-          <div className="grid grid-cols-2 gap-3 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
             {/* Cash Withdrawals */}
             <div className="p-3 rounded-2xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-100 dark:border-amber-900/30">
               <span className="text-slate-500 dark:text-slate-400 block font-medium mb-1">
-                مسحوبات نقدية (مصروف شخصي):
+                مسحوبات نقدية (كاش الصندوق):
               </span>
               <div className="font-black text-sm text-slate-900 dark:text-slate-100">
                 {partnerSummary.abdallahCashSYP.toLocaleString()} <span className="text-[10px]">ل.س</span>
@@ -751,6 +811,21 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
               {partnerSummary.abdallahGoodsUSD > 0 && (
                 <div className="font-bold text-xs text-amber-600 dark:text-amber-400 mt-0.5">
                   + ${partnerSummary.abdallahGoodsUSD.toLocaleString()}
+                </div>
+              )}
+            </div>
+
+            {/* Opening Non-Cash Withdrawals */}
+            <div className="p-3 rounded-2xl bg-indigo-50/60 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-900/30">
+              <span className="text-slate-500 dark:text-slate-400 block font-medium mb-1">
+                مسحوبات افتتاحية (بدون صندوق):
+              </span>
+              <div className="font-black text-sm text-slate-900 dark:text-slate-100">
+                {(partnerSummary.abdallahOpeningSYP || 0).toLocaleString()} <span className="text-[10px]">ل.س</span>
+              </div>
+              {(partnerSummary.abdallahOpeningUSD || 0) > 0 && (
+                <div className="font-bold text-xs text-indigo-600 dark:text-indigo-400 mt-0.5">
+                  + ${(partnerSummary.abdallahOpeningUSD || 0).toLocaleString()}
                 </div>
               )}
             </div>
@@ -835,7 +910,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
             </div>
 
             {/* Type Filter */}
-            <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs font-bold">
+            <div className="flex flex-wrap items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs font-bold">
               <button
                 type="button"
                 onClick={() => setTypeFilter('all')}
@@ -857,6 +932,17 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                 }`}
               >
                 نقد كاش
+              </button>
+              <button
+                type="button"
+                onClick={() => setTypeFilter('opening')}
+                className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
+                  typeFilter === 'opening'
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'text-slate-500'
+                }`}
+              >
+                افتتاحي (بدون صندوق)
               </button>
               <button
                 type="button"
@@ -988,17 +1074,58 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
         }}
       />
 
-      {/* Modal 2: Cash Withdrawal Modal */}
+      {/* Modal 2: Cash Withdrawal / Opening Historical Withdrawal Modal */}
       <Modal
         isOpen={isCashWithdrawalOpen}
         onClose={() => setIsCashWithdrawalOpen(false)}
-        title="تسجيل سحب نقدي (كاش) للشريك أو عبدالله"
-        subtitle="يخصم المبلغ فوراً من الصندوق ويسجل على الحساب الجاري للشخص"
+        title={
+          isOpeningNonCashWithdrawal
+            ? 'تسجيل مسحوبات افتتاحية سابقة (بدون صندوق)'
+            : 'تسجيل سحب نقدي (كاش) للشريك أو عبدالله'
+        }
+        subtitle={
+          isOpeningNonCashWithdrawal
+            ? 'يُضاف لرصيد المسحوبات التراكمي وتقرير الأرصدة الافتتاحية دون خصم أي مبلغ من الصندوق الفعلي'
+            : 'يخصم المبلغ فوراً من الصندوق ويسجل على الحساب الجاري للشخص'
+        }
       >
         <form onSubmit={handleSaveCashWithdrawal} className="space-y-4 font-display">
+          {/* Withdrawal Accounting Mode Toggle */}
           <div>
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-              صاحب السحب النقدي:
+              تصنيف الحركة وتأثيرها على الصندوق:
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setIsOpeningNonCashWithdrawal(false)}
+                className={`p-2.5 rounded-xl border text-right text-xs font-bold transition cursor-pointer ${
+                  !isOpeningNonCashWithdrawal
+                    ? 'border-purple-600 bg-purple-50 dark:bg-purple-950/60 text-purple-800 dark:text-purple-200 shadow-xs'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                <span className="block font-black">سحب نقدي حالي من الصندوق</span>
+                <span className="text-[10px] font-normal opacity-80">يخصم فوراً من الصندوق</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsOpeningNonCashWithdrawal(true)}
+                className={`p-2.5 rounded-xl border text-right text-xs font-bold transition cursor-pointer ${
+                  isOpeningNonCashWithdrawal
+                    ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-200 shadow-xs'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                <span className="block font-black">مسحوبات افتتاحية سابقة</span>
+                <span className="text-[10px] font-normal opacity-80">بدون خصم من الصندوق</span>
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              صاحب السحب:
             </label>
             <div className="grid grid-cols-2 gap-2">
               <button
@@ -1064,7 +1191,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
               onChange={(val) => setCashAmount(val)}
               min={0}
               step={cashCurrency === 'USD' ? 5 : 1000}
-              placeholder="أدخل المبلغ المسحوب..."
+              placeholder="0"
               className="text-base font-bold"
             />
           </div>
@@ -1089,7 +1216,11 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
               type="text"
               value={cashNotes}
               onChange={(e) => setCashNotes(e.target.value)}
-              placeholder="مثال: سحب مصاريف شخصية، دفعة على الحساب..."
+              placeholder={
+                isOpeningNonCashWithdrawal
+                  ? 'مثال: مسحوبات خلال 9 أشهر قبل بدء التطبيق...'
+                  : 'مثال: سحب مصاريف شخصية، دفعة على الحساب...'
+              }
               className="w-full h-11 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-sm"
             />
           </div>
@@ -1097,9 +1228,15 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
           <button
             type="submit"
             disabled={cashAmount <= 0}
-            className="w-full py-3.5 bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white font-black rounded-2xl shadow-md transition cursor-pointer text-sm"
+            className={`w-full py-3.5 disabled:opacity-50 text-white font-black rounded-2xl shadow-md transition cursor-pointer text-sm ${
+              isOpeningNonCashWithdrawal
+                ? 'bg-indigo-600 hover:bg-indigo-700'
+                : 'bg-purple-600 hover:bg-purple-700'
+            }`}
           >
-            تأكيد تسجيل السحب النقدي
+            {isOpeningNonCashWithdrawal
+              ? 'تأكيد تسجيل المسحوبات الافتتاحية (بدون صندوق)'
+              : 'تأكيد تسجيل السحب النقدي'}
           </button>
         </form>
       </Modal>
@@ -1153,6 +1290,37 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                 <span>استرداد رأس مال (سداد)</span>
               </button>
             </div>
+            {capitalTxType === 'deposit' && (
+              <div className="mt-3">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  تصنيف رأس المال:
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCapitalKind('original')}
+                    className={`py-2 px-3 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                      capitalKind === 'original'
+                        ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600'
+                    }`}
+                  >
+                    رأس مال أصلي
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCapitalKind('additional')}
+                    className={`py-2 px-3 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                      capitalKind === 'additional'
+                        ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600'
+                    }`}
+                  >
+                    مساهمة رأسمالية إضافية
+                  </button>
+                </div>
+              </div>
+            )}
             {capitalTxType === 'refund' && (
               <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-1 font-semibold">
                 * استرداد رأس المال يخصم من الصندوق ويخفض رأس مال الشريك المتبقي (ليس مصروفاً وليس سحباً شخصياً).
@@ -1386,7 +1554,11 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                     <p>✓ سيتم عكس حركة رأس المال وتحديث الرصيد المتبقي والصندوق المحاسبي فوراً.</p>
                   )}
                   {deleteTarget.sourceType === 'cash_withdrawal' && (
-                    <p>✓ سيتم استرداد المبلغ إلى رصيد الصندوق وعكس أثر السحب الشخصي.</p>
+                    <p>
+                      {deleteTarget.isOpeningNonCash
+                        ? '✓ سيتم حذف السجل الافتتاحي من حساب المسحوبات (بدون التأثير على الصندوق).'
+                        : '✓ سيتم استرداد المبلغ إلى رصيد الصندوق وعكس أثر السحب الشخصي.'}
+                    </p>
                   )}
                 </div>
               </div>
