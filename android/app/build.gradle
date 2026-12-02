@@ -52,6 +52,10 @@ android {
         }
     }
     signingConfigs {
+        debug {
+            enableV1Signing true
+            enableV2Signing true
+        }
         release {
             if (hasReleaseSigning) {
                 storeFile resolvedStoreFile
@@ -68,6 +72,8 @@ android {
         release {
             if (hasReleaseSigning) {
                 signingConfig signingConfigs.release
+            } else {
+                signingConfig signingConfigs.debug
             }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
@@ -84,9 +90,7 @@ gradle.taskGraph.whenReady { taskGraph ->
         t.path.endsWith(":app:assembleRelease") || t.path.endsWith(":app:bundleRelease")
     }
     if (buildingRelease && !hasReleaseSigning) {
-        throw new GradleException(
-            "Missing release signing configuration. Provide android/keystore.properties or ANDROID_KEYSTORE_PATH/PASSWORD/ALIAS env vars using the original signing key so in-place updates remain compatible."
-        )
+        logger.lifecycle("Release signing secrets not configured; using Android debug keystore fallback (clean install mode).")
     }
 }
 

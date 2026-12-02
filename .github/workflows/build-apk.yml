@@ -1,4 +1,4 @@
-name: Build and Release Signed Android APK
+name: Build Android APK
 
 on:
   push:
@@ -23,7 +23,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Signed Android APK
+    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
@@ -69,40 +69,60 @@ jobs:
       - name: Sync Capacitor Android project
         run: npx cap sync android
 
-      - name: Validate persistent Android signing secrets
+      - name: Prepare Android signing configuration (Release Secrets or Automatic Debug Keystore)
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
-            echo "ERROR: Missing Android signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD)."
-            echo "Refusing to generate a random debug keystore because mismatched signatures cause 'App not installed' on updates."
-            exit 1
-          fi
-          echo "$KEYSTORE_BASE64" | base64 --decode > android/release-keystore.jks
-          if [ ! -s android/release-keystore.jks ]; then
-            echo "ERROR: Decoded keystore file is empty."
-            exit 1
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > android/release-keystore.jks
+            if [ -s android/release-keystore.jks ]; then
+              echo "USE_RELEASE_KEYSTORE=true" >> "$GITHUB_ENV"
+              echo "INFO: Release keystore secrets detected and decoded."
+              exit 0
+            fi
+            rm -f android/release-keystore.jks
+            echo "WARNING: Decoded release keystore was empty; falling back to automatic Debug Keystore."
+          else
+            echo "INFO: Release signing secrets not provided; building APK using automatic Android Debug Keystore (clean install mode)."
           fi
 
-      - name: Build Signed Android Release APK
+          echo "USE_RELEASE_KEYSTORE=false" >> "$GITHUB_ENV"
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore "$HOME/.android/debug.keystore" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Build Android Release APK
         env:
-          ANDROID_KEYSTORE_PATH: release-keystore.jks
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           INPUT_VERSION_CODE: ${{ github.event.inputs.version_code }}
           INPUT_VERSION_NAME: ${{ github.event.inputs.version_name }}
         run: |
+          if [ "${USE_RELEASE_KEYSTORE}" = "true" ]; then
+            export ANDROID_KEYSTORE_PATH="release-keystore.jks"
+          else
+            unset ANDROID_KEYSTORE_PATH ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD
+          fi
+
           BASE_CODE=$(grep '^APP_VERSION_CODE=' android/gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
           BASE_NAME=$(grep '^APP_VERSION_NAME=' android/gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
 
           if [ -n "$INPUT_VERSION_CODE" ]; then
             FINAL_CODE="$INPUT_VERSION_CODE"
           else
-            # Monotonic versionCode: never below BASE_CODE and strictly increases across CI runs
             RUN_BASED_CODE=$((BASE_CODE + GITHUB_RUN_NUMBER))
             if [ "$RUN_BASED_CODE" -gt "$BASE_CODE" ]; then
               FINAL_CODE="$RUN_BASED_CODE"
@@ -121,7 +141,7 @@ jobs:
 
           export ANDROID_VERSION_CODE="$FINAL_CODE"
           export ANDROID_VERSION_NAME="$FINAL_NAME"
-          echo "Building com.abdullahataya.fooddistribution versionCode=$ANDROID_VERSION_CODE versionName=$ANDROID_VERSION_NAME"
+          echo "Building com.abdullahataya.fooddistribution versionCode=$ANDROID_VERSION_CODE versionName=$ANDROID_VERSION_NAME (releaseKeystore=$USE_RELEASE_KEYSTORE)"
 
           cd android
           chmod +x gradlew
@@ -134,7 +154,7 @@ jobs:
       - name: Verify APK Package ID, versionCode, and Signing Certificate (SHA-256)
         run: |
           mkdir -p app-build
-          APK_FILE=$(find android/app/build/outputs/apk/release -type f -name "*.apk" | head -n 1)
+          APK_FILE=$(find android/app/build/outputs/apk/release -type f -name "*.apk" ! -name "*-unsigned.apk" | head -n 1)
           if [ -z "$APK_FILE" ] || [ ! -f "$APK_FILE" ]; then
             echo "ERROR: Signed release APK was not generated."
             exit 1
@@ -145,11 +165,13 @@ jobs:
 
           BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
           echo "=== APK Metadata (aapt2) ==="
-          "$BUILD_TOOLS_DIR/aapt2" dump badging app-build/alataya-distribution-release.apk | head -n 5
+          BADGING=$("$BUILD_TOOLS_DIR/aapt2" dump badging app-build/alataya-distribution-release.apk)
+          echo "$BADGING" | head -n 5
+          echo "$BADGING" | grep -q "package: name='com.abdullahataya.fooddistribution'"
           echo "=== APK Signature Verification (apksigner) ==="
           "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs app-build/alataya-distribution-release.apk
 
-      - name: Upload Signed APK artifact
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: alataya-distribution-apk
