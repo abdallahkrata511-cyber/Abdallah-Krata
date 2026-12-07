@@ -427,6 +427,7 @@ function saveItem<T>(key: string, data: T): void {
       return;
     }
     dispatchSqliteSave(key, data);
+    LocalDatabase.notifyDataChanged();
   } catch (err) {
     console.error(`Error saving key ${key} to storage:`, err);
   }
@@ -457,6 +458,30 @@ function restoreStorageSnapshot(
 
 export class LocalDatabase {
   private static isInitialized = false;
+  private static dataRevision = 0;
+  private static dataListeners = new Set<() => void>();
+
+  static getDataRevision(): number {
+    return this.dataRevision;
+  }
+
+  static subscribe(listener: () => void): () => void {
+    this.dataListeners.add(listener);
+    return () => {
+      this.dataListeners.delete(listener);
+    };
+  }
+
+  static notifyDataChanged(): void {
+    this.dataRevision += 1;
+    for (const listener of Array.from(this.dataListeners)) {
+      try {
+        listener();
+      } catch (err) {
+        console.warn('LocalDatabase subscriber error:', err);
+      }
+    }
+  }
 
   // Transaction-like atomic executor (Snapshot and Rollback with genuine multi-table SQLite atomic batch)
   static atomic<T>(fn: () => T): T {
@@ -493,6 +518,9 @@ export class LocalDatabase {
         SqliteService.saveEntitiesAtomically(entries).catch((err: unknown) =>
           console.warn('SQLite atomic batch save error:', err)
         );
+      }
+      if (entries.length > 0 || pendingTransactionSaves.size === 0) {
+        this.notifyDataChanged();
       }
       return res;
     } catch (err) {
@@ -544,6 +572,7 @@ export class LocalDatabase {
           verifySqlite ? (db) => verifySqlite(db, res) : undefined
         );
       }
+      this.notifyDataChanged();
       return res;
     } catch (err) {
       isInsideTransaction = false;
@@ -658,6 +687,7 @@ export class LocalDatabase {
         }
       }
       this.isInitialized = true;
+      this.notifyDataChanged();
       console.log('✓ LocalDatabase & SQLite initialized and synced successfully');
     } catch (e) {
       console.error('Database initialization error:', e);
@@ -722,7 +752,24 @@ export class LocalDatabase {
 
   // Settings
   static getSettings(): AppSettings {
-    return loadItem<AppSettings>(STORAGE_KEYS.SETTINGS, { ...DEFAULT_SETTINGS });
+    const raw = loadItem<Partial<AppSettings>>(STORAGE_KEYS.SETTINGS, {});
+    const merged: AppSettings = {
+      ...DEFAULT_SETTINGS,
+      ...(raw && typeof raw === 'object' ? raw : {}),
+    };
+    const parsedRate = Number(merged.exchangeRate);
+    merged.exchangeRate =
+      raw && raw.exchangeRate !== undefined && raw.exchangeRate !== null && Number.isFinite(parsedRate)
+        ? parsedRate
+        : DEFAULT_SETTINGS.exchangeRate;
+    const toNum = (v: unknown) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? n : 0;
+    };
+    merged.initialCashSYP = toNum(merged.initialCashSYP);
+    merged.initialCashUSD = toNum(merged.initialCashUSD);
+    merged.partnerCapitalUSD = toNum(merged.partnerCapitalUSD);
+    return merged;
   }
 
   static saveSettings(settings: AppSettings): void {
@@ -6863,8 +6910,15 @@ export class LocalDatabase {
       costCurrency: Currency;
     }[] = [];
 
+    const safeNum = (v: unknown): number => {
+      const n = Number(v);
+      return Number.isFinite(n) ? n : 0;
+    };
+
     for (const prod of products) {
-      let historicalPieces = prod.totalPiecesInStock;
+      let historicalPieces = safeNum(prod.totalPiecesInStock);
+      const ppc = safeNum(prod.piecesPerCarton) || 1;
+      const prodPurchaseCost = safeNum(prod.purchaseCost);
 
       if (filterDate) {
         // Reconstruct pieces as of asOfDate:
@@ -6872,8 +6926,9 @@ export class LocalDatabase {
         let salesAfterDate = 0;
         for (const inv of invoices) {
           if (isAfterDate(inv.date || inv.createdAt)) {
-            for (const it of inv.items) {
-              if (it.productId === prod.id) salesAfterDate += it.totalPieces;
+            const invItems = Array.isArray(inv.items) ? inv.items : [];
+            for (const it of invItems) {
+              if (it && it.productId === prod.id) salesAfterDate += safeNum(it.totalPieces);
             }
           }
         }
@@ -6881,20 +6936,21 @@ export class LocalDatabase {
         let withdrawalsAfterDate = 0;
         for (const gw of goodsWithdrawals) {
           if (isAfterDate(gw.date || gw.createdAt)) {
-            if (gw.productId === prod.id) withdrawalsAfterDate += gw.totalPieces;
+            if (gw.productId === prod.id) withdrawalsAfterDate += safeNum(gw.totalPieces);
           }
         }
 
         let purchasesAfterDate = 0;
         for (const pur of purchases) {
           if (isAfterDate(pur.date || pur.createdAt)) {
-            for (const it of pur.items) {
-              if (it.productId === prod.id) purchasesAfterDate += it.totalPieces;
+            const purItems = Array.isArray(pur.items) ? pur.items : [];
+            for (const it of purItems) {
+              if (it && it.productId === prod.id) purchasesAfterDate += safeNum(it.totalPieces);
             }
           }
         }
 
-        historicalPieces = Math.max(0, prod.totalPiecesInStock + salesAfterDate + withdrawalsAfterDate - purchasesAfterDate);
+        historicalPieces = Math.max(0, historicalPieces + salesAfterDate + withdrawalsAfterDate - purchasesAfterDate);
       }
 
       totalPiecesCount += historicalPieces;
@@ -6902,26 +6958,26 @@ export class LocalDatabase {
       // Batches for this product created on or before asOfDate
       const prodBatches = batches
         .filter((b) => b.productId === prod.id && isBeforeDate(b.date || b.createdAt))
-        .sort((a, b) => new Date(a.date || a.createdAt).getTime() - new Date(b.date || b.createdAt).getTime());
+        .sort((a, b) => new Date(a.date || a.createdAt || 0).getTime() - new Date(b.date || b.createdAt || 0).getTime());
 
       let prodCostUSD = 0;
       let prodCostSYP = 0;
-      const ppc = prod.piecesPerCarton || 1;
 
       if (!filterDate) {
         // Current inventory
         let batchPieces = 0;
         for (const b of prodBatches) {
-          if (b.remainingPieces > 0) {
-            batchPieces += b.remainingPieces;
-            const bCost = (b.remainingPieces / ppc) * b.unitCost;
+          const rem = safeNum(b.remainingPieces);
+          if (rem > 0) {
+            batchPieces += rem;
+            const bCost = (rem / ppc) * safeNum(b.unitCost);
             if (b.currency === 'USD') prodCostUSD += bCost;
             else prodCostSYP += bCost;
           }
         }
         const extraPieces = Math.max(0, historicalPieces - batchPieces);
         if (extraPieces > 0) {
-          const extraCost = (extraPieces / ppc) * prod.purchaseCost;
+          const extraCost = (extraPieces / ppc) * prodPurchaseCost;
           if (prod.costCurrency === 'USD') prodCostUSD += extraCost;
           else prodCostSYP += extraCost;
         }
@@ -6930,14 +6986,15 @@ export class LocalDatabase {
         let consumedOnOrBefore = 0;
         for (const inv of invoices) {
           if (isBeforeDate(inv.date || inv.createdAt)) {
-            for (const it of inv.items) {
-              if (it.productId === prod.id) consumedOnOrBefore += it.totalPieces;
+            const invItems = Array.isArray(inv.items) ? inv.items : [];
+            for (const it of invItems) {
+              if (it && it.productId === prod.id) consumedOnOrBefore += safeNum(it.totalPieces);
             }
           }
         }
         for (const gw of goodsWithdrawals) {
           if (isBeforeDate(gw.date || gw.createdAt)) {
-            if (gw.productId === prod.id) consumedOnOrBefore += gw.totalPieces;
+            if (gw.productId === prod.id) consumedOnOrBefore += safeNum(gw.totalPieces);
           }
         }
 
@@ -6945,7 +7002,7 @@ export class LocalDatabase {
         let piecesAllocated = 0;
 
         for (const b of prodBatches) {
-          const batchTotal = b.quantityTotalPieces;
+          const batchTotal = safeNum(b.quantityTotalPieces);
           const consumedFromBatch = Math.min(toConsume, batchTotal);
           toConsume -= consumedFromBatch;
           const batchRemainingAtDate = Math.max(0, batchTotal - consumedFromBatch);
@@ -6954,7 +7011,7 @@ export class LocalDatabase {
             const take = Math.min(batchRemainingAtDate, Math.max(0, historicalPieces - piecesAllocated));
             if (take > 0) {
               piecesAllocated += take;
-              const bCost = (take / ppc) * b.unitCost;
+              const bCost = (take / ppc) * safeNum(b.unitCost);
               if (b.currency === 'USD') prodCostUSD += bCost;
               else prodCostSYP += bCost;
             }
@@ -6963,7 +7020,7 @@ export class LocalDatabase {
 
         const remainingUncovered = Math.max(0, historicalPieces - piecesAllocated);
         if (remainingUncovered > 0) {
-          const extraCost = (remainingUncovered / ppc) * prod.purchaseCost;
+          const extraCost = (remainingUncovered / ppc) * prodPurchaseCost;
           if (prod.costCurrency === 'USD') prodCostUSD += extraCost;
           else prodCostSYP += extraCost;
         }
@@ -7066,24 +7123,31 @@ export class LocalDatabase {
     const rate = (customRate && customRate > 0) ? customRate : (settings.exchangeRate || 15000);
     const filterDate = asOfDate ? asOfDate + 'T23:59:59.999Z' : null;
 
+    const safeNum = (v: unknown): number => {
+      const n = Number(v);
+      return Number.isFinite(n) ? n : 0;
+    };
     const isBeforeDate = (dateStr?: string) => {
       if (!filterDate || !dateStr) return true;
-      return new Date(dateStr).getTime() <= new Date(filterDate).getTime();
+      const ts = new Date(dateStr).getTime();
+      if (!Number.isFinite(ts)) return true;
+      return ts <= new Date(filterDate).getTime();
     };
 
     // A. BUSINESS ASSETS
     // 1. SYP Cash & 2. USD Cash (PART 7)
-    let cashSYP = settings.initialCashSYP || 0;
-    let cashUSD = settings.initialCashUSD || 0;
+    let cashSYP = safeNum(settings.initialCashSYP);
+    let cashUSD = safeNum(settings.initialCashUSD);
     const fullLedger = this.getCashBoxUnifiedLedger();
     for (const item of fullLedger) {
       if (!isBeforeDate(item.date)) continue;
+      const amt = safeNum(item.amount);
       if (item.type === 'in') {
-        if (item.currency === 'USD') cashUSD += item.amount;
-        else cashSYP += item.amount;
+        if (item.currency === 'USD') cashUSD += amt;
+        else cashSYP += amt;
       } else {
-        if (item.currency === 'USD') cashUSD -= item.amount;
-        else cashSYP -= item.amount;
+        if (item.currency === 'USD') cashUSD -= amt;
+        else cashSYP -= amt;
       }
     }
     const cashInUSD = cashUSD + (rate > 0 ? cashSYP / rate : 0);
@@ -7098,53 +7162,56 @@ export class LocalDatabase {
     let legacyCustomerCreditUSD = 0;
     for (const cust of customers) {
       let syp = cust.initialDebtSYP !== undefined
-        ? cust.initialDebtSYP
-        : (cust.currency === 'USD' ? 0 : (cust.initialDebt || 0));
+        ? safeNum(cust.initialDebtSYP)
+        : (cust.currency === 'USD' ? 0 : safeNum(cust.initialDebt));
       let usd = cust.initialDebtUSD !== undefined
-        ? cust.initialDebtUSD
-        : (cust.currency === 'USD' ? (cust.initialDebt || 0) : (cust.initialDebtUSD || 0));
+        ? safeNum(cust.initialDebtUSD)
+        : (cust.currency === 'USD' ? safeNum(cust.initialDebt) : safeNum(cust.initialDebtUSD));
 
       const custInvoices = allInvoicesForBal.filter((inv) => inv.customerId === cust.id && isBeforeDate(inv.date));
       for (const inv of custInvoices) {
-        if (inv.isFixedUSD && inv.fixedUSDAmount) {
-          const paidUSD = inv.paidAmount > 0 ? (inv.paidAmount / (inv.fixedExchangeRate || inv.exchangeRate || rate)) : 0;
-          usd += Math.max(0, inv.fixedUSDAmount - paidUSD);
+        if (inv.isFixedUSD && safeNum(inv.fixedUSDAmount) > 0) {
+          const paidAmt = safeNum(inv.paidAmount);
+          const fx = safeNum(inv.fixedExchangeRate) || safeNum(inv.exchangeRate) || rate;
+          const paidUSD = paidAmt > 0 && fx > 0 ? (paidAmt / fx) : 0;
+          usd += Math.max(0, safeNum(inv.fixedUSDAmount) - paidUSD);
         } else if (inv.currency === 'USD') {
-          usd += Math.max(0, (inv.finalTotal || 0) - (inv.paidAmount || 0));
+          usd += Math.max(0, safeNum(inv.finalTotal) - safeNum(inv.paidAmount));
         } else {
-          syp += Math.max(0, (inv.finalTotal || 0) - (inv.paidAmount || 0));
+          syp += Math.max(0, safeNum(inv.finalTotal) - safeNum(inv.paidAmount));
         }
       }
 
       const custPayments = allCustomerPayments.filter((p) => p.customerId === cust.id && isBeforeDate(p.date));
       for (const p of custPayments) {
+        const pAmount = safeNum(p.amount);
         if (p.allocation) {
-          syp -= (p.allocation.sypDebtCovered || 0);
-          usd -= (p.allocation.usdDebtCovered || 0);
+          syp -= safeNum(p.allocation.sypDebtCovered);
+          usd -= safeNum(p.allocation.usdDebtCovered);
         } else if (p.allocationUSD !== undefined || p.allocationSYP !== undefined) {
-          if (p.allocationUSD) usd -= p.allocationUSD;
-          if (p.allocationSYP) syp -= p.allocationSYP;
+          if (p.allocationUSD) usd -= safeNum(p.allocationUSD);
+          if (p.allocationSYP) syp -= safeNum(p.allocationSYP);
         } else {
-          const pRate = p.exchangeRate || rate;
+          const pRate = safeNum(p.exchangeRate) || rate;
           if (p.currency === 'USD') {
             if (p.targetDebtCurrency === 'SYP') {
-              syp -= (p.amount * pRate);
-            } else if (usd >= p.amount || syp <= 0) {
-              usd -= p.amount;
+              syp -= (pAmount * pRate);
+            } else if (usd >= pAmount || syp <= 0) {
+              usd -= pAmount;
             } else {
               const usdCover = Math.max(0, usd);
-              const remainingUSD = p.amount - usdCover;
+              const remainingUSD = pAmount - usdCover;
               usd -= usdCover;
               syp -= (remainingUSD * pRate);
             }
           } else {
             if (p.targetDebtCurrency === 'USD') {
-              usd -= (pRate > 0 ? p.amount / pRate : 0);
-            } else if (syp >= p.amount || usd <= 0) {
-              syp -= p.amount;
+              usd -= (pRate > 0 ? pAmount / pRate : 0);
+            } else if (syp >= pAmount || usd <= 0) {
+              syp -= pAmount;
             } else {
               const sypCover = Math.max(0, syp);
-              const remainingSYP = p.amount - sypCover;
+              const remainingSYP = pAmount - sypCover;
               syp -= sypCover;
               usd -= (pRate > 0 ? remainingSYP / pRate : 0);
             }
@@ -7387,8 +7454,9 @@ export class LocalDatabase {
     let accruedExpensesUSD = 0;
     for (const exp of allExpensesForBal) {
       if (exp.paymentStatus === 'accrued' && !exp.paidDate) {
-        if (exp.currency === 'USD') accruedExpensesUSD += exp.amount;
-        else accruedExpensesSYP += exp.amount;
+        const amt = safeNum(exp.amount);
+        if (exp.currency === 'USD') accruedExpensesUSD += amt;
+        else accruedExpensesSYP += amt;
       }
     }
     const accruedExpensesInUSD = accruedExpensesUSD + (rate > 0 ? accruedExpensesSYP / rate : 0);
@@ -7407,14 +7475,15 @@ export class LocalDatabase {
 
     // C. EQUITY MOVEMENTS (Original vs Additional Capital)
     const capSummary = this.getPartnerCapitalSummary(asOfDate);
-    let initialCapitalUSD = capSummary.originalDepositedUSD || 0;
-    const additionalCapitalUSD = capSummary.additionalDepositedUSD || 0;
-    if (capSummary.transactionsCount === 0 && (settings.partnerCapitalUSD || 0) > 0) {
-      initialCapitalUSD = settings.partnerCapitalUSD || 0;
-    } else if ((settings.partnerCapitalUSD || 0) > initialCapitalUSD + additionalCapitalUSD) {
-      initialCapitalUSD += (settings.partnerCapitalUSD || 0) - (initialCapitalUSD + additionalCapitalUSD);
+    let initialCapitalUSD = safeNum(capSummary.originalDepositedUSD);
+    const additionalCapitalUSD = safeNum(capSummary.additionalDepositedUSD);
+    const settingsCapUSD = safeNum(settings.partnerCapitalUSD);
+    if (capSummary.transactionsCount === 0 && settingsCapUSD > 0) {
+      initialCapitalUSD = settingsCapUSD;
+    } else if (settingsCapUSD > initialCapitalUSD + additionalCapitalUSD) {
+      initialCapitalUSD += settingsCapUSD - (initialCapitalUSD + additionalCapitalUSD);
     }
-    const capitalRepaymentsUSD = capSummary.totalRefundedUSD || 0;
+    const capitalRepaymentsUSD = safeNum(capSummary.totalRefundedUSD);
     const netInvestedCapitalUSD = initialCapitalUSD + additionalCapitalUSD - capitalRepaymentsUSD;
 
     let abdallahCashWithdrawalsSYP = 0;
@@ -7430,25 +7499,26 @@ export class LocalDatabase {
 
     const cashTxs = this.getCashTransactions().filter((ctx) => isBeforeDate(ctx.date || ctx.createdAt));
     for (const ctx of cashTxs) {
+      const amt = safeNum(ctx.amount);
       if (ctx.category === 'partner_withdrawal') {
         if (ctx.isOpeningNonCash) {
-          if (ctx.currency === 'USD') partnerOpeningWithdrawalsUSD += ctx.amount;
-          else partnerOpeningWithdrawalsSYP += ctx.amount;
+          if (ctx.currency === 'USD') partnerOpeningWithdrawalsUSD += amt;
+          else partnerOpeningWithdrawalsSYP += amt;
         } else {
-          if (ctx.currency === 'USD') partnerCashWithdrawalsUSD += ctx.amount;
-          else partnerCashWithdrawalsSYP += ctx.amount;
+          if (ctx.currency === 'USD') partnerCashWithdrawalsUSD += amt;
+          else partnerCashWithdrawalsSYP += amt;
         }
       } else if (ctx.category === 'abdallah_withdrawal') {
         if (ctx.isOpeningNonCash) {
-          if (ctx.currency === 'USD') abdallahOpeningWithdrawalsUSD += ctx.amount;
-          else abdallahOpeningWithdrawalsSYP += ctx.amount;
+          if (ctx.currency === 'USD') abdallahOpeningWithdrawalsUSD += amt;
+          else abdallahOpeningWithdrawalsSYP += amt;
         } else {
-          if (ctx.currency === 'USD') abdallahCashWithdrawalsUSD += ctx.amount;
-          else abdallahCashWithdrawalsSYP += ctx.amount;
+          if (ctx.currency === 'USD') abdallahCashWithdrawalsUSD += amt;
+          else abdallahCashWithdrawalsSYP += amt;
         }
       } else if (ctx.category === 'special_expense') {
-        if (ctx.currency === 'USD') specialExpensesUSD += ctx.amount;
-        else specialExpensesSYP += ctx.amount;
+        if (ctx.currency === 'USD') specialExpensesUSD += amt;
+        else specialExpensesSYP += amt;
       }
     }
 
@@ -7459,12 +7529,13 @@ export class LocalDatabase {
 
     const goodsW = this.getGoodsWithdrawals().filter((w) => isBeforeDate(w.date || w.createdAt));
     for (const w of goodsW) {
+      const wc = safeNum(w.totalCost);
       if (w.person === 'partner') {
-        if (w.currency === 'USD') partnerGoodsWithdrawalsUSD += w.totalCost;
-        else partnerGoodsWithdrawalsSYP += w.totalCost;
+        if (w.currency === 'USD') partnerGoodsWithdrawalsUSD += wc;
+        else partnerGoodsWithdrawalsSYP += wc;
       } else {
-        if (w.currency === 'USD') abdallahGoodsWithdrawalsUSD += w.totalCost;
-        else abdallahGoodsWithdrawalsSYP += w.totalCost;
+        if (w.currency === 'USD') abdallahGoodsWithdrawalsUSD += wc;
+        else abdallahGoodsWithdrawalsSYP += wc;
       }
     }
 
@@ -7490,29 +7561,31 @@ export class LocalDatabase {
     const filteredInvoices = this.getInvoices().filter((inv) => isBeforeDate(inv.date));
     for (const inv of filteredInvoices) {
       const invRate =
-        inv.isFixedUSD && inv.fixedExchangeRate && inv.fixedExchangeRate > 0
-          ? inv.fixedExchangeRate
-          : inv.exchangeRate || rate;
+        inv.isFixedUSD && safeNum(inv.fixedExchangeRate) > 0
+          ? safeNum(inv.fixedExchangeRate)
+          : safeNum(inv.exchangeRate) || rate;
       const saleUSD =
         inv.isFixedUSD && inv.fixedUSDAmount !== undefined
-          ? inv.fixedUSDAmount
+          ? safeNum(inv.fixedUSDAmount)
           : inv.currency === 'USD'
-          ? inv.finalTotal
+          ? safeNum(inv.finalTotal)
           : invRate > 0
-          ? inv.finalTotal / invRate
+          ? safeNum(inv.finalTotal) / invRate
           : 0;
       totalSalesRevenueUSD += saleUSD;
 
       let invCostUSD = 0;
-      for (const item of inv.items) {
+      const invItems = Array.isArray(inv.items) ? inv.items : [];
+      for (const item of invItems) {
+        if (!item) continue;
         if (item.totalCostAtSale !== undefined) {
           // totalCostAtSale is always stored in the invoice's own currency (inv.currency)
-          if (inv.currency === 'USD') invCostUSD += item.totalCostAtSale;
-          else invCostUSD += (invRate > 0 ? item.totalCostAtSale / invRate : 0);
+          if (inv.currency === 'USD') invCostUSD += safeNum(item.totalCostAtSale);
+          else invCostUSD += (invRate > 0 ? safeNum(item.totalCostAtSale) / invRate : 0);
         } else {
           const prod = products.find((p) => p.id === item.productId);
-          const ppc = prod?.piecesPerCarton || 1;
-          const lineCost = (item.totalPieces / ppc) * (prod?.purchaseCost || 0);
+          const ppc = safeNum(prod?.piecesPerCarton) || 1;
+          const lineCost = (safeNum(item.totalPieces) / ppc) * safeNum(prod?.purchaseCost);
           if (prod?.costCurrency === 'USD') invCostUSD += lineCost;
           else invCostUSD += (invRate > 0 ? lineCost / invRate : 0);
         }
@@ -7523,8 +7596,9 @@ export class LocalDatabase {
     let totalOperatingExpensesSYP = 0;
     let totalOperatingExpensesUSD = 0;
     for (const exp of allExpensesForBal) {
-      if (exp.currency === 'USD') totalOperatingExpensesUSD += exp.amount;
-      else totalOperatingExpensesSYP += exp.amount;
+      const expAmt = safeNum(exp.amount);
+      if (exp.currency === 'USD') totalOperatingExpensesUSD += expAmt;
+      else totalOperatingExpensesSYP += expAmt;
     }
     const totalOperatingExpensesInUSD = totalOperatingExpensesUSD + (rate > 0 ? totalOperatingExpensesSYP / rate : 0);
     const specialExpensesInUSD = specialExpensesUSD + (rate > 0 ? specialExpensesSYP / rate : 0);
@@ -8183,9 +8257,12 @@ export class LocalDatabase {
     asOfDate?: string
   ): TrueFinancialValuationReport {
     const settings = this.getSettings();
-    const rate = customRate && customRate > 0 ? customRate : (settings.exchangeRate || 15000);
-    const capReconciliation = this.getCapitalReconciliation(asOfDate, rate);
-    const historicalInventory = this.getHistoricalInventoryValuation(asOfDate, rate);
+    const rate =
+      customRate !== undefined
+        ? (Number.isFinite(customRate) ? customRate : 0)
+        : (Number.isFinite(settings.exchangeRate) ? settings.exchangeRate : 0);
+    const capReconciliation = this.getCapitalReconciliation(asOfDate, rate > 0 ? rate : 15000);
+    const historicalInventory = this.getHistoricalInventoryValuation(asOfDate, rate > 0 ? rate : 15000);
 
     return computeTrueProjectValuation(
       {
@@ -8603,7 +8680,16 @@ export class LocalDatabase {
       }
 
       this.atomic(() => {
-        if (data.settings) this.saveSettings(data.settings);
+        if (data.settings && typeof data.settings === 'object') {
+          this.saveSettings({
+            ...DEFAULT_SETTINGS,
+            ...data.settings,
+            exchangeRate:
+              Number.isFinite(Number(data.settings.exchangeRate)) && Number(data.settings.exchangeRate) > 0
+                ? Number(data.settings.exchangeRate)
+                : DEFAULT_SETTINGS.exchangeRate,
+          });
+        }
         if (Array.isArray(data.products)) this.saveProducts(data.products);
         if (Array.isArray(data.customers)) this.saveCustomers(data.customers);
         if (Array.isArray(data.invoices)) this.saveInvoices(data.invoices);

@@ -1313,6 +1313,7 @@ export interface TrueFinancialValuationReport {
   missingFields: string[];
   missingFieldLabelsAr: string[];
   completenessMessage: string;
+  dataWarningsAr?: string[];
 
   // 1. النتيجة الرئيسية (Main Result)
   mainResult: {

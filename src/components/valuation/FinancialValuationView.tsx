@@ -35,28 +35,80 @@ interface FinancialValuationViewProps {
 }
 
 const fmtUSD = (val: number): string => {
-  const abs = Math.abs(val).toLocaleString('en-US', {
+  const safe = Number.isFinite(val) ? val : 0;
+  const abs = Math.abs(safe).toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
-  return val < 0 ? `-$${abs}` : `$${abs}`;
+  return safe < 0 ? `-$${abs}` : `$${abs}`;
 };
 
 const fmtSYP = (val: number): string => {
-  const rounded = Math.round(val);
+  const safe = Number.isFinite(val) ? val : 0;
+  const rounded = Math.round(safe);
   const abs = Math.abs(rounded).toLocaleString('en-US');
   return `${rounded < 0 ? '-' : ''}${abs} ل.س`;
 };
 
-export const FinancialValuationView: React.FC<FinancialValuationViewProps> = ({
+interface ValuationErrorBoundaryState {
+  hasError: boolean;
+  errorMessage: string;
+}
+
+class ValuationErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  ValuationErrorBoundaryState
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, errorMessage: '' };
+  }
+
+  static getDerivedStateFromError(error: unknown): ValuationErrorBoundaryState {
+    return {
+      hasError: true,
+      errorMessage: error instanceof Error ? error.message : 'خطأ غير متوقع في عرض التقييم المالي',
+    };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="p-5 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 text-rose-900 dark:text-rose-200 space-y-3 font-display">
+          <div className="flex items-center gap-2 font-black text-base">
+            <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
+            <span>تعذر عرض التقييم المالي</span>
+          </div>
+          <p className="text-xs leading-relaxed font-semibold">
+            حدث خلل أثناء قراءة بعض السجلات أو احتساب التقييم المالي: {this.state.errorMessage}
+          </p>
+          <button
+            type="button"
+            onClick={() => this.setState({ hasError: false, errorMessage: '' })}
+            className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold cursor-pointer"
+          >
+            إعادة المحاولة
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+const FinancialValuationViewContent: React.FC<FinancialValuationViewProps> = ({
   settings,
   onRefreshData,
   onNavigate,
 }) => {
-  const defaultRate = settings.exchangeRate > 0 ? settings.exchangeRate : 15000;
+  const defaultRate =
+    Number.isFinite(Number(settings.exchangeRate)) && Number(settings.exchangeRate) > 0
+      ? Number(settings.exchangeRate)
+      : 15000;
   const [valuationRate, setValuationRate] = useState<number>(defaultRate);
   const [asOfDate, setAsOfDate] = useState<string>('');
   const [refreshTick, setRefreshTick] = useState<number>(0);
+  const [dbRevision, setDbRevision] = useState<number>(() => LocalDatabase.getDataRevision());
   const [activeDrillKey, setActiveDrillKey] = useState<string | null>(null);
   const [showStockComparisonTable, setShowStockComparisonTable] = useState<boolean>(false);
   const [showFxDetails, setShowFxDetails] = useState<boolean>(false);
@@ -71,16 +123,23 @@ export const FinancialValuationView: React.FC<FinancialValuationViewProps> = ({
     setValuationRate(defaultRate);
   }, [defaultRate]);
 
+  useEffect(() => {
+    return LocalDatabase.subscribe(() => {
+      setDbRevision(LocalDatabase.getDataRevision());
+    });
+  }, []);
+
   const toggleSection = (key: 'assets' | 'liabilities' | 'capital' | 'profit') => {
     setExpandedSections((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
   const report: TrueFinancialValuationReport = useMemo(() => {
-    return LocalDatabase.getTrueProjectValuation(
-      valuationRate > 0 ? valuationRate : defaultRate,
-      asOfDate || undefined
-    );
-  }, [valuationRate, defaultRate, asOfDate, refreshTick, settings]);
+    const effectiveRate =
+      Number.isFinite(Number(valuationRate)) && Number(valuationRate) > 0
+        ? Number(valuationRate)
+        : defaultRate;
+    return LocalDatabase.getTrueProjectValuation(effectiveRate, asOfDate || undefined);
+  }, [valuationRate, defaultRate, asOfDate, refreshTick, settings, dbRevision]);
 
   const activeDrillGroup: ValuationDrilldownGroup | null = activeDrillKey
     ? report.drilldowns[activeDrillKey] || null
@@ -177,6 +236,21 @@ export const FinancialValuationView: React.FC<FinancialValuationViewProps> = ({
             <span>تنبيه: البيانات غير مكتملة لحساب تقييم نهائي</span>
           </div>
           <p className="text-xs font-semibold leading-relaxed">{report.completenessMessage}</p>
+        </div>
+      )}
+
+      {/* Non-blocking Data Integrity Notices */}
+      {report.dataWarningsAr && report.dataWarningsAr.length > 0 && (
+        <div className="p-3.5 rounded-2xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 text-amber-900 dark:text-amber-200 space-y-1.5">
+          <div className="flex items-center gap-2 font-black text-xs">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>ملاحظات دقة البيانات المحاسبية:</span>
+          </div>
+          <ul className="list-disc pr-5 space-y-1 text-[11px] font-semibold leading-relaxed">
+            {report.dataWarningsAr.map((warning, idx) => (
+              <li key={idx}>{warning}</li>
+            ))}
+          </ul>
         </div>
       )}
 
@@ -293,10 +367,288 @@ export const FinancialValuationView: React.FC<FinancialValuationViewProps> = ({
           )}
           {' = '}
           <span className="font-mono font-black text-white" dir="ltr">
+            {report.mainResult.cumulativeProfitLossUSD > 0 ? '+' : ''}
             {fmtUSD(report.mainResult.cumulativeProfitLossUSD)}
           </span>
         </div>
       </div>
+
+      {/* ===================================================================== */}
+      {/* تفاصيل الحساب الكاملة (تظهر مباشرة أسفل النتيجة الرئيسية)           */}
+      {/* ===================================================================== */}
+      <section className="bg-white dark:bg-[#153243]/60 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+          <div>
+            <h3 className="text-base font-black text-slate-900 dark:text-white">
+              تفاصيل الحساب والمركز المالي الشامل
+            </h3>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              اضغط على أي بند لعرض سجل حركاته — الأرقام محسوبة لحظياً من الصندوق والمخزون والديون دون تكرار
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          {/* Assets Summary */}
+          <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-900/40 bg-emerald-50/30 dark:bg-emerald-950/15 p-3 space-y-1.5">
+            <div className="text-xs font-black text-emerald-800 dark:text-emerald-300 pb-1 border-b border-emerald-200/60 dark:border-emerald-900/30">
+              أولاً: الموجودات (ما للمشروع)
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveDrillKey('cash')}
+              className="w-full py-1.5 px-1.5 rounded-lg flex items-center justify-between gap-2 text-xs hover:bg-white/70 dark:hover:bg-slate-800/40 transition cursor-pointer text-right"
+            >
+              <div>
+                <span className="font-bold text-slate-800 dark:text-slate-100">النقدية في الصندوق</span>
+                <div className="text-[10px] text-slate-500 font-mono" dir="ltr">
+                  {fmtUSD(report.assets.cashUSD)} | {fmtSYP(report.assets.cashSYP)}
+                </div>
+              </div>
+              <span className="font-mono font-black text-slate-900 dark:text-white" dir="ltr">
+                {fmtUSD(report.assets.cashTotalInUSD)}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveDrillKey('inventory')}
+              className="w-full py-1.5 px-1.5 rounded-lg flex items-center justify-between gap-2 text-xs hover:bg-white/70 dark:hover:bg-slate-800/40 transition cursor-pointer text-right"
+            >
+              <div>
+                <span className="font-bold text-slate-800 dark:text-slate-100">قيمة المخزون بالتكلفة</span>
+                <div className="text-[10px] text-slate-500 font-mono" dir="ltr">
+                  {fmtUSD(report.assets.inventoryCostUSD)} | {fmtSYP(report.assets.inventoryCostSYP)}
+                </div>
+              </div>
+              <span className="font-mono font-black text-slate-900 dark:text-white" dir="ltr">
+                {fmtUSD(report.assets.inventoryTotalCostInUSD)}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveDrillKey('customer_receivables')}
+              className="w-full py-1.5 px-1.5 rounded-lg flex items-center justify-between gap-2 text-xs hover:bg-white/70 dark:hover:bg-slate-800/40 transition cursor-pointer text-right"
+            >
+              <div>
+                <span className="font-bold text-slate-800 dark:text-slate-100">ديون العملاء</span>
+                <div className="text-[10px] text-slate-500 font-mono" dir="ltr">
+                  {fmtUSD(report.assets.customerReceivablesUSD)} | {fmtSYP(report.assets.customerReceivablesSYP)}
+                </div>
+              </div>
+              <span className="font-mono font-black text-slate-900 dark:text-white" dir="ltr">
+                {fmtUSD(report.assets.customerReceivablesInUSD)}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveDrillKey('other_receivables')}
+              className="w-full py-1.5 px-1.5 rounded-lg flex items-center justify-between gap-2 text-xs hover:bg-white/70 dark:hover:bg-slate-800/40 transition cursor-pointer text-right"
+            >
+              <div>
+                <span className="font-bold text-slate-800 dark:text-slate-100">الديون الأخرى المستحقة للمشروع</span>
+                <div className="text-[10px] text-slate-500 font-mono" dir="ltr">
+                  {fmtUSD(report.assets.otherAndPersonalReceivablesUSD)} | {fmtSYP(report.assets.otherAndPersonalReceivablesSYP)}
+                </div>
+              </div>
+              <span className="font-mono font-black text-slate-900 dark:text-white" dir="ltr">
+                {fmtUSD(report.assets.otherAndPersonalReceivablesInUSD)}
+              </span>
+            </button>
+
+            {report.assets.supplierAdvancesInUSD > 0.009 && (
+              <button
+                type="button"
+                onClick={() => setActiveDrillKey('supplier_advances')}
+                className="w-full py-1.5 px-1.5 rounded-lg flex items-center justify-between gap-2 text-xs hover:bg-white/70 dark:hover:bg-slate-800/40 transition cursor-pointer text-right"
+              >
+                <span className="font-bold text-slate-800 dark:text-slate-100">سلف وأرصدة لنا عند الموردين</span>
+                <span className="font-mono font-black text-slate-900 dark:text-white" dir="ltr">
+                  {fmtUSD(report.assets.supplierAdvancesInUSD)}
+                </span>
+              </button>
+            )}
+
+            {(report.assets.equipmentAndFixedAssetsUSD ?? 0) > 0.009 && (
+              <button
+                type="button"
+                onClick={() => setActiveDrillKey('equipment_assets')}
+                className="w-full py-1.5 px-1.5 rounded-lg flex items-center justify-between gap-2 text-xs hover:bg-white/70 dark:hover:bg-slate-800/40 transition cursor-pointer text-right"
+              >
+                <span className="font-bold text-slate-800 dark:text-slate-100">تجهيزات وأصول مملوكة للمشروع</span>
+                <span className="font-mono font-black text-slate-900 dark:text-white" dir="ltr">
+                  {fmtUSD(report.assets.equipmentAndFixedAssetsUSD ?? 0)}
+                </span>
+              </button>
+            )}
+
+            <div className="pt-2 mt-1 border-t border-emerald-200/80 dark:border-emerald-900/40 flex items-center justify-between text-xs font-black text-emerald-700 dark:text-emerald-300">
+              <span>إجمالي الموجودات</span>
+              <span className="font-mono text-sm" dir="ltr">
+                {fmtUSD(report.assets.totalAssetsUSD)}
+              </span>
+            </div>
+          </div>
+
+          {/* Liabilities & Equity Reconciliation Summary */}
+          <div className="rounded-xl border border-rose-200/80 dark:border-rose-900/40 bg-rose-50/25 dark:bg-rose-950/10 p-3 space-y-1.5 flex flex-col justify-between">
+            <div className="space-y-1.5">
+              <div className="text-xs font-black text-rose-800 dark:text-rose-300 pb-1 border-b border-rose-200/60 dark:border-rose-900/30">
+                ثانياً: الالتزامات (ما على المشروع)
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveDrillKey('supplier_debts')}
+                className="w-full py-1.5 px-1.5 rounded-lg flex items-center justify-between gap-2 text-xs hover:bg-white/70 dark:hover:bg-slate-800/40 transition cursor-pointer text-right"
+              >
+                <div>
+                  <span className="font-bold text-slate-800 dark:text-slate-100">ديون الموردين</span>
+                  <div className="text-[10px] text-slate-500 font-mono" dir="ltr">
+                    {fmtUSD(report.liabilities.supplierDebtUSD)} | {fmtSYP(report.liabilities.supplierDebtSYP)}
+                  </div>
+                </div>
+                <span className="font-mono font-black text-rose-600 dark:text-rose-400" dir="ltr">
+                  {fmtUSD(report.liabilities.supplierDebtInUSD)}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveDrillKey('other_payables')}
+                className="w-full py-1.5 px-1.5 rounded-lg flex items-center justify-between gap-2 text-xs hover:bg-white/70 dark:hover:bg-slate-800/40 transition cursor-pointer text-right"
+              >
+                <div>
+                  <span className="font-bold text-slate-800 dark:text-slate-100">الديون والالتزامات الأخرى على المشروع</span>
+                  <div className="text-[10px] text-slate-500 font-mono" dir="ltr">
+                    {fmtUSD(report.liabilities.otherAndPersonalPayablesUSD)} | {fmtSYP(report.liabilities.otherAndPersonalPayablesSYP)}
+                  </div>
+                </div>
+                <span className="font-mono font-black text-rose-600 dark:text-rose-400" dir="ltr">
+                  {fmtUSD(report.liabilities.otherAndPersonalPayablesInUSD)}
+                </span>
+              </button>
+
+              {report.liabilities.accruedExpensesInUSD > 0.009 && (
+                <button
+                  type="button"
+                  onClick={() => setActiveDrillKey('accrued_expenses')}
+                  className="w-full py-1.5 px-1.5 rounded-lg flex items-center justify-between gap-2 text-xs hover:bg-white/70 dark:hover:bg-slate-800/40 transition cursor-pointer text-right"
+                >
+                  <span className="font-bold text-slate-800 dark:text-slate-100">مصاريف مستحقة غير مدفوعة</span>
+                  <span className="font-mono font-black text-rose-600 dark:text-rose-400" dir="ltr">
+                    {fmtUSD(report.liabilities.accruedExpensesInUSD)}
+                  </span>
+                </button>
+              )}
+
+              {report.liabilities.customerCreditsInUSD > 0.009 && (
+                <button
+                  type="button"
+                  onClick={() => setActiveDrillKey('customer_credits')}
+                  className="w-full py-1.5 px-1.5 rounded-lg flex items-center justify-between gap-2 text-xs hover:bg-white/70 dark:hover:bg-slate-800/40 transition cursor-pointer text-right"
+                >
+                  <span className="font-bold text-slate-800 dark:text-slate-100">أرصدة دائنة للزبائن (سلف مقدمة)</span>
+                  <span className="font-mono font-black text-rose-600 dark:text-rose-400" dir="ltr">
+                    {fmtUSD(report.liabilities.customerCreditsInUSD)}
+                  </span>
+                </button>
+              )}
+            </div>
+
+            <div className="pt-2 mt-1 border-t border-rose-200/80 dark:border-rose-900/40 flex items-center justify-between text-xs font-black text-rose-700 dark:text-rose-300">
+              <span>إجمالي الالتزامات</span>
+              <span className="font-mono text-sm" dir="ltr">
+                {fmtUSD(report.liabilities.totalLiabilitiesUSD)}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Final Equity & Profit Equation Summary Grid */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+            <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">صافي قيمة المشروع</div>
+            <div className="text-sm font-black font-mono text-slate-900 dark:text-white mt-0.5" dir="ltr">
+              {fmtUSD(report.mainResult.netProjectWorthUSD)}
+            </div>
+            <div className="text-[10px] text-slate-500 font-mono" dir="ltr">
+              {fmtSYP(report.mainResult.netProjectWorthSYP)}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setActiveDrillKey('capital')}
+            className="p-3 rounded-xl bg-blue-50/70 dark:bg-blue-950/25 border border-blue-200/80 dark:border-blue-900/40 text-right cursor-pointer hover:shadow-xs transition"
+          >
+            <div className="text-[11px] font-bold text-blue-800 dark:text-blue-300">رأس المال</div>
+            <div className="text-sm font-black font-mono text-blue-700 dark:text-blue-200 mt-0.5" dir="ltr">
+              {fmtUSD(report.capitalAndWithdrawals.netPaidCapitalUSD)}
+            </div>
+            {report.mainResult.uncapitalizedOpeningEquityUSD !== 0 && (
+              <div className="text-[10px] text-amber-700 dark:text-amber-300 font-semibold">
+                + افتتاحي غير مرسمل: <span dir="ltr">{fmtUSD(report.mainResult.uncapitalizedOpeningEquityUSD)}</span>
+              </div>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveDrillKey('withdrawals')}
+            className="p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/80 dark:border-amber-900/40 text-right cursor-pointer hover:shadow-xs transition"
+          >
+            <div className="text-[11px] font-bold text-amber-800 dark:text-amber-300">مجموع السحوبات</div>
+            <div className="text-sm font-black font-mono text-amber-700 dark:text-amber-200 mt-0.5" dir="ltr">
+              {fmtUSD(report.capitalAndWithdrawals.totalWithdrawalsUSD)}
+            </div>
+            <div className="text-[10px] text-slate-500 dark:text-slate-400">نقدي + بضاعة بالتكلفة</div>
+          </button>
+
+          <div
+            className={`p-3 rounded-xl border ${
+              isProfitable
+                ? 'bg-emerald-50/80 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900/50'
+                : isLoss
+                ? 'bg-rose-50/80 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900/50'
+                : 'bg-amber-50/80 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900/50'
+            }`}
+          >
+            <div className="text-[11px] font-bold text-slate-700 dark:text-slate-300">الربح أو الخسارة التراكمية</div>
+            <div
+              className={`text-sm font-black font-mono mt-0.5 ${
+                isProfitable
+                  ? 'text-emerald-700 dark:text-emerald-300'
+                  : isLoss
+                  ? 'text-rose-700 dark:text-rose-300'
+                  : 'text-amber-700 dark:text-amber-300'
+              }`}
+              dir="ltr"
+            >
+              {report.mainResult.cumulativeProfitLossUSD > 0 ? '+' : ''}
+              {fmtUSD(report.mainResult.cumulativeProfitLossUSD)}
+            </div>
+            <div className="text-[10px] text-slate-600 dark:text-slate-400 font-mono" dir="ltr">
+              {fmtSYP(report.mainResult.cumulativeProfitLossSYP)}
+            </div>
+          </div>
+        </div>
+
+        {/* Concise Arabic Explanation */}
+        <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-700 dark:text-slate-300 leading-relaxed space-y-1">
+          <div className="font-black text-slate-900 dark:text-white">كيف تم الوصول إلى هذه النتيجة؟</div>
+          <p>
+            1) يُحسب <strong>صافي قيمة المشروع</strong> بطرح إجمالي الالتزامات من إجمالي الموجودات (النقدية + المخزون بالتكلفة + ديون العملاء + المستحقات الأخرى).
+          </p>
+          <p>
+            2) تُضاف <strong>السحوبات</strong> (النقدية أو البضاعة بسعر التكلفة) لأنها أموال سُحبت من المشروع وليست خسارة، ثم يُطرح <strong>رأس المال</strong> فتظهر نتيجة <strong>الربح أو الخسارة التراكمية</strong>.
+          </p>
+          <p>
+            3) لا يوجد احتساب مزدوج: سداد الموردين أو قبض ديون العملاء يحرك الصندوق والذمم فقط، وتُعاد قيمة الليرة السورية للدولار بسعر الصرف الحالي دون تعديل أرصدة الديون.
+          </p>
+        </div>
+      </section>
 
       {/* ===================================================================== */}
       {/* 2. القسم الثاني: الموجودات                                           */}
@@ -965,7 +1317,7 @@ export const FinancialValuationView: React.FC<FinancialValuationViewProps> = ({
                     <div className="min-w-0">
                       <div className="text-xs font-bold text-slate-900 dark:text-slate-100">{item.title}</div>
                       <div className="text-[11px] text-slate-500 flex flex-wrap gap-2 mt-0.5">
-                        {item.date && <span>{item.date.slice(0, 10)}</span>}
+                        {item.date && <span>{String(item.date).slice(0, 10)}</span>}
                         {item.category && <span>• {item.category}</span>}
                         {item.notes && <span>• {item.notes}</span>}
                       </div>
@@ -990,3 +1342,9 @@ export const FinancialValuationView: React.FC<FinancialValuationViewProps> = ({
     </div>
   );
 };
+
+export const FinancialValuationView: React.FC<FinancialValuationViewProps> = (props) => (
+  <ValuationErrorBoundary>
+    <FinancialValuationViewContent {...props} />
+  </ValuationErrorBoundary>
+);

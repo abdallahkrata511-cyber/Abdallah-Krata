@@ -247,19 +247,32 @@ export function computeTrueProjectValuation(
   customRate?: number,
   asOfDate?: string
 ): TrueFinancialValuationReport {
+  const safeNum = (v: unknown): number => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : 0;
+  };
   const settings = deps.settings;
-  const defaultSettingsExchangeRate = settings.exchangeRate > 0 ? settings.exchangeRate : 15000;
-  const rate = customRate && customRate > 0 ? customRate : defaultSettingsExchangeRate;
+  const rawSettingsRate = safeNum(settings.exchangeRate);
+  const defaultSettingsExchangeRate = rawSettingsRate > 0 ? rawSettingsRate : 15000;
+  const rawCustomRate = customRate !== undefined ? safeNum(customRate) : undefined;
+  const rate =
+    rawCustomRate !== undefined
+      ? rawCustomRate
+      : rawSettingsRate;
   const effectiveAsOf = asOfDate || new Date().toISOString().slice(0, 10);
   const filterDate = asOfDate ? asOfDate + 'T23:59:59.999Z' : null;
   const isBeforeDate = (dateStr?: string) => {
     if (!filterDate || !dateStr) return true;
-    return new Date(dateStr).getTime() <= new Date(filterDate).getTime();
+    const ts = new Date(dateStr).getTime();
+    if (!Number.isFinite(ts)) return true;
+    return ts <= new Date(filterDate).getTime();
   };
 
   const recon = deps.capReconciliation;
-  const toUSD = (amount: number, currency: Currency, r: number = rate): number =>
-    currency === 'USD' ? amount : r > 0 ? amount / r : 0;
+  const toUSD = (amount: unknown, currency: Currency, r: number = rate): number => {
+    const amt = safeNum(amount);
+    return currency === 'USD' ? amt : r > 0 ? amt / r : 0;
+  };
 
   // --------------------------------------------------------------------------
   // Completeness Guard on live app data
@@ -268,14 +281,15 @@ export function computeTrueProjectValuation(
   const missingFieldLabelsAr: string[] = [];
   if (!Number.isFinite(rate) || rate <= 0) {
     missingFields.push('exchangeRate');
-    missingFieldLabelsAr.push('سعر صرف التقييم');
+    missingFieldLabelsAr.push('سعر صرف التقييم غير صالح أو غير محدد');
   }
   const completeness: ValuationCompletenessStatus =
     missingFields.length > 0 ? 'incomplete' : 'complete';
   const completenessMessage =
     completeness === 'complete'
       ? 'جميع عناصر الموجودات والالتزامات ورأس المال متوفرة ومحسوبة بالدقة المحاسبية.'
-      : `توجد حقول مفقودة: ${missingFieldLabelsAr.join('، ')}`;
+      : `توجد بيانات أساسية غير مكتملة: ${missingFieldLabelsAr.join('، ')}`;
+  const dataWarningsAr: string[] = [];
 
   // --------------------------------------------------------------------------
   // 1. Capital Split (Original vs Additional vs Repayments)
@@ -805,48 +819,50 @@ export function computeTrueProjectValuation(
 
   for (const inv of filteredInvoices) {
     const invRate =
-      inv.isFixedUSD && inv.fixedExchangeRate && inv.fixedExchangeRate > 0
-        ? inv.fixedExchangeRate
-        : inv.exchangeRate || defaultSettingsExchangeRate;
+      inv.isFixedUSD && safeNum(inv.fixedExchangeRate) > 0
+        ? safeNum(inv.fixedExchangeRate)
+        : safeNum(inv.exchangeRate) || defaultSettingsExchangeRate;
     const discUSD = inv.discount
       ? inv.currency === 'USD'
-        ? inv.discount
+        ? safeNum(inv.discount)
         : invRate > 0
-        ? inv.discount / invRate
+        ? safeNum(inv.discount) / invRate
         : 0
       : 0;
     const saleUSD =
       inv.isFixedUSD && inv.fixedUSDAmount !== undefined
-        ? inv.fixedUSDAmount
+        ? safeNum(inv.fixedUSDAmount)
         : inv.currency === 'USD'
-        ? inv.finalTotal
+        ? safeNum(inv.finalTotal)
         : invRate > 0
-        ? inv.finalTotal / invRate
+        ? safeNum(inv.finalTotal) / invRate
         : 0;
     const grossBeforeDiscUSD =
       inv.isFixedUSD && inv.fixedUSDAmount !== undefined
-        ? inv.fixedUSDAmount + discUSD
+        ? safeNum(inv.fixedUSDAmount) + discUSD
         : inv.currency === 'USD'
-        ? inv.subtotal || inv.finalTotal
+        ? safeNum(inv.subtotal || inv.finalTotal)
         : invRate > 0
-        ? (inv.subtotal || inv.finalTotal) / invRate
+        ? safeNum(inv.subtotal || inv.finalTotal) / invRate
         : 0;
     grossSalesRevenueUSD += grossBeforeDiscUSD;
     invoiceDiscountsUSD += discUSD;
 
     let invCostUSD = 0;
-    for (const item of inv.items) {
+    const invItems = Array.isArray(inv.items) ? inv.items : [];
+    for (const item of invItems) {
+      if (!item) continue;
       if (item.totalCostAtSale !== undefined) {
         invCostUSD +=
           inv.currency === 'USD'
-            ? item.totalCostAtSale
+            ? safeNum(item.totalCostAtSale)
             : invRate > 0
-            ? item.totalCostAtSale / invRate
+            ? safeNum(item.totalCostAtSale) / invRate
             : 0;
       } else {
         const prod = deps.products.find((p) => p.id === item.productId);
-        const ppc = prod?.piecesPerCarton || 1;
-        const lineCost = (item.totalPieces / ppc) * (prod?.purchaseCost || 0);
+        const ppc = safeNum(prod?.piecesPerCarton) || 1;
+        const lineCost = (safeNum(item.totalPieces) / ppc) * safeNum(prod?.purchaseCost);
         invCostUSD +=
           prod?.costCurrency === 'USD' ? lineCost : invRate > 0 ? lineCost / invRate : 0;
       }
@@ -855,10 +871,10 @@ export function computeTrueProjectValuation(
 
     salesDrillItems.push({
       id: inv.id,
-      title: `فاتورة ${inv.invoiceNumber} — ${inv.customerName}`,
+      title: `فاتورة ${inv.invoiceNumber || ''} — ${inv.customerName || 'عميل'}`,
       date: inv.date,
       counterparty: inv.customerName,
-      originalAmount: inv.finalTotal,
+      originalAmount: safeNum(inv.finalTotal),
       originalCurrency: inv.currency,
       equivalentUSD: round2(saleUSD - invCostUSD),
       category: `ربح الفاتورة (تكلفة: $${invCostUSD.toFixed(2)})`,
@@ -1087,6 +1103,31 @@ export function computeTrueProjectValuation(
     cumulativeProfitLossUSD - (operatingProfitUSD + totalAuditImpactUSD + explicitFxEffectUSD)
   );
 
+  // Honest Missing-Data Warnings (never fabricate missing costs or capital)
+  const zeroCostStockedProducts = activeProducts.filter(
+    (p) => safeNum(p.totalPiecesInStock) > 0 && safeNum(p.purchaseCost) <= 0
+  );
+  if (zeroCostStockedProducts.length > 0) {
+    dataWarningsAr.push(
+      `يوجد (${zeroCostStockedProducts.length}) صنف بالمخزون دون تكلفة شراء مسجلة (مقيّم بقيمة $0 دون افتراض أرقام وهمية).`
+    );
+  }
+  const hasAnyActivity =
+    deps.invoices.length > 0 ||
+    deps.purchases.length > 0 ||
+    deps.cashLedger.length > 0 ||
+    activeProducts.some((p) => safeNum(p.totalPiecesInStock) > 0);
+  if (
+    hasAnyActivity &&
+    netPaidCapitalUSD === 0 &&
+    filteredCapTxs.length === 0 &&
+    safeNum(settings.partnerCapitalUSD) === 0
+  ) {
+    dataWarningsAr.push(
+      'لم يتم تسجيل رأس مال ابتدائي أو حركات رأس مال في قسم الشركاء بعد؛ قد تظهر صافي القيمة كربح كامل حتى إدخال رأس المال الفعلي.'
+    );
+  }
+
   // Build Drilldown Dictionary
   const drilldowns: Record<string, ValuationDrilldownGroup> = {
     cash: {
@@ -1197,6 +1238,7 @@ export function computeTrueProjectValuation(
     missingFields,
     missingFieldLabelsAr,
     completenessMessage,
+    dataWarningsAr,
     mainResult: {
       status,
       statusLabelAr,
