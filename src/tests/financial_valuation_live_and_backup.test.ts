@@ -332,6 +332,160 @@ async function runLiveAndBackupValuationTests(): Promise<void> {
     );
   }
 
+  // 3. Exact User-Reported Scenario Parity Test:
+  // Assets = 9,154.72, Liabilities = 8,988.92, Net Worth = 165.80,
+  // Capital = 5,000.00, Withdrawals = 4,418.07 => Cumulative P&L MUST equal -416.13 (NOT -6,344.27)
+  console.log('\n--- 3. Exact Reported Scenario & Zero Hidden Opening Offsets ---');
+  {
+    const snapshot = LocalDatabase.evaluateFinancialValuationSnapshot({
+      cashUSD: 2154.72,
+      inventoryCostUSD: 3000,
+      customerReceivablesUSD: 2500,
+      otherReceivablesUSD: 1500, // totalAssets = 9,154.72
+      supplierDebtsUSD: 5988.92,
+      otherPayablesUSD: 3000, // totalLiabilities = 8,988.92
+      paidCapitalUSD: 5000,
+      totalWithdrawalsUSD: 4418.07,
+      exchangeRate: 15000,
+    });
+    assert(snapshot.completeness === 'complete', 'Reported snapshot is complete');
+    assertClose(snapshot.totalAssetsUSD!, 9154.72, 0.01, 'Snapshot Assets = $9,154.72');
+    assertClose(snapshot.totalLiabilitiesUSD!, 8988.92, 0.01, 'Snapshot Liabilities = $8,988.92');
+    assertClose(snapshot.netProjectWorthUSD!, 165.80, 0.01, 'Snapshot Net Worth = $165.80');
+    assertClose(
+      snapshot.cumulativeProfitLossUSD!,
+      -416.13,
+      0.01,
+      'Snapshot Cumulative P&L = 165.80 + 4418.07 - 5000.00 = -$416.13'
+    );
+
+    // Live SQLite DB reproduction of EXACT same headline totals with opening receivable + settled opening debt + pre-app opening withdrawal:
+    // Previously, openingDebtsEquityOffsetUSD + openingWithdrawalsEquityOffsetUSD secretly subtracted $5,928.14 -> -6,344.27!
+    await freshDb(2154.72, 0, 5000, 15000);
+    // Inventory worth $3,000 bought on credit from supplier ($3,000 supplier debt) + $2,988.92 supplier opening debt = $5,988.92 supplier liabilities
+    const supp = await LocalDatabase.addSupplierVerified({
+      name: 'مورد رئيسي',
+      openingBalanceUSD: 5988.92,
+      openingBalanceSYP: 0,
+      currency: 'USD',
+      initialDebt: 5988.92,
+    });
+    assert(Boolean(supp.id), 'Supplier created');
+    LocalDatabase.addProduct({
+      name: 'بضاعة بالمخزون',
+      unit: 'كرتونة',
+      piecesPerCarton: 10,
+      costCurrency: 'USD',
+      purchaseCost: 100,
+      sellingPrice: 120,
+      totalPiecesInStock: 300, // 30 cartons * $100 = $3,000
+    });
+    LocalDatabase.addCustomer({
+      name: 'عميل رصيد قديم',
+      phone: '',
+      shopName: '',
+      address: '',
+      initialDebt: 2500,
+      initialDebtUSD: 2500,
+      initialDebtSYP: 0,
+      currency: 'USD',
+    });
+    // Opening receivable still active ($1,500) -> previously subtracted from profit!
+    LocalDatabase.addOtherDebt({
+      personName: 'ذمة افتتاحية للمشروع',
+      type: 'receivable',
+      amount: 1500,
+      currency: 'USD',
+      amountUSD: 1500,
+      amountSYP: 0,
+      entryMode: 'opening_balance',
+      isOpeningBalance: true,
+      isBusiness: true,
+      source: 'opening_balance',
+      destination: 'opening_balance',
+      date: '2026-01-01',
+      status: 'active',
+    });
+    // Fully settled non-cash opening receivable ($2,000 paid via other_project_account -> $0 remaining)
+    // Previously still subtracted full original amountUSD ($2,000) forever!
+    const settledRec = LocalDatabase.addOtherDebt({
+      personName: 'ذمة مسددة غير نقدية',
+      type: 'receivable',
+      amount: 2000,
+      currency: 'USD',
+      amountUSD: 2000,
+      amountSYP: 0,
+      entryMode: 'opening_balance',
+      isOpeningBalance: true,
+      isBusiness: true,
+      source: 'opening_balance',
+      destination: 'opening_balance',
+      date: '2026-01-01',
+      status: 'active',
+    });
+    LocalDatabase.addOtherDebtDualPayment(settledRec.id, {
+      amountUSD: 2000,
+      amountSYP: 0,
+      destination: 'other_project_account',
+      date: '2026-01-05',
+    });
+    // Opening payable ($3,000)
+    LocalDatabase.addPersonalDebt({
+      personName: 'التزام على المشروع',
+      type: 'payable',
+      amount: 3000,
+      currency: 'USD',
+      amountUSD: 3000,
+      amountSYP: 0,
+      entryMode: 'opening_balance',
+      isOpeningBalance: true,
+      isBusiness: true,
+      source: 'opening_balance',
+      destination: 'opening_balance',
+      date: '2026-01-01',
+      status: 'active',
+    });
+    // Historical pre-app withdrawal marked isOpeningNonCash ($4,418.07)
+    // Previously added to totalWithdrawalsUSD AND secretly subtracted back via openingWithdrawalsEquityOffsetUSD!
+    LocalDatabase.addCashTransaction({
+      type: 'out',
+      category: 'partner_withdrawal',
+      title: 'مسحوبات سابقة قبل التطبيق',
+      amount: 4418.07,
+      currency: 'USD',
+      date: '2026-01-02',
+      person: 'الشريك',
+      isOpeningNonCash: true,
+    });
+
+    const liveReport = LocalDatabase.getTrueProjectValuation(15000);
+    const liveRecon = LocalDatabase.getCapitalReconciliation(undefined, 15000);
+    assertClose(liveReport.assets.totalAssetsUSD, 9154.72, 0.01, 'Live DB Total Assets = $9,154.72');
+    assertClose(liveReport.liabilities.totalLiabilitiesUSD, 8988.92, 0.01, 'Live DB Total Liabilities = $8,988.92');
+    assertClose(liveReport.mainResult.netProjectWorthUSD, 165.80, 0.01, 'Live DB Net Project Worth = $165.80');
+    assertClose(liveReport.capitalAndWithdrawals.netPaidCapitalUSD, 5000, 0.01, 'Live DB Capital = $5,000.00');
+    assertClose(liveReport.capitalAndWithdrawals.totalWithdrawalsUSD, 4418.07, 0.01, 'Live DB Withdrawals = $4,418.07');
+    assertClose(
+      liveReport.mainResult.uncapitalizedOpeningEquityUSD,
+      0,
+      0.01,
+      'Zero hidden uncapitalized opening offset'
+    );
+    assertClose(
+      liveReport.mainResult.cumulativeProfitLossUSD,
+      -416.13,
+      0.01,
+      'Live DB Cumulative P&L strictly matches displayed equation: 165.80 + 4418.07 - 5000 = -$416.13'
+    );
+    assertClose(
+      liveRecon.netBusinessProfitLossUSD,
+      liveReport.mainResult.cumulativeProfitLossUSD,
+      0.01,
+      'CapitalReconciliation P&L matches TrueFinancialValuation P&L 100%'
+    );
+    assert(liveRecon.isBalanced && liveRecon.settlementDifferenceUSD === 0, 'Balance sheet reconciles to 0.00');
+  }
+
   console.log('\n✅ ALL LIVE VALUATION & BACKUP RESTORE TESTS PASSED!\n');
 }
 

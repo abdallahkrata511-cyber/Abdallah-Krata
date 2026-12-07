@@ -7283,56 +7283,10 @@ export class LocalDatabase {
           ? (d.assetValueUSD || 0) + (rate > 0 ? (d.assetValueSYP || 0) / rate : 0)
           : origDebtInUSD;
         equipmentAndFixedAssetsUSD += assetValUSD;
-        // Net equity effect on acquisition = Asset (+V) - Liability (-origDebt)
-        if (d.destination !== 'business_cash') {
-          openingDebtsEquityOffsetUSD += assetValUSD - origDebtInUSD;
-        } else {
-          openingDebtsEquityOffsetUSD += assetValUSD;
-        }
       } else if (assetNature === 'expense_or_rental') {
         // Operating/rental expense on credit: 0 asset, debt remains in liabilities,
         // and expense is recognized once in operatingProfit without double counting on repayment.
         creditEquipmentAndRentalExpensesInUSD += origDebtInUSD;
-      } else {
-        const isOpeningOrNonCash =
-          Boolean(d.isOpeningBalance) ||
-          d.entryMode === 'opening_balance' ||
-          d.entryMode === 'non_cash_project' ||
-          (d.type === 'receivable' ? d.source !== 'business_cash' : d.destination !== 'business_cash');
-
-        if (isOpeningOrNonCash) {
-          const hasInitialCashTx = allCashTxsForDebts.some(
-            (c) =>
-              c.relatedEntityId === d.id &&
-              (c.category === 'other_loan_given' || c.category === 'other_loan_received')
-          );
-          if (!hasInitialCashTx) {
-            const paidViaCashTxs = allCashTxsForDebts
-              .filter(
-                (c) =>
-                  c.relatedDebtId === d.id &&
-                  (c.category === 'other_loan_repayment_in' || c.category === 'other_loan_repayment_out')
-              )
-              .reduce(
-                (acc, c) => {
-                  if (c.currency === 'USD') acc.usd += c.amount;
-                  else acc.syp += c.amount;
-                  return acc;
-                },
-                { syp: 0, usd: 0 }
-              );
-            const uncashedOriginUSD =
-              d.isOpeningBalance || d.entryMode === 'opening_balance' || d.entryMode === 'non_cash_project'
-                ? amountUSD
-                : remainingUSD + paidViaCashTxs.usd;
-            const uncashedOriginSYP =
-              d.isOpeningBalance || d.entryMode === 'opening_balance' || d.entryMode === 'non_cash_project'
-                ? amountSYP
-                : remainingSYP + paidViaCashTxs.syp;
-            const valUSD = uncashedOriginUSD + (rate > 0 ? uncashedOriginSYP / rate : 0);
-            openingDebtsEquityOffsetUSD += d.type === 'receivable' ? valUSD : -valUSD;
-          }
-        }
       }
 
       if (remainingSYP <= 0 && remainingUSD <= 0) continue;
@@ -7359,31 +7313,8 @@ export class LocalDatabase {
           ? (pd.assetValueUSD || 0) + (rate > 0 ? (pd.assetValueSYP || 0) / rate : 0)
           : origDebtInUSD;
         equipmentAndFixedAssetsUSD += assetValUSD;
-        if (pd.destination !== 'business_cash') {
-          openingDebtsEquityOffsetUSD += assetValUSD - origDebtInUSD;
-        } else {
-          openingDebtsEquityOffsetUSD += assetValUSD;
-        }
       } else if (assetNature === 'expense_or_rental') {
         creditEquipmentAndRentalExpensesInUSD += origDebtInUSD;
-      } else {
-        const isOpeningOrNonCash =
-          Boolean(pd.isOpeningBalance) ||
-          pd.entryMode === 'opening_balance' ||
-          pd.entryMode === 'non_cash_project' ||
-          (pdType === 'receivable' ? pd.source !== 'business_cash' : pd.destination !== 'business_cash');
-
-        if (isOpeningOrNonCash) {
-          const hasInitialCashTx = allCashTxsForDebts.some(
-            (c) =>
-              c.relatedEntityId === pd.id &&
-              (c.category === 'other_loan_given' || c.category === 'other_loan_received')
-          );
-          if (!hasInitialCashTx) {
-            const valUSD = amountUSD + (rate > 0 ? amountSYP / rate : 0);
-            openingDebtsEquityOffsetUSD += pdType === 'receivable' ? valUSD : -valUSD;
-          }
-        }
       }
 
       if (remainingSYP <= 0 && remainingUSD <= 0) continue;
@@ -7552,7 +7483,7 @@ export class LocalDatabase {
       partnerCashWithdrawalsInUSD + partnerGoodsWithdrawalsInUSD + partnerOpeningWithdrawalsInUSD;
 
     const totalWithdrawalsUSD = abdallahTotalWithdrawalsUSD + partnerTotalWithdrawalsUSD;
-    const openingWithdrawalsEquityOffsetUSD = abdallahOpeningWithdrawalsInUSD + partnerOpeningWithdrawalsInUSD;
+    const openingWithdrawalsEquityOffsetUSD = 0;
 
     // D. OPERATING EXPENSES & OPERATING PROFIT (PART 5 & PART 6)
     const products = this.getProducts();
@@ -7613,16 +7544,13 @@ export class LocalDatabase {
       ).toFixed(2)
     );
 
-    // PROFIT/LOSS = ENDING BUSINESS NET ASSETS - INITIAL CAPITAL - ADDITIONAL CAPITAL + CAPITAL REPAYMENTS - OPENING DEBTS EQUITY OFFSET - OPENING WITHDRAWALS OFFSET + OWNER/PARTNER WITHDRAWALS
+    // PROFIT/LOSS = ENDING BUSINESS NET ASSETS + TOTAL WITHDRAWALS - NET INVESTED CAPITAL
+    // Strictly derived from displayed balance sheet & equity figures (zero hidden offsets)
     const netBusinessProfitLossUSD = Number(
       (
-        netBusinessAssetsUSD -
-        initialCapitalUSD -
-        additionalCapitalUSD +
-        capitalRepaymentsUSD -
-        openingDebtsEquityOffsetUSD -
-        openingWithdrawalsEquityOffsetUSD +
-        totalWithdrawalsUSD
+        netBusinessAssetsUSD +
+        totalWithdrawalsUSD -
+        netInvestedCapitalUSD
       ).toFixed(2)
     );
 
@@ -7632,8 +7560,6 @@ export class LocalDatabase {
     // RECONCILIATION: Reconciles to 0.00 $
     const expectedEquityUSD =
       netInvestedCapitalUSD +
-      openingDebtsEquityOffsetUSD +
-      openingWithdrawalsEquityOffsetUSD +
       operatingProfitUSD +
       fxValuationGainLossUSD -
       totalWithdrawalsUSD;
@@ -7654,7 +7580,7 @@ export class LocalDatabase {
       totalDifference: settlementDifferenceUSD,
       isExactZero: settlementDifferenceUSD === 0,
       notes: [
-        'المعادلة المحاسبية المعتمدة: صافي الموجودات = صافي رأس المال + صافي الأرصدة الافتتاحية للديون + الأرباح التشغيلية + أثر الصرف - المسحوبات',
+        'المعادلة المحاسبية المعتمدة: الربح أو الخسارة التراكمية = صافي قيمة المشروع + مجموع السحوبات − صافي رأس المال المدفوع',
         'الديون الشخصية والالتزامات الأخرى تخص المشروع وتدخل في الأصول والالتزامات وصافي القيمة دون تعديل الصندوق إلا عند حركة نقدية فعلية (وتُستبعد الديون الخاصة خارج المشروع)',
         'المصاريف المدفوعة تنعكس في الصندوق، والمصاريف المستحقة غير المدفوعة تدخل في الالتزامات والأرباح دون المساس بالصندوق حتى سدادها',
       ],

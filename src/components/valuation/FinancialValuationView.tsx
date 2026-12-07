@@ -350,26 +350,28 @@ const FinancialValuationViewContent: React.FC<FinancialValuationViewProps> = ({
         </div>
 
         {/* Equation Strip */}
-        <div className="p-3 rounded-xl bg-black/25 border border-white/10 text-[11px] text-slate-200 leading-relaxed font-semibold">
-          المعادلة: (صافي قيمة المشروع{' '}
-          <span className="font-mono text-[#FFAA47]" dir="ltr">{fmtUSD(report.mainResult.netProjectWorthUSD)}</span>
-          {' + '}المسحوبات{' '}
-          <span className="font-mono text-emerald-300" dir="ltr">{fmtUSD(report.mainResult.totalWithdrawalsUSD)}</span>
-          ) − صافي رأس المال المدفوع{' '}
-          <span className="font-mono text-blue-300" dir="ltr">{fmtUSD(report.mainResult.netInvestedCapitalUSD)}</span>
-          {report.mainResult.uncapitalizedOpeningEquityUSD !== 0 && (
-            <>
-              {' − '}الأرصدة الافتتاحية غير المرسملة{' '}
-              <span className="font-mono text-amber-300" dir="ltr">
-                {fmtUSD(report.mainResult.uncapitalizedOpeningEquityUSD)}
-              </span>
-            </>
-          )}
-          {' = '}
-          <span className="font-mono font-black text-white" dir="ltr">
-            {report.mainResult.cumulativeProfitLossUSD > 0 ? '+' : ''}
-            {fmtUSD(report.mainResult.cumulativeProfitLossUSD)}
-          </span>
+        <div className="p-3 rounded-xl bg-black/25 border border-white/10 text-[11px] text-slate-200 leading-relaxed font-semibold space-y-1">
+          <div>
+            صافي القيمة: الموجودات{' '}
+            <span className="font-mono text-emerald-300" dir="ltr">{fmtUSD(report.mainResult.totalAssetsUSD)}</span>
+            {' − '}الالتزامات{' '}
+            <span className="font-mono text-rose-300" dir="ltr">{fmtUSD(report.mainResult.totalLiabilitiesUSD)}</span>
+            {' = '}
+            <span className="font-mono text-[#FFAA47]" dir="ltr">{fmtUSD(report.mainResult.netProjectWorthUSD)}</span>
+          </div>
+          <div>
+            الربح/الخسارة التراكمية: (صافي القيمة{' '}
+            <span className="font-mono text-[#FFAA47]" dir="ltr">{fmtUSD(report.mainResult.netProjectWorthUSD)}</span>
+            {' + '}مجموع السحوبات{' '}
+            <span className="font-mono text-emerald-300" dir="ltr">{fmtUSD(report.mainResult.totalWithdrawalsUSD)}</span>
+            ) − رأس المال{' '}
+            <span className="font-mono text-blue-300" dir="ltr">{fmtUSD(report.mainResult.netInvestedCapitalUSD)}</span>
+            {' = '}
+            <span className="font-mono font-black text-white" dir="ltr">
+              {report.mainResult.cumulativeProfitLossUSD > 0 ? '+' : ''}
+              {fmtUSD(report.mainResult.cumulativeProfitLossUSD)}
+            </span>
+          </div>
         </div>
       </div>
 
@@ -583,15 +585,16 @@ const FinancialValuationViewContent: React.FC<FinancialValuationViewProps> = ({
             onClick={() => setActiveDrillKey('capital')}
             className="p-3 rounded-xl bg-blue-50/70 dark:bg-blue-950/25 border border-blue-200/80 dark:border-blue-900/40 text-right cursor-pointer hover:shadow-xs transition"
           >
-            <div className="text-[11px] font-bold text-blue-800 dark:text-blue-300">رأس المال</div>
+            <div className="text-[11px] font-bold text-blue-800 dark:text-blue-300">رأس المال والمساهمات</div>
             <div className="text-sm font-black font-mono text-blue-700 dark:text-blue-200 mt-0.5" dir="ltr">
               {fmtUSD(report.capitalAndWithdrawals.netPaidCapitalUSD)}
             </div>
-            {report.mainResult.uncapitalizedOpeningEquityUSD !== 0 && (
-              <div className="text-[10px] text-amber-700 dark:text-amber-300 font-semibold">
-                + افتتاحي غير مرسمل: <span dir="ltr">{fmtUSD(report.mainResult.uncapitalizedOpeningEquityUSD)}</span>
-              </div>
-            )}
+            <div className="text-[10px] text-slate-500 dark:text-slate-400">
+              أصلي {fmtUSD(report.capitalAndWithdrawals.originalCapitalUSD)}
+              {report.capitalAndWithdrawals.additionalCapitalUSD > 0.009
+                ? ` + إضافي ${fmtUSD(report.capitalAndWithdrawals.additionalCapitalUSD)}`
+                : ''}
+            </div>
           </button>
 
           <button
@@ -603,7 +606,7 @@ const FinancialValuationViewContent: React.FC<FinancialValuationViewProps> = ({
             <div className="text-sm font-black font-mono text-amber-700 dark:text-amber-200 mt-0.5" dir="ltr">
               {fmtUSD(report.capitalAndWithdrawals.totalWithdrawalsUSD)}
             </div>
-            <div className="text-[10px] text-slate-500 dark:text-slate-400">نقدي + بضاعة بالتكلفة</div>
+            <div className="text-[10px] text-slate-500 dark:text-slate-400">نقدي + بضاعة بالتكلفة + سابقة</div>
           </button>
 
           <div
@@ -635,17 +638,61 @@ const FinancialValuationViewContent: React.FC<FinancialValuationViewProps> = ({
           </div>
         </div>
 
-        {/* Concise Arabic Explanation */}
-        <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-700 dark:text-slate-300 leading-relaxed space-y-1">
-          <div className="font-black text-slate-900 dark:text-white">كيف تم الوصول إلى هذه النتيجة؟</div>
-          <p>
-            1) يُحسب <strong>صافي قيمة المشروع</strong> بطرح إجمالي الالتزامات من إجمالي الموجودات (النقدية + المخزون بالتكلفة + ديون العملاء + المستحقات الأخرى).
-          </p>
-          <p>
-            2) تُضاف <strong>السحوبات</strong> (النقدية أو البضاعة بسعر التكلفة) لأنها أموال سُحبت من المشروع وليست خسارة، ثم يُطرح <strong>رأس المال</strong> فتظهر نتيجة <strong>الربح أو الخسارة التراكمية</strong>.
-          </p>
-          <p>
-            3) لا يوجد احتساب مزدوج: سداد الموردين أو قبض ديون العملاء يحرك الصندوق والذمم فقط، وتُعاد قيمة الليرة السورية للدولار بسعر الصرف الحالي دون تعديل أرصدة الديون.
+        {/* Auditable Step-by-Step Equation Breakdown */}
+        <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-xs space-y-2">
+          <div className="font-black text-slate-900 dark:text-white">
+            تدقيق المعادلة المحاسبية خطوة بخطوة (مطابق 100% للأرقام الظاهرة)
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-[11px]">
+            <div className="flex items-center justify-between py-1 border-b border-slate-200/70 dark:border-slate-700/60">
+              <span className="text-slate-600 dark:text-slate-300">1) إجمالي الموجودات</span>
+              <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300" dir="ltr">
+                +{fmtUSD(report.assets.totalAssetsUSD)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between py-1 border-b border-slate-200/70 dark:border-slate-700/60">
+              <span className="text-slate-600 dark:text-slate-300">2) يُطرح: إجمالي الالتزامات</span>
+              <span className="font-mono font-bold text-rose-600 dark:text-rose-400" dir="ltr">
+                -{fmtUSD(report.liabilities.totalLiabilitiesUSD)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between py-1 border-b border-slate-200/70 dark:border-slate-700/60">
+              <span className="font-bold text-slate-800 dark:text-slate-100">3) صافي قيمة المشروع (1 − 2)</span>
+              <span className="font-mono font-black text-slate-900 dark:text-white" dir="ltr">
+                {fmtUSD(report.mainResult.netProjectWorthUSD)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between py-1 border-b border-slate-200/70 dark:border-slate-700/60">
+              <span className="text-slate-600 dark:text-slate-300">4) يُضاف: مجموع السحوبات</span>
+              <span className="font-mono font-bold text-amber-700 dark:text-amber-300" dir="ltr">
+                +{fmtUSD(report.capitalAndWithdrawals.totalWithdrawalsUSD)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between py-1 border-b border-slate-200/70 dark:border-slate-700/60">
+              <span className="text-slate-600 dark:text-slate-300">5) يُطرح: صافي رأس المال المدفوع</span>
+              <span className="font-mono font-bold text-blue-700 dark:text-blue-300" dir="ltr">
+                -{fmtUSD(report.capitalAndWithdrawals.netPaidCapitalUSD)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between py-1 font-black">
+              <span className="text-slate-900 dark:text-white">6) الربح أو الخسارة التراكمية (3 + 4 − 5)</span>
+              <span
+                className={`font-mono ${
+                  isProfitable
+                    ? 'text-emerald-700 dark:text-emerald-300'
+                    : isLoss
+                    ? 'text-rose-700 dark:text-rose-300'
+                    : 'text-amber-700 dark:text-amber-300'
+                }`}
+                dir="ltr"
+              >
+                {report.mainResult.cumulativeProfitLossUSD > 0 ? '+' : ''}
+                {fmtUSD(report.mainResult.cumulativeProfitLossUSD)}
+              </span>
+            </div>
+          </div>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed pt-1">
+            لا توجد أي مبالغ أو خصومات مخفية خارج البنود الظاهرة أعلاه؛ سداد الموردين أو قبض الديون يحرّك الصندوق والذمم فقط، وتُعاد قيمة الليرة السورية للدولار بسعر الصرف الحالي.
           </p>
         </div>
       </section>

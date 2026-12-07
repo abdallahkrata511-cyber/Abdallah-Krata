@@ -105,7 +105,7 @@ async function runTrueFinancialValuationTests(): Promise<void> {
   }
 
   // -----------------------------------------------------------------------
-  // Test 1: Non-cash project receivable
+  // Test 1: Non-cash project receivable (strict agreed formula: NetWorth + Withdrawals - Capital)
   // -----------------------------------------------------------------------
   console.log('\n--- Test 1: Non-cash Project Receivable ---');
   {
@@ -134,11 +134,22 @@ async function runTrueFinancialValuationTests(): Promise<void> {
       'Other receivables asset = $300'
     );
     assertCloseTo(after.mainResult.netProjectWorthUSD, 1300, 0.01, 'Net worth increased to $1300');
-    assertCloseTo(after.mainResult.cumulativeProfitLossUSD, 0, 0.01, 'Cumulative P&L remains $0');
+    assertCloseTo(
+      after.mainResult.uncapitalizedOpeningEquityUSD,
+      0,
+      0.01,
+      'Zero hidden uncapitalized opening equity offset'
+    );
+    assertCloseTo(
+      after.mainResult.cumulativeProfitLossUSD,
+      300,
+      0.01,
+      'Cumulative P&L = Net Worth (1300) + Withdrawals (0) - Capital (1000) = +$300'
+    );
   }
 
   // -----------------------------------------------------------------------
-  // Test 2: Non-cash project payable
+  // Test 2: Non-cash project payable (strict agreed formula: NetWorth + Withdrawals - Capital)
   // -----------------------------------------------------------------------
   console.log('\n--- Test 2: Non-cash Project Payable ---');
   {
@@ -161,7 +172,18 @@ async function runTrueFinancialValuationTests(): Promise<void> {
     assertCloseTo(after.assets.cashTotalInUSD, 1000, 0.01, 'Cash remains $1000');
     assertCloseTo(after.liabilities.otherAndPersonalPayablesInUSD, 250, 0.01, 'Other payables = $250');
     assertCloseTo(after.mainResult.netProjectWorthUSD, 750, 0.01, 'Net worth = $750');
-    assertCloseTo(after.mainResult.cumulativeProfitLossUSD, 0, 0.01, 'Cumulative P&L remains $0');
+    assertCloseTo(
+      after.mainResult.uncapitalizedOpeningEquityUSD,
+      0,
+      0.01,
+      'Zero hidden uncapitalized opening equity offset'
+    );
+    assertCloseTo(
+      after.mainResult.cumulativeProfitLossUSD,
+      -250,
+      0.01,
+      'Cumulative P&L = Net Worth (750) + Withdrawals (0) - Capital (1000) = -$250'
+    );
   }
 
   // -----------------------------------------------------------------------

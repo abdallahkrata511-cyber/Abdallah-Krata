@@ -38,7 +38,7 @@ const round2 = (n: number): number => Number((Number.isFinite(n) ? n : 0).toFixe
  * يمنع اختراع أي رصيد نقدي أو مخزون أو رأس مال مفقود عند غيابه،
  * ويطبّق المعادلة المحاسبية:
  * صافي قيمة المشروع = إجمالي الموجودات - إجمالي الالتزامات
- * الربح أو الخسارة التراكمي = (صافي قيمة المشروع + إجمالي المسحوبات) - إجمالي رأس المال المدفوع - صافي الأرصدة الافتتاحية غير المرسملة
+ * الربح أو الخسارة التراكمي = (صافي قيمة المشروع + إجمالي المسحوبات) - إجمالي رأس المال المدفوع
  */
 export function evaluateFinancialValuationSnapshot(
   input: PartialValuationInput
@@ -359,6 +359,14 @@ export function computeTrueProjectValuation(
   } else if ((settings.partnerCapitalUSD || 0) > originalCapitalUSD + additionalCapitalUSD) {
     const extraSettingsCap = (settings.partnerCapitalUSD || 0) - (originalCapitalUSD + additionalCapitalUSD);
     originalCapitalUSD += extraSettingsCap;
+    if (extraSettingsCap > 0.009) {
+      capitalDrillItems.push({
+        id: 'settings_partner_capital_extra',
+        title: `فارق رأس المال المسجل في الإعدادات (${settings.partnerName || 'الشريك'})`,
+        equivalentUSD: round2(extraSettingsCap),
+        category: 'settings',
+      });
+    }
   }
 
   originalCapitalUSD = round2(originalCapitalUSD);
@@ -1075,15 +1083,13 @@ export function computeTrueProjectValuation(
   const totalAssetsUSD = round2(recon.totalAssetsUSD);
   const totalLiabilitiesUSD = round2(recon.totalLiabilitiesUSD);
   const netProjectWorthUSD = round2(totalAssetsUSD - totalLiabilitiesUSD);
-  const uncapitalizedOpeningEquityUSD = round2(
-    (recon.openingDebtsEquityOffsetUSD || 0) + (recon.openingWithdrawalsEquityOffsetUSD || 0)
-  );
+  const uncapitalizedOpeningEquityUSD = 0;
   const totalWithdrawalsUSD = round2(recon.totalWithdrawalsUSD);
 
-  // True Cumulative P&L Equation:
-  // Cumulative P&L = (Net Project Worth + Total Withdrawals) - Net Paid-In Capital - Uncapitalized Opening Equity
+  // Strict Agreed Cumulative P&L Equation (no hidden adjustments outside displayed items):
+  // Cumulative P&L = (Net Project Worth + Total Withdrawals) - Net Paid-In Capital
   const cumulativeProfitLossUSD = round2(
-    netProjectWorthUSD + totalWithdrawalsUSD - netPaidCapitalUSD - uncapitalizedOpeningEquityUSD
+    netProjectWorthUSD + totalWithdrawalsUSD - netPaidCapitalUSD
   );
 
   let status: ValuationStatus = 'breakeven';
