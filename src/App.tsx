@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { App as CapApp } from '@capacitor/app';
 import {
@@ -14,6 +14,11 @@ import {
   ActiveTab,
 } from './types';
 import { LocalDatabase } from './services/db';
+import {
+  backNavigation,
+  popSectionTab,
+  pushSectionTab,
+} from './services/backNavigation';
 import { BottomNavigation } from './components/layout/BottomNavigation';
 import { DashboardView } from './components/dashboard/DashboardView';
 import { CashBoxView } from './components/cashbox/CashBoxView';
@@ -32,8 +37,10 @@ import { FinancialValuationView } from './components/valuation/FinancialValuatio
 import { SettingsModal } from './components/settings/SettingsModal';
 
 export default function App() {
-  // Navigation Stack for true Android Back Button behavior
+  // Section-based Navigation Stack for true Android Back Button behavior
   const [navStack, setNavStack] = useState<ActiveTab[]>(['dashboard']);
+  const navStackRef = useRef<ActiveTab[]>(navStack);
+  navStackRef.current = navStack;
   const currentTab = navStack[navStack.length - 1] || 'dashboard';
 
   // Core Data States
@@ -52,70 +59,94 @@ export default function App() {
 
   // Quick Action triggers
   const [quickActionModal, setQuickActionModal] = useState<string | null>(null);
+  const quickActionRef = useRef<string | null>(quickActionModal);
+  quickActionRef.current = quickActionModal;
 
-  // Push new tab to Navigation Stack
-  const navigateToTab = useCallback((nextTab: ActiveTab) => {
+  // Navigate to tab cleanly without accumulating stale cross-tab history
+  const navigateToTab = useCallback((nextTab: ActiveTab, preserveParent: boolean = false) => {
     setQuickActionModal(null);
     setNavStack((prevStack) => {
-      const current = prevStack[prevStack.length - 1];
-      if (current === nextTab) return prevStack;
-      // Push state into browser history for Android Back button
-      window.history.pushState({ tab: nextTab }, '', `#${nextTab}`);
-      return [...prevStack, nextTab];
-    });
-  }, []);
-
-  // Pop from Navigation Stack (Android Back action)
-  const navigateBack = useCallback(() => {
-    setNavStack((prevStack) => {
-      if (prevStack.length > 1) {
-        return prevStack.slice(0, -1);
-      }
-      return prevStack;
-    });
-  }, []);
-
-  // Listen to popstate (Android Physical/Virtual Back Button)
-  useEffect(() => {
-    // Initial state setup
-    window.history.replaceState({ tab: 'dashboard' }, '', '#dashboard');
-
-    const handlePopState = (event: PopStateEvent) => {
-      // If a modal was open, it already popped itself via Modal component popstate listener
-      if (event.state && event.state.modalOpen) {
-        return;
-      }
-      setNavStack((prevStack) => {
-        if (prevStack.length > 1) {
-          return prevStack.slice(0, -1);
+      const nextStack = pushSectionTab(prevStack, nextTab, preserveParent);
+      if (nextStack !== prevStack && typeof window !== 'undefined' && window.history?.pushState) {
+        if (nextStack.length > 1) {
+          window.history.pushState({ appGuard: true, tab: nextTab }, '', `#${nextTab}`);
+        } else {
+          window.history.replaceState({ appRoot: true, tab: 'dashboard' }, '', '#dashboard');
         }
-        return prevStack;
-      });
+      }
+      return nextStack;
+    });
+  }, []);
+
+  // Unified LIFO back step: top modal/picker/drawer/subview -> section back -> root exit/minimize
+  const performBackStep = useCallback((fromPopState: boolean = false) => {
+    // 1. Always close topmost open dialog/modal/picker/drawer/subview first
+    if (backNavigation.dispatchTop()) {
+      if (fromPopState && typeof window !== 'undefined' && window.history?.pushState) {
+        if (backNavigation.hasHandlers() || navStackRef.current.length > 1) {
+          window.history.pushState({ appGuard: true }, '', window.location.hash || '#dashboard');
+        }
+      }
+      return true;
+    }
+
+    // 2. Clear any pending quick action trigger
+    if (quickActionRef.current) {
+      setQuickActionModal(null);
+      if (fromPopState && typeof window !== 'undefined' && window.history?.pushState && navStackRef.current.length > 1) {
+        window.history.pushState({ appGuard: true }, '', window.location.hash || '#dashboard');
+      }
+      return true;
+    }
+
+    // 3. Pop section stack cleanly toward dashboard
+    const { nextStack, didPop } = popSectionTab(navStackRef.current);
+    if (didPop) {
+      setNavStack(nextStack);
+      if (typeof window !== 'undefined' && window.history?.replaceState) {
+        const targetTab = nextStack[nextStack.length - 1] || 'dashboard';
+        if (fromPopState && nextStack.length > 1 && window.history.pushState) {
+          window.history.pushState({ appGuard: true, tab: targetTab }, '', `#${targetTab}`);
+        } else {
+          window.history.replaceState({ appRoot: targetTab === 'dashboard', tab: targetTab }, '', `#${targetTab}`);
+        }
+      }
+      return true;
+    }
+
+    return false;
+  }, []);
+
+  // Single global setup for Hardware Back Button, Escape key, and Browser popstate
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.history?.replaceState) {
+      window.history.replaceState({ appRoot: true, tab: 'dashboard' }, '', '#dashboard');
+    }
+
+    const handlePopState = () => {
+      performBackStep(true);
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (backNavigation.dispatchTop()) {
+          e.preventDefault();
+        }
+      }
     };
 
     window.addEventListener('popstate', handlePopState);
+    window.addEventListener('keydown', handleKeyDown);
 
-    // Native Capacitor Android Hardware Back Button listener
-    let capBackHandle: any = null;
+    let capBackHandle: { remove?: () => void } | null = null;
     const registerCapacitorBack = async () => {
       try {
         capBackHandle = await CapApp.addListener('backButton', () => {
-          if (isSettingsOpen) {
-            setIsSettingsOpen(false);
-            return;
-          }
-          if (quickActionModal) {
-            setQuickActionModal(null);
-            return;
-          }
-          setNavStack((prevStack) => {
-            if (prevStack.length > 1) {
-              return prevStack.slice(0, -1);
-            }
-            // On dashboard root: minimize app instead of killing
+          const handled = performBackStep(false);
+          if (!handled) {
+            // Only minimize/exit when already on root dashboard with zero open overlays
             CapApp.minimizeApp();
-            return prevStack;
-          });
+          }
         });
       } catch {
         // Not running inside native mobile container
@@ -125,11 +156,12 @@ export default function App() {
 
     return () => {
       window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('keydown', handleKeyDown);
       if (capBackHandle && capBackHandle.remove) {
         capBackHandle.remove();
       }
     };
-  }, [isSettingsOpen, quickActionModal]);
+  }, [performBackStep]);
 
   // Reload all state from LocalDatabase
   const reloadData = useCallback(() => {
@@ -420,9 +452,10 @@ export default function App() {
     setSettings(newSettings);
   };
 
-  // Navigation from dashboard shortcuts
+  // Navigation from dashboard or in-section contextual shortcuts
   const handleNavigate = (tab: ActiveTab, action?: string) => {
-    navigateToTab(tab);
+    const isContextualChild = navStackRef.current[navStackRef.current.length - 1] !== 'dashboard';
+    navigateToTab(tab, isContextualChild);
     if (action) {
       setQuickActionModal(action);
     }

@@ -1,12 +1,26 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Invoice, AppSettings } from '../types';
+import { computeInvoiceDisplaySummary } from './invoiceSummary';
+
+export type PrinterConnectionType = 'bluetooth' | 'usb';
+
+export interface UsbPrinterDevice {
+  deviceId: number;
+  deviceName: string;
+  productName: string;
+  vendorId: number;
+  productId: number;
+  hasPermission: boolean;
+}
 
 export interface NativeThermalPrinterPlugin {
   getPairedDevices(): Promise<{ devices: Array<{ name: string; address: string; isSaved?: boolean }> }>;
-  connect(options?: { address?: string }): Promise<{ success: boolean; deviceName?: string; address?: string }>;
+  getUsbDevices(): Promise<{ devices: UsbPrinterDevice[] }>;
+  connect(options?: { address?: string }): Promise<{ success: boolean; deviceName?: string; address?: string; connectionType?: PrinterConnectionType }>;
+  connectUsb(options?: { deviceId?: number }): Promise<{ success: boolean; deviceName?: string; deviceId?: number; connectionType?: PrinterConnectionType }>;
   disconnect(): Promise<{ success: boolean }>;
-  isConnected(): Promise<{ connected: boolean; deviceName?: string; address?: string }>;
-  getSavedPrinter(): Promise<{ hasSaved: boolean; name?: string; address?: string }>;
+  isConnected(): Promise<{ connected: boolean; deviceName?: string; address?: string; connectionType?: PrinterConnectionType }>;
+  getSavedPrinter(): Promise<{ hasSaved: boolean; name?: string; address?: string; connectionType?: PrinterConnectionType }>;
   printTestReceipt(): Promise<{ success: boolean }>;
   printInvoice(options: {
     invoice: any;
@@ -40,33 +54,43 @@ class ThermalPrinterWeb implements NativeThermalPrinterPlugin {
     };
   }
 
-  async connect(options?: { address?: string }): Promise<{ success: boolean; deviceName?: string; address?: string }> {
+  async getUsbDevices(): Promise<{ devices: UsbPrinterDevice[] }> {
+    return { devices: [] };
+  }
+
+  async connect(options?: { address?: string }): Promise<{ success: boolean; deviceName?: string; address?: string; connectionType?: PrinterConnectionType }> {
     const saved = BluetoothThermalPrinter.getSavedPrinter();
     const address = options?.address || saved?.address || '66:22:88:99:AA:BB';
     const name = saved?.name || 'Xprinter XP-P801A';
     BluetoothThermalPrinter.savePrinter(name, address);
-    return { success: true, deviceName: name, address };
+    return { success: true, deviceName: name, address, connectionType: 'bluetooth' };
+  }
+
+  async connectUsb(options?: { deviceId?: number }): Promise<{ success: boolean; deviceName?: string; deviceId?: number; connectionType?: PrinterConnectionType }> {
+    return { success: true, deviceName: 'USB Thermal Printer', deviceId: options?.deviceId || 1, connectionType: 'usb' };
   }
 
   async disconnect(): Promise<{ success: boolean }> {
     return { success: true };
   }
 
-  async isConnected(): Promise<{ connected: boolean; deviceName?: string; address?: string }> {
+  async isConnected(): Promise<{ connected: boolean; deviceName?: string; address?: string; connectionType?: PrinterConnectionType }> {
     const saved = BluetoothThermalPrinter.getSavedPrinter();
     return {
       connected: true,
       deviceName: saved?.name || 'Xprinter XP-P801A',
       address: saved?.address || '66:22:88:99:AA:BB',
+      connectionType: 'bluetooth',
     };
   }
 
-  async getSavedPrinter(): Promise<{ hasSaved: boolean; name?: string; address?: string }> {
+  async getSavedPrinter(): Promise<{ hasSaved: boolean; name?: string; address?: string; connectionType?: PrinterConnectionType }> {
     const saved = BluetoothThermalPrinter.getSavedPrinter();
     return {
       hasSaved: !!saved,
       name: saved?.name || 'Xprinter XP-P801A',
       address: saved?.address || '66:22:88:99:AA:BB',
+      connectionType: 'bluetooth',
     };
   }
 
@@ -219,11 +243,17 @@ export class BluetoothThermalPrinter {
           isSaved: !!d.isSaved,
         }));
       }
+      if (this.isNativeAndroid()) {
+        return [];
+      }
     } catch (err: any) {
       console.warn('Error retrieving paired devices:', err);
+      if (this.isNativeAndroid()) {
+        throw err;
+      }
     }
 
-    // Fallback mockup / saved device
+    // Fallback mockup / saved device for Web browser preview only
     const saved = this.getSavedPrinter();
     return [
       {
@@ -233,6 +263,50 @@ export class BluetoothThermalPrinter {
         isSaved: true,
       },
     ];
+  }
+
+  static async getUsbDevices(): Promise<UsbPrinterDevice[]> {
+    if (!this.isNativeAndroid()) return [];
+    try {
+      const res = await NativeThermalPrinter.getUsbDevices();
+      return res?.devices || [];
+    } catch (err) {
+      console.warn('Error retrieving USB printers:', err);
+      return [];
+    }
+  }
+
+  static async connectUsb(deviceId?: number): Promise<{
+    success: boolean;
+    deviceName?: string;
+    deviceId?: number;
+    error?: string;
+  }> {
+    if (!this.isNativeAndroid()) {
+      return {
+        success: false,
+        error: 'الطباعة المباشرة عبر كابل USB (OTG) متاحة داخل تطبيق الأندرويد المثبت على الهاتف.',
+      };
+    }
+    try {
+      const res = await NativeThermalPrinter.connectUsb({ deviceId });
+      if (res && res.success) {
+        this.isConnectedState = true;
+        this.currentDeviceName = res.deviceName || 'طابعة USB حرارية';
+        this.currentDeviceAddress = res.deviceId ? `USB:${res.deviceId}` : 'USB';
+        return {
+          success: true,
+          deviceName: this.currentDeviceName,
+          deviceId: res.deviceId,
+        };
+      }
+      return { success: false, error: 'تعذر فتح اتصال USB مع الطابعة.' };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.message || 'فشل الاتصال بطابعة USB (تأكد من كابل OTG ومنح صلاحية USB للطابعة).',
+      };
+    }
   }
 
   /**
@@ -336,10 +410,41 @@ export class BluetoothThermalPrinter {
   }
 
   /**
+   * تجهيز حمولة الطباعة الحرارية الموحدة لضمان تطابق الفاتورة المطبوعة 100% مع شاشة البيع والمعاينة وPDF
+   */
+  static buildInvoiceThermalPayload(
+    invoice: Invoice,
+    settings: AppSettings,
+    paperWidth: '58mm' | '80mm' = '80mm'
+  ) {
+    const formattedDate = new Date(invoice.date).toLocaleString('ar-SY', {
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const displaySummary = computeInvoiceDisplaySummary(invoice, settings);
+
+    return {
+      invoice: {
+        ...invoice,
+        dateFormatted: formattedDate,
+        paperWidth,
+        receiptFooter: settings.receiptFooter || 'شكراً لتعاملكم معنا - مركز العطايا',
+        displaySummary,
+      },
+      centerName: settings.centerName,
+      centerAddress: settings.centerAddress,
+      centerPhone: settings.centerPhone,
+    };
+  }
+
+  /**
    * Prints the sales invoice
    * Converts Arabic invoice into 80mm Raster Bitmap on Android Native,
    * completely eliminating letter disjoining or UTF-8 corruption.
-   * If currency is USD (fixed USD), it hides customer exchange rate completely.
+   * If fixed USD, hides customer exchange rate completely.
    */
   static async printInvoice(
     invoice: Invoice,
@@ -349,26 +454,8 @@ export class BluetoothThermalPrinter {
     // 1. Android Native Route (High Precision Canvas Raster)
     if (this.isNativeAndroid()) {
       try {
-        const formattedDate = new Date(invoice.date).toLocaleString('ar-SY', {
-          year: 'numeric',
-          month: 'numeric',
-          day: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit',
-        });
-
-        const invoicePayload = {
-          ...invoice,
-          dateFormatted: formattedDate,
-        };
-
-        const res = await NativeThermalPrinter.printInvoice({
-          invoice: invoicePayload,
-          centerName: settings.centerName,
-          centerAddress: settings.centerAddress,
-          centerPhone: settings.centerPhone,
-        });
-
+        const payload = this.buildInvoiceThermalPayload(invoice, settings, paperWidth);
+        const res = await NativeThermalPrinter.printInvoice(payload);
         return !!res && res.success;
       } catch (err) {
         console.error('Native print invoice error:', err);

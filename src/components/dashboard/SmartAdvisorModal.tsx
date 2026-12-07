@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { AppSettings, ProductAdvisorMetrics, SmartAdvisorSummary } from '../../types';
 import { SmartAdvisorService } from '../../services/smartAdvisor';
+import { BACK_PRIORITY, useBackHandler } from '../../services/backNavigation';
 
 interface SmartAdvisorModalProps {
   isOpen: boolean;
@@ -58,6 +59,7 @@ export const SmartAdvisorModal: React.FC<SmartAdvisorModalProps> = ({
   settings,
   onNavigateToPurchase,
 }) => {
+  useBackHandler('smart-advisor-modal', isOpen, onClose, BACK_PRIORITY.MODAL);
   const [activeFilter, setActiveFilter] = useState<
     'all' | 'needs_reorder' | 'dead_stock' | 'top_profit' | 'best_seller' | 'low_margin' | 'excess'
   >('all');

@@ -1324,6 +1324,10 @@ export class LocalDatabase {
         ...invoiceData,
         invoiceNumber: resolvedInvoiceNumber,
         id: newInvoiceId,
+        previousCustomerBalanceSYP: invoiceData.previousCustomerBalanceSYP ?? prevDual.syp,
+        previousCustomerBalanceUSD: invoiceData.previousCustomerBalanceUSD ?? prevDual.usd,
+        previousCustomerCreditSYP: invoiceData.previousCustomerCreditSYP ?? prevDual.creditSYP,
+        previousCustomerCreditUSD: invoiceData.previousCustomerCreditUSD ?? prevDual.creditUSD,
         paidAmount: finalPaidAmount,
         remainingDebt: finalRemainingDebt,
         paidOriginalAmount: resolvedPaidOriginalAmount,
@@ -1825,6 +1829,10 @@ export class LocalDatabase {
       invoices[existingIndex] = {
         ...updatedInvoice,
         items: enrichedItems,
+        previousCustomerBalanceSYP: updatedInvoice.previousCustomerBalanceSYP ?? prevDualBeforeEdit.syp,
+        previousCustomerBalanceUSD: updatedInvoice.previousCustomerBalanceUSD ?? prevDualBeforeEdit.usd,
+        previousCustomerCreditSYP: updatedInvoice.previousCustomerCreditSYP ?? prevDualBeforeEdit.creditSYP,
+        previousCustomerCreditUSD: updatedInvoice.previousCustomerCreditUSD ?? prevDualBeforeEdit.creditUSD,
         paidAmount: finalPaidAmount,
         remainingDebt: finalRemainingDebt,
         paidOriginalAmount: resolvedPaidOriginalAmount,
@@ -7193,49 +7201,70 @@ export class LocalDatabase {
     let personalPayablesSYP = 0;
     let personalPayablesUSD = 0;
     let openingDebtsEquityOffsetUSD = 0;
+    let equipmentAndFixedAssetsUSD = 0;
+    let creditEquipmentAndRentalExpensesInUSD = 0;
 
     for (const d of otherDebts) {
       if (d.isBusiness === false) continue;
       const { amountSYP, amountUSD, remainingSYP, remainingUSD } = resolveOtherDebtAmounts(d);
+      const assetNature = d.type === 'payable' ? (d.assetNature || 'none') : 'none';
+      const origDebtInUSD = amountUSD + (rate > 0 ? amountSYP / rate : 0);
 
-      const isOpeningOrNonCash =
-        Boolean(d.isOpeningBalance) ||
-        d.entryMode === 'opening_balance' ||
-        d.entryMode === 'non_cash_project' ||
-        (d.type === 'receivable' ? d.source !== 'business_cash' : d.destination !== 'business_cash');
+      if (assetNature === 'owned_asset') {
+        const hasCustomVal = (d.assetValueUSD || 0) > 0 || (d.assetValueSYP || 0) > 0;
+        const assetValUSD = hasCustomVal
+          ? (d.assetValueUSD || 0) + (rate > 0 ? (d.assetValueSYP || 0) / rate : 0)
+          : origDebtInUSD;
+        equipmentAndFixedAssetsUSD += assetValUSD;
+        // Net equity effect on acquisition = Asset (+V) - Liability (-origDebt)
+        if (d.destination !== 'business_cash') {
+          openingDebtsEquityOffsetUSD += assetValUSD - origDebtInUSD;
+        } else {
+          openingDebtsEquityOffsetUSD += assetValUSD;
+        }
+      } else if (assetNature === 'expense_or_rental') {
+        // Operating/rental expense on credit: 0 asset, debt remains in liabilities,
+        // and expense is recognized once in operatingProfit without double counting on repayment.
+        creditEquipmentAndRentalExpensesInUSD += origDebtInUSD;
+      } else {
+        const isOpeningOrNonCash =
+          Boolean(d.isOpeningBalance) ||
+          d.entryMode === 'opening_balance' ||
+          d.entryMode === 'non_cash_project' ||
+          (d.type === 'receivable' ? d.source !== 'business_cash' : d.destination !== 'business_cash');
 
-      if (isOpeningOrNonCash) {
-        const hasInitialCashTx = allCashTxsForDebts.some(
-          (c) =>
-            c.relatedEntityId === d.id &&
-            (c.category === 'other_loan_given' || c.category === 'other_loan_received')
-        );
-        if (!hasInitialCashTx) {
-          // For pre-v7 debts without initial cash tx, check if any pre-v7 payment existed without cash tx
-          const paidViaCashTxs = allCashTxsForDebts
-            .filter(
-              (c) =>
-                c.relatedDebtId === d.id &&
-                (c.category === 'other_loan_repayment_in' || c.category === 'other_loan_repayment_out')
-            )
-            .reduce(
-              (acc, c) => {
-                if (c.currency === 'USD') acc.usd += c.amount;
-                else acc.syp += c.amount;
-                return acc;
-              },
-              { syp: 0, usd: 0 }
-            );
-          const uncashedOriginUSD =
-            d.isOpeningBalance || d.entryMode === 'opening_balance' || d.entryMode === 'non_cash_project'
-              ? amountUSD
-              : remainingUSD + paidViaCashTxs.usd;
-          const uncashedOriginSYP =
-            d.isOpeningBalance || d.entryMode === 'opening_balance' || d.entryMode === 'non_cash_project'
-              ? amountSYP
-              : remainingSYP + paidViaCashTxs.syp;
-          const valUSD = uncashedOriginUSD + (rate > 0 ? uncashedOriginSYP / rate : 0);
-          openingDebtsEquityOffsetUSD += d.type === 'receivable' ? valUSD : -valUSD;
+        if (isOpeningOrNonCash) {
+          const hasInitialCashTx = allCashTxsForDebts.some(
+            (c) =>
+              c.relatedEntityId === d.id &&
+              (c.category === 'other_loan_given' || c.category === 'other_loan_received')
+          );
+          if (!hasInitialCashTx) {
+            const paidViaCashTxs = allCashTxsForDebts
+              .filter(
+                (c) =>
+                  c.relatedDebtId === d.id &&
+                  (c.category === 'other_loan_repayment_in' || c.category === 'other_loan_repayment_out')
+              )
+              .reduce(
+                (acc, c) => {
+                  if (c.currency === 'USD') acc.usd += c.amount;
+                  else acc.syp += c.amount;
+                  return acc;
+                },
+                { syp: 0, usd: 0 }
+              );
+            const uncashedOriginUSD =
+              d.isOpeningBalance || d.entryMode === 'opening_balance' || d.entryMode === 'non_cash_project'
+                ? amountUSD
+                : remainingUSD + paidViaCashTxs.usd;
+            const uncashedOriginSYP =
+              d.isOpeningBalance || d.entryMode === 'opening_balance' || d.entryMode === 'non_cash_project'
+                ? amountSYP
+                : remainingSYP + paidViaCashTxs.syp;
+            const valUSD = uncashedOriginUSD + (rate > 0 ? uncashedOriginSYP / rate : 0);
+            openingDebtsEquityOffsetUSD += d.type === 'receivable' ? valUSD : -valUSD;
+          }
         }
       }
 
@@ -7254,22 +7283,39 @@ export class LocalDatabase {
       if (pd.isBusiness === false) continue;
       const { amountSYP, amountUSD, remainingSYP, remainingUSD } = resolvePersonalDebtAmounts(pd);
       const pdType = pd.type || 'payable';
+      const assetNature = pdType === 'payable' ? (pd.assetNature || 'none') : 'none';
+      const origDebtInUSD = amountUSD + (rate > 0 ? amountSYP / rate : 0);
 
-      const isOpeningOrNonCash =
-        Boolean(pd.isOpeningBalance) ||
-        pd.entryMode === 'opening_balance' ||
-        pd.entryMode === 'non_cash_project' ||
-        (pdType === 'receivable' ? pd.source !== 'business_cash' : pd.destination !== 'business_cash');
+      if (assetNature === 'owned_asset') {
+        const hasCustomVal = (pd.assetValueUSD || 0) > 0 || (pd.assetValueSYP || 0) > 0;
+        const assetValUSD = hasCustomVal
+          ? (pd.assetValueUSD || 0) + (rate > 0 ? (pd.assetValueSYP || 0) / rate : 0)
+          : origDebtInUSD;
+        equipmentAndFixedAssetsUSD += assetValUSD;
+        if (pd.destination !== 'business_cash') {
+          openingDebtsEquityOffsetUSD += assetValUSD - origDebtInUSD;
+        } else {
+          openingDebtsEquityOffsetUSD += assetValUSD;
+        }
+      } else if (assetNature === 'expense_or_rental') {
+        creditEquipmentAndRentalExpensesInUSD += origDebtInUSD;
+      } else {
+        const isOpeningOrNonCash =
+          Boolean(pd.isOpeningBalance) ||
+          pd.entryMode === 'opening_balance' ||
+          pd.entryMode === 'non_cash_project' ||
+          (pdType === 'receivable' ? pd.source !== 'business_cash' : pd.destination !== 'business_cash');
 
-      if (isOpeningOrNonCash) {
-        const hasInitialCashTx = allCashTxsForDebts.some(
-          (c) =>
-            c.relatedEntityId === pd.id &&
-            (c.category === 'other_loan_given' || c.category === 'other_loan_received')
-        );
-        if (!hasInitialCashTx) {
-          const valUSD = amountUSD + (rate > 0 ? amountSYP / rate : 0);
-          openingDebtsEquityOffsetUSD += pdType === 'receivable' ? valUSD : -valUSD;
+        if (isOpeningOrNonCash) {
+          const hasInitialCashTx = allCashTxsForDebts.some(
+            (c) =>
+              c.relatedEntityId === pd.id &&
+              (c.category === 'other_loan_given' || c.category === 'other_loan_received')
+          );
+          if (!hasInitialCashTx) {
+            const valUSD = amountUSD + (rate > 0 ? amountSYP / rate : 0);
+            openingDebtsEquityOffsetUSD += pdType === 'receivable' ? valUSD : -valUSD;
+          }
         }
       }
 
@@ -7325,14 +7371,15 @@ export class LocalDatabase {
     const supplierDebtInUSD = supplierDebtUSD + (rate > 0 ? supplierDebtSYP / rate : 0);
     const supplierAdvancesInUSD = supplierAdvancesUSD + (rate > 0 ? supplierAdvancesSYP / rate : 0);
 
-    // TOTAL BUSINESS ASSETS (Cash + Customers + Other & Personal Receivables + Inventory + Supplier Advances)
+    // TOTAL BUSINESS ASSETS (Cash + Customers + Other & Personal Receivables + Inventory + Supplier Advances + Owned Equipment Assets)
     const totalAssetsUSD =
       cashInUSD +
       customerReceivablesInUSD +
       otherReceivablesInUSD +
       personalReceivablesInUSD +
       inventoryInUSD +
-      supplierAdvancesInUSD;
+      supplierAdvancesInUSD +
+      equipmentAndFixedAssetsUSD;
 
     // Accrued unpaid operating expenses (التزامات مستحقة غير مدفوعة نقداً)
     const allExpensesForBal = this.getExpenses().filter((exp) => isBeforeDate(exp.date || exp.createdAt));
@@ -7442,8 +7489,18 @@ export class LocalDatabase {
     let totalCostOfGoodsSoldUSD = 0;
     const filteredInvoices = this.getInvoices().filter((inv) => isBeforeDate(inv.date));
     for (const inv of filteredInvoices) {
-      const invRate = inv.exchangeRate || rate;
-      const saleUSD = inv.currency === 'USD' ? inv.finalTotal : (inv.finalTotal / invRate);
+      const invRate =
+        inv.isFixedUSD && inv.fixedExchangeRate && inv.fixedExchangeRate > 0
+          ? inv.fixedExchangeRate
+          : inv.exchangeRate || rate;
+      const saleUSD =
+        inv.isFixedUSD && inv.fixedUSDAmount !== undefined
+          ? inv.fixedUSDAmount
+          : inv.currency === 'USD'
+          ? inv.finalTotal
+          : invRate > 0
+          ? inv.finalTotal / invRate
+          : 0;
       totalSalesRevenueUSD += saleUSD;
 
       let invCostUSD = 0;
@@ -7473,7 +7530,13 @@ export class LocalDatabase {
     const specialExpensesInUSD = specialExpensesUSD + (rate > 0 ? specialExpensesSYP / rate : 0);
 
     const operatingProfitUSD = Number(
-      (totalSalesRevenueUSD - totalCostOfGoodsSoldUSD - totalOperatingExpensesInUSD - specialExpensesInUSD).toFixed(2)
+      (
+        totalSalesRevenueUSD -
+        totalCostOfGoodsSoldUSD -
+        totalOperatingExpensesInUSD -
+        specialExpensesInUSD -
+        creditEquipmentAndRentalExpensesInUSD
+      ).toFixed(2)
     );
 
     // PROFIT/LOSS = ENDING BUSINESS NET ASSETS - INITIAL CAPITAL - ADDITIONAL CAPITAL + CAPITAL REPAYMENTS - OPENING DEBTS EQUITY OFFSET - OPENING WITHDRAWALS OFFSET + OWNER/PARTNER WITHDRAWALS
@@ -7551,6 +7614,7 @@ export class LocalDatabase {
       supplierAdvancesSYP: Math.round(supplierAdvancesSYP),
       supplierAdvancesUSD: Number(supplierAdvancesUSD.toFixed(2)),
       supplierAdvancesInUSD: Number(supplierAdvancesInUSD.toFixed(2)),
+      equipmentAndFixedAssetsUSD: Number(equipmentAndFixedAssetsUSD.toFixed(2)),
       totalAssetsUSD: Number(totalAssetsUSD.toFixed(2)),
       supplierDebtSYP: Math.round(supplierDebtSYP),
       supplierDebtUSD: Number(supplierDebtUSD.toFixed(2)),
@@ -7600,6 +7664,7 @@ export class LocalDatabase {
       specialExpensesSYP: Math.round(specialExpensesSYP),
       specialExpensesUSD: Number(specialExpensesUSD.toFixed(2)),
       specialExpensesInUSD: Number(specialExpensesInUSD.toFixed(2)),
+      creditEquipmentAndRentalExpensesInUSD: Number(creditEquipmentAndRentalExpensesInUSD.toFixed(2)),
       operatingProfitUSD,
       fxValuationGainLossUSD,
       netBusinessProfitLossUSD,

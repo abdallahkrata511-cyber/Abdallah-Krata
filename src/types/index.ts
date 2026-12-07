@@ -111,6 +111,8 @@ export interface Invoice {
   previousCustomerBalance?: number; // الرصيد السابق للعميل المسجل لحظة إنشاء الفاتورة
   previousCustomerBalanceSYP?: number; // الرصيد السابق بالليرة السورية لحظة إنشاء الفاتورة
   previousCustomerBalanceUSD?: number; // الرصيد السابق بالدولار الأمريكي لحظة إنشاء الفاتورة
+  previousCustomerCreditSYP?: number; // الرصيد الدائن السابق للعميل بالليرة لحظة الفاتورة
+  previousCustomerCreditUSD?: number; // الرصيد الدائن السابق للعميل بالدولار لحظة الفاتورة
   paidOriginalAmount?: number; // إجمالي المبلغ المستلم فعلياً بالصندوق بعملة الدفع
   paidOriginalCurrency?: Currency; // العملة الفعلية المستلمة في الصندوق
   paymentExchangeRate?: number; // سعر الصرف المطبق عند الدفع
@@ -809,6 +811,7 @@ export type DebtSource = 'business_cash' | 'personal_cash' | 'opening_balance' |
 export type DebtDestination = 'business_cash' | 'personal_cash' | 'opening_balance' | 'other_project_account';
 export type DebtEntryMode = 'opening_balance' | 'business_cash' | 'non_cash_project';
 export type DebtStatus = 'active' | 'partially_paid' | 'settled';
+export type DebtAssetNature = 'none' | 'owned_asset' | 'expense_or_rental';
 
 export interface PersonalDebtPayment {
   id: string;
@@ -837,6 +840,9 @@ export interface PersonalDebt {
   isBusiness?: boolean; // true = يخص المشروع (يدخل في الميزانية وصافي القيمة)
   isOpeningBalance?: boolean; // true = رصيد افتتاحي سابق (لا يغيّر الصندوق)
   entryMode?: DebtEntryMode;
+  assetNature?: DebtAssetNature; // تصنيف التزامات المعدات والمركبات (مثل الدواليب): دين عادي / مقابل أصل مملوك / تكلفة مركبة مستأجرة أو مصروف
+  assetValueUSD?: number; // قيمة الأصل المملوك بالدولار إن وُجد
+  assetValueSYP?: number; // قيمة الأصل المملوك بالليرة إن وُجد
   source?: DebtSource;
   destination?: DebtDestination;
   payments?: PersonalDebtPayment[];
@@ -870,6 +876,9 @@ export interface OtherDebt {
   isBusiness: boolean; // true = خاص بالعمل/المشروع (يدخل في الموجودات/الالتزامات)
   isOpeningBalance?: boolean; // true = رصيد افتتاحي سابق
   entryMode?: DebtEntryMode;
+  assetNature?: DebtAssetNature; // تصنيف التزامات المعدات والمركبات (مثل الدواليب)
+  assetValueUSD?: number;
+  assetValueSYP?: number;
   sourceOrDestination?: DebtSource; // توافقية
   isSettled?: boolean; // توافقية
   exchangeRate?: number; // سعر الصرف وقت تسجيل الدين
@@ -983,6 +992,7 @@ export interface CapitalReconciliation {
   supplierAdvancesSYP?: number; // رصيد دائن / دفعات مقدمة لنا عند الموردين بالليرة (أصل)
   supplierAdvancesUSD?: number; // رصيد دائن / دفعات مقدمة لنا عند الموردين بالدولار (أصل)
   supplierAdvancesInUSD?: number; // إجمالي السلف لدى الموردين بالدولار
+  equipmentAndFixedAssetsUSD?: number; // قيمة التجهيزات والأصول المملوكة للمشروع الممولة بديون/التزامات (مثل دواليب أو تجهيزات مملوكة)
   totalAssetsUSD: number; // إجمالي الموجودات بالدولار
 
   // 3. الالتزامات (Business Liabilities)
@@ -1042,6 +1052,7 @@ export interface CapitalReconciliation {
   specialExpensesSYP?: number;
   specialExpensesUSD?: number;
   specialExpensesInUSD?: number;
+  creditEquipmentAndRentalExpensesInUSD?: number; // مصاريف أو تكلفة مركبة مستأجرة بالدين (تخفض الربح ولا تصنع أصلاً وهمياً)
 
   // 6. النتيجة والربح المحاسبي وتأثير العملة
   operatingProfitUSD: number; // الربح التشغيلي التجاري (المبيعات - تكلفة المبيعات - المصاريف)
@@ -1342,6 +1353,7 @@ export interface TrueFinancialValuationReport {
     supplierAdvancesSYP: number;
     supplierAdvancesUSD: number;
     supplierAdvancesInUSD: number;
+    equipmentAndFixedAssetsUSD?: number;
     totalAssetsUSD: number;
     totalAssetsSYP: number;
   };
@@ -1404,6 +1416,7 @@ export interface TrueFinancialValuationReport {
     specialExpensesSYP: number;
     specialExpensesUSD: number;
     specialExpensesInUSD: number;
+    creditEquipmentAndRentalExpensesInUSD?: number;
     totalExpensesInUSD: number;
     operatingProfitUSD: number;
     inventoryAuditImpactUSD: number;

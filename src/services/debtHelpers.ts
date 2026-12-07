@@ -164,6 +164,9 @@ export function normalizeOtherDebtRecord(debt: OtherDebt): OtherDebt {
     isBusiness,
     isOpeningBalance,
     entryMode,
+    assetNature: debt.assetNature || 'none',
+    assetValueUSD: debt.assetValueUSD,
+    assetValueSYP: debt.assetValueSYP,
     status,
     isSettled: status === 'settled',
   };
@@ -272,6 +275,9 @@ export function normalizePersonalDebtRecord(debt: PersonalDebt): PersonalDebt {
     isBusiness: debt.isBusiness !== false,
     isOpeningBalance,
     entryMode,
+    assetNature: debt.assetNature || 'none',
+    assetValueUSD: debt.assetValueUSD,
+    assetValueSYP: debt.assetValueSYP,
     status,
   };
 }

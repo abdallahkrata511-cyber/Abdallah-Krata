@@ -1,5 +1,6 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useId } from 'react';
 import { Search, X, Check, ArrowRight, Sparkles } from 'lucide-react';
+import { BACK_PRIORITY, useBackHandler } from '../../services/backNavigation';
 
 /**
  * Normalizes Arabic text for flexible and tolerant search matching:
@@ -75,6 +76,8 @@ export function SmartPickerModal<T>({
 }: SmartPickerModalProps<T>) {
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
+  const pickerId = useId();
+  useBackHandler(`picker-${pickerId}`, isOpen, onClose, BACK_PRIORITY.PICKER);
 
   // Auto focus input whenever modal opens
   useEffect(() => {

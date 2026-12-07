@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { BACK_PRIORITY, useBackHandler } from '../../services/backNavigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   LayoutGrid,
@@ -45,6 +46,24 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
 
   const active = currentTab || propActiveTab || 'dashboard';
   const handleTabChange = onSelectTab || onChangeTab || (() => {});
+
+  useBackHandler(
+    'bottom-nav-quick-actions',
+    isQuickActionsOpen,
+    () => setIsQuickActionsOpen(false),
+    BACK_PRIORITY.DRAWER
+  );
+  useBackHandler(
+    'bottom-nav-more',
+    isMoreOpen,
+    () => setIsMoreOpen(false),
+    BACK_PRIORITY.DRAWER
+  );
+
+  useEffect(() => {
+    setIsMoreOpen(false);
+    setIsQuickActionsOpen(false);
+  }, [active]);
 
   // Primary tabs matching the 4 corners around the center + FAB button
   const leftTabs = [

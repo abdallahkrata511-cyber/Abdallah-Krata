@@ -5,6 +5,7 @@ import {
   DebtSource,
   DebtDestination,
   DebtEntryMode,
+  DebtAssetNature,
   Currency,
   AppSettings,
 } from '../../types';
@@ -66,6 +67,8 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
   const [entryMode, setEntryMode] = useState<DebtEntryMode>('opening_balance');
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState('');
+  const [assetNature, setAssetNature] = useState<DebtAssetNature>('none');
+  const [assetValueUSD, setAssetValueUSD] = useState<number>(0);
   const [formError, setFormError] = useState<string | null>(null);
 
   // Delete Confirmation State
@@ -87,6 +90,8 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
     setAmountUSD(0);
     setEntryMode('opening_balance');
     setIsBusiness(true);
+    setAssetNature('none');
+    setAssetValueUSD(0);
     setDate(new Date().toISOString().slice(0, 10));
     setNotes('');
     setFormError(null);
@@ -109,6 +114,8 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
         : 'non_cash_project');
     setEntryMode(derivedMode);
     setIsBusiness(d.isBusiness !== false);
+    setAssetNature(d.assetNature || 'none');
+    setAssetValueUSD(Number(d.assetValueUSD || 0));
     setDate(d.date ? d.date.slice(0, 10) : new Date().toISOString().slice(0, 10));
     setNotes(d.notes || '');
     setFormError(null);
@@ -138,6 +145,10 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
         : 'other_project_account';
 
     const effectiveIsBusiness = entryMode === 'non_cash_project' ? isBusiness : true;
+    const effectiveAssetNature: DebtAssetNature =
+      debtType === 'payable' && effectiveIsBusiness ? assetNature : 'none';
+    const effectiveAssetValueUSD =
+      effectiveAssetNature === 'owned_asset' && assetValueUSD > 0 ? assetValueUSD : undefined;
 
     try {
       if (editingDebt) {
@@ -154,6 +165,8 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
           isBusiness: effectiveIsBusiness,
           isOpeningBalance,
           entryMode,
+          assetNature: effectiveAssetNature,
+          assetValueUSD: effectiveAssetValueUSD,
           date,
           notes: notes.trim() || undefined,
           updatedAt: new Date().toISOString(),
@@ -174,6 +187,8 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
           isBusiness: effectiveIsBusiness,
           isOpeningBalance,
           entryMode,
+          assetNature: effectiveAssetNature,
+          assetValueUSD: effectiveAssetValueUSD,
         });
       }
 
@@ -515,6 +530,18 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
                         </span>
                       )}
 
+                      {d.assetNature === 'owned_asset' && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-100 dark:bg-cyan-950/60 text-cyan-700 dark:text-cyan-300">
+                          أصل / تجهيز مملوك للمشروع
+                        </span>
+                      )}
+
+                      {d.assetNature === 'expense_or_rental' && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-orange-100 dark:bg-orange-950/60 text-orange-700 dark:text-orange-300">
+                          مصروف / مركبة مستأجرة بالدين
+                        </span>
+                      )}
+
                       {d.creditAmount && d.creditAmount > 0 ? (
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300">
                           فائض دائن: {d.creditAmount.toLocaleString('en-US')} {d.currency}
@@ -847,6 +874,63 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
               </div>
             )}
           </div>
+
+          {debtType === 'payable' && (entryMode !== 'non_cash_project' || isBusiness) && (
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                طبيعة مقابل الالتزام في التقييم المالي:
+              </label>
+              <div className="grid grid-cols-1 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setAssetNature('none')}
+                  className={`py-2 px-3 rounded-lg text-right text-[11px] font-bold border transition cursor-pointer ${
+                    assetNature === 'none'
+                      ? 'bg-[#153243] text-white border-[#153243]'
+                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                  }`}
+                >
+                  التزام مالي / دين عادي للمشروع
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAssetNature('owned_asset')}
+                  className={`py-2 px-3 rounded-lg text-right text-[11px] font-bold border transition cursor-pointer ${
+                    assetNature === 'owned_asset'
+                      ? 'bg-cyan-700 text-white border-cyan-700'
+                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                  }`}
+                >
+                  مقابل أصل أو تجهيز مملوك للمشروع (مثل دواليب أو معدات)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAssetNature('expense_or_rental')}
+                  className={`py-2 px-3 rounded-lg text-right text-[11px] font-bold border transition cursor-pointer ${
+                    assetNature === 'expense_or_rental'
+                      ? 'bg-orange-700 text-white border-orange-700'
+                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                  }`}
+                >
+                  تكلفة مركبة مستأجرة / مصروف تشغيلي بالدين (ليس أصلاً مملوكاً)
+                </button>
+              </div>
+              {assetNature === 'owned_asset' && (
+                <div className="pt-1">
+                  <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                    قيمة الأصل المقدرة بالدولار ($) — اتركه 0 لاعتماد قيمة الدين تلقائياً:
+                  </label>
+                  <NumberInput
+                    value={assetValueUSD}
+                    onChange={setAssetValueUSD}
+                    min={0}
+                    step={5}
+                    placeholder="0"
+                  />
+                </div>
+              )}
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">

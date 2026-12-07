@@ -173,40 +173,49 @@ public class EscPosRasterHelper {
         return Bitmap.createBitmap(bitmap, 0, 0, width, Math.min(y, estimatedHeight));
     }
 
+    public static final int PAPER_WIDTH_58MM_DOTS = 384; // Standard 58mm print head width
+
     /**
-     * Builds the full Sales Invoice Receipt Bitmap (80mm / 576 dots) with Arabic RTL rendering.
-     * Respects:
-     * - Fixed USD: shows USD amounts without customer exchange rate.
-     * - RTL table alignment with correct line wrapping.
+     * Builds the full Sales Invoice Receipt Bitmap (80mm / 576 dots or 58mm / 384 dots) with Arabic RTL rendering.
+     * Consumes invoice.displaySummary computed by computeInvoiceDisplaySummary() so the thermal print
+     * matches the screen, copy-text, and PDF 100% across all 10 scenarios.
+     * - Fixed USD: NEVER prints any exchange rate!
      */
     public static Bitmap createInvoiceReceiptBitmap(JSONObject invoice, String centerName, String centerAddress, String centerPhone) {
-        int width = PAPER_WIDTH_80MM_DOTS;
+        String paperWidth = invoice.optString("paperWidth", "80mm");
+        int width = "58mm".equalsIgnoreCase(paperWidth) ? PAPER_WIDTH_58MM_DOTS : PAPER_WIDTH_80MM_DOTS;
+        boolean isNarrow = width < 500;
 
-        // Temporary canvas to measure
-        int initialHeight = 2200;
+        // Generous canvas height; trimmed at the end to exact used height
+        int initialHeight = 3600;
         Bitmap tempBitmap = Bitmap.createBitmap(width, initialHeight, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(tempBitmap);
         canvas.drawColor(Color.WHITE);
 
         TextPaint headerPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         headerPaint.setColor(Color.BLACK);
-        headerPaint.setTextSize(32f);
+        headerPaint.setTextSize(isNarrow ? 26f : 32f);
         headerPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
 
         TextPaint subHeaderPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         subHeaderPaint.setColor(Color.BLACK);
-        subHeaderPaint.setTextSize(22f);
+        subHeaderPaint.setTextSize(isNarrow ? 18f : 22f);
         subHeaderPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
 
         TextPaint boldBodyPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         boldBodyPaint.setColor(Color.BLACK);
-        boldBodyPaint.setTextSize(24f);
+        boldBodyPaint.setTextSize(isNarrow ? 20f : 24f);
         boldBodyPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
 
         TextPaint regularBodyPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         regularBodyPaint.setColor(Color.BLACK);
-        regularBodyPaint.setTextSize(22f);
+        regularBodyPaint.setTextSize(isNarrow ? 18f : 22f);
         regularBodyPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
+
+        TextPaint smallPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        smallPaint.setColor(Color.BLACK);
+        smallPaint.setTextSize(isNarrow ? 16f : 19f);
+        smallPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
 
         Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         linePaint.setColor(Color.BLACK);
@@ -230,9 +239,9 @@ public class EscPosRasterHelper {
         }
 
         // Header Divider
-        y += 10;
-        canvas.drawLine(15, y, width - 15, y, linePaint);
-        y += 20;
+        y += 8;
+        canvas.drawLine(14, y, width - 14, y, linePaint);
+        y += 16;
 
         // 2. Invoice Details (Metadata)
         String invoiceNumber = invoice.optString("invoiceNumber", "-");
@@ -243,23 +252,22 @@ public class EscPosRasterHelper {
         boolean isUSD = "USD".equalsIgnoreCase(currency);
         String currSymbol = isUSD ? "$" : "ل.س";
 
-        y = drawKeyValueRow(canvas, "رقم الفاتورة:", invoiceNumber, boldBodyPaint, width, y) + 8;
-        y = drawKeyValueRow(canvas, "التاريخ:", dateStr, regularBodyPaint, width, y) + 8;
-        y = drawKeyValueRow(canvas, "اسم العميل:", customerName, boldBodyPaint, width, y) + 8;
+        y = drawKeyValueRow(canvas, "رقم الفاتورة:", invoiceNumber, boldBodyPaint, width, y) + 6;
+        y = drawKeyValueRow(canvas, "التاريخ:", dateStr, regularBodyPaint, width, y) + 6;
+        y = drawKeyValueRow(canvas, "العميل:", customerName, boldBodyPaint, width, y) + 6;
         if (!customerShop.isEmpty()) {
-            y = drawKeyValueRow(canvas, "المحل:", customerShop, regularBodyPaint, width, y) + 8;
+            y = drawKeyValueRow(canvas, "المحل:", customerShop, regularBodyPaint, width, y) + 6;
         }
 
         // Table Divider
-        y += 10;
-        canvas.drawLine(15, y, width - 15, y, linePaint);
-        y += 18;
+        y += 8;
+        canvas.drawLine(14, y, width - 14, y, linePaint);
+        y += 14;
 
         // 3. Table Header
-        drawTableRow(canvas, "المنتج", "الكمية", "السعر", "الإجمالي", boldBodyPaint, width, y);
-        y += 30;
-        canvas.drawLine(15, y, width - 15, y, dashedPaint);
-        y += 15;
+        y = drawTableRow(canvas, "الصنف", "الكمية", "السعر", "الإجمالي", boldBodyPaint, width, y) + 8;
+        canvas.drawLine(14, y, width - 14, y, dashedPaint);
+        y += 12;
 
         // 4. Products Table Items
         JSONArray items = invoice.optJSONArray("items");
@@ -271,7 +279,7 @@ public class EscPosRasterHelper {
                 String prodName = item.optString("productName", "-");
                 int cartons = item.optInt("cartons", 0);
                 int pieces = item.optInt("pieces", 0);
-                String unit = item.optString("unit", "طرد");
+                String unit = item.optString("unit", "كرتونة");
                 int ppc = item.optInt("piecesPerCarton", 1);
                 if (ppc <= 0) ppc = 1;
                 double unitPrice = item.optDouble("unitPrice", 0.0);
@@ -286,78 +294,191 @@ public class EscPosRasterHelper {
 
                 if (cartons == 0 && pieces > 0) {
                     qtyStr = pieces + " ق";
-                    priceStr = formatNumber(piecePrice);
+                    priceStr = formatMoneyValue(piecePrice, isUSD);
                 } else if (cartons > 0 && pieces == 0) {
                     qtyStr = cartons + " " + unit;
-                    priceStr = formatNumber(unitPrice);
+                    priceStr = formatMoneyValue(unitPrice, isUSD);
                 } else if (cartons > 0 && pieces > 0) {
                     qtyStr = cartons + " ك + " + pieces + " ق";
-                    priceStr = formatNumber(unitPrice) + "ك / " + formatNumber(piecePrice) + "ق";
+                    priceStr = formatMoneyValue(unitPrice, isUSD);
                 } else {
                     qtyStr = "0 " + unit;
-                    priceStr = formatNumber(unitPrice);
+                    priceStr = formatMoneyValue(unitPrice, isUSD);
                 }
 
-                String totalStr = formatNumber(itemTotal);
-
-                drawTableRow(canvas, prodName, qtyStr, priceStr, totalStr, regularBodyPaint, width, y);
-                y += 32;
+                String totalStr = formatMoneyValue(itemTotal, isUSD);
+                y = drawTableRow(canvas, prodName, qtyStr, priceStr, totalStr, regularBodyPaint, width, y) + 6;
             }
         }
 
         // Totals Divider
-        y += 10;
-        canvas.drawLine(15, y, width - 15, y, linePaint);
-        y += 20;
+        y += 6;
+        canvas.drawLine(14, y, width - 14, y, linePaint);
+        y += 16;
 
-        // 5. Totals Block
-        double subtotal = invoice.optDouble("subtotal", 0.0);
-        double discount = invoice.optDouble("discount", 0.0);
-        double finalTotal = invoice.optDouble("finalTotal", 0.0);
-        double paidAmount = invoice.optDouble("paidAmount", 0.0);
-        double remainingDebt = invoice.optDouble("remainingDebt", 0.0);
-        double prevBalance = invoice.optDouble("previousCustomerBalance", 0.0);
+        // 5. Financial Summary Block (from displaySummary if provided)
+        JSONObject summary = invoice.optJSONObject("displaySummary");
+        if (summary != null) {
+            boolean showDiscount = summary.optBoolean("showDiscount", false);
+            double subtotal = summary.optDouble("subtotal", invoice.optDouble("subtotal", 0.0));
+            double discount = summary.optDouble("discount", invoice.optDouble("discount", 0.0));
+            double currentInvoiceTotal = summary.optDouble("currentInvoiceTotal", invoice.optDouble("finalTotal", 0.0));
+            boolean isFixedUSD = summary.optBoolean("isFixedUSD", false);
+            double fixedUSDAmount = summary.optDouble("fixedUSDAmount", 0.0);
 
-        if (prevBalance > 0) {
-            y = drawKeyValueRow(canvas, "رصيد سابق:", formatNumber(prevBalance) + " " + currSymbol, regularBodyPaint, width, y) + 8;
+            if (showDiscount) {
+                y = drawKeyValueRow(canvas, "المجموع قبل الخصم:", formatWithCurr(subtotal, currency), regularBodyPaint, width, y) + 6;
+                y = drawKeyValueRow(canvas, "الخصم:", "-" + formatWithCurr(discount, currency), regularBodyPaint, width, y) + 6;
+            }
+
+            String currentTotalStr = formatWithCurr(currentInvoiceTotal, currency);
+            if (isFixedUSD && !"USD".equalsIgnoreCase(currency) && fixedUSDAmount > 0) {
+                currentTotalStr += " ($" + formatMoneyValue(fixedUSDAmount, true) + ")";
+            }
+            y = drawKeyValueRow(canvas, "إجمالي الفاتورة الحالية:", currentTotalStr, boldBodyPaint, width, y) + 8;
+
+            double prevSYP = summary.optDouble("previousBalanceSYP", 0.0);
+            double prevUSD = summary.optDouble("previousBalanceUSD", 0.0);
+            double prevCreditSYP = summary.optDouble("previousCreditSYP", 0.0);
+            double prevCreditUSD = summary.optDouble("previousCreditUSD", 0.0);
+            double legacyPrev = summary.optDouble("legacyPreviousBalance", 0.0);
+
+            if (prevSYP > 0.5) {
+                y = drawKeyValueRow(canvas, "الرصيد السابق (ل.س):", formatMoneyValue(prevSYP, false) + " ل.س", regularBodyPaint, width, y) + 5;
+            }
+            if (prevUSD > 0.005) {
+                y = drawKeyValueRow(canvas, "الرصيد السابق (USD):", "$" + formatMoneyValue(prevUSD, true), regularBodyPaint, width, y) + 5;
+            }
+            if (prevSYP <= 0.5 && prevUSD <= 0.005 && legacyPrev > 0.01) {
+                y = drawKeyValueRow(canvas, "رصيد سابق:", formatWithCurr(legacyPrev, currency), regularBodyPaint, width, y) + 5;
+            }
+            if (prevCreditSYP > 0.5) {
+                y = drawKeyValueRow(canvas, "رصيد دائن سابق (ل.س):", formatMoneyValue(prevCreditSYP, false) + " ل.س", smallPaint, width, y) + 5;
+            }
+            if (prevCreditUSD > 0.005) {
+                y = drawKeyValueRow(canvas, "رصيد دائن سابق ($):", "$" + formatMoneyValue(prevCreditUSD, true), smallPaint, width, y) + 5;
+            }
+
+            double receivedAmount = summary.optDouble("receivedAmount", 0.0);
+            String receivedCurrency = summary.optString("receivedCurrency", currency);
+            String methodLabel = summary.optString("paymentMethodLabel", "نقداً");
+            y = drawKeyValueRow(canvas, "المبلغ المستلم (" + methodLabel + "):", formatWithCurr(receivedAmount, receivedCurrency), boldBodyPaint, width, y) + 6;
+
+            boolean hasSplit = summary.optBoolean("hasSplitPayment", false);
+            double allocCurr = summary.optDouble("allocatedToCurrentInInvoiceCurrency", 0.0);
+            double allocOldUSD = summary.optDouble("allocatedToOldUSD", 0.0);
+            double allocOldSYP = summary.optDouble("allocatedToOldSYP", 0.0);
+            double excessAmt = summary.optDouble("excessCreditAmount", 0.0);
+            String excessCurr = summary.optString("excessCreditCurrency", currency);
+
+            if (hasSplit) {
+                if (allocCurr > 0.0001) {
+                    y = drawKeyValueRow(canvas, "  • سداد من الفاتورة الحالية:", formatWithCurr(allocCurr, currency), smallPaint, width, y) + 4;
+                }
+                if (allocOldUSD > 0.0001) {
+                    y = drawKeyValueRow(canvas, "  • سداد من الدين القديم ($):", "$" + formatMoneyValue(allocOldUSD, true), smallPaint, width, y) + 4;
+                }
+                if (allocOldSYP > 0.5) {
+                    y = drawKeyValueRow(canvas, "  • سداد من الدين القديم (ل.س):", formatMoneyValue(allocOldSYP, false) + " ل.س", smallPaint, width, y) + 4;
+                }
+                if (excessAmt > 0.0001) {
+                    y = drawKeyValueRow(canvas, "  • فائض محفوظ كرصيد دائن:", formatWithCurr(excessAmt, excessCurr), smallPaint, width, y) + 4;
+                }
+            }
+
+            double creditApplied = summary.optDouble("creditApplied", 0.0);
+            if (creditApplied > 0.0001) {
+                y = drawKeyValueRow(canvas, "رصيد دائن مخصوم:", "-" + formatWithCurr(creditApplied, currency), regularBodyPaint, width, y) + 5;
+            }
+
+            double remCurr = summary.optDouble("remainingCurrentInvoice", 0.0);
+            if (remCurr > 0.0001) {
+                y = drawKeyValueRow(canvas, "المتبقي من الفاتورة الحالية:", formatWithCurr(remCurr, currency), boldBodyPaint, width, y) + 6;
+            }
+
+            y += 4;
+            canvas.drawLine(14, y, width - 14, y, dashedPaint);
+            y += 12;
+
+            double finalSYP = summary.optDouble("finalCustomerDebtSYP", 0.0);
+            double finalUSD = summary.optDouble("finalCustomerDebtUSD", 0.0);
+            double legacyFinal = summary.optDouble("legacyFinalCustomerBalance", 0.0);
+            double finalCredSYP = summary.optDouble("finalCustomerCreditSYP", 0.0);
+            double finalCredUSD = summary.optDouble("finalCustomerCreditUSD", 0.0);
+            boolean hasFinalDual = summary.optBoolean("hasFinalDualFields", false);
+
+            if (finalSYP > 0.5 || finalUSD > 0.005 || hasFinalDual) {
+                if (finalSYP > 0.5) {
+                    y = drawKeyValueRow(canvas, "الرصيد النهائي (ل.س):", formatMoneyValue(finalSYP, false) + " ل.س", boldBodyPaint, width, y) + 6;
+                }
+                if (finalUSD > 0.005) {
+                    y = drawKeyValueRow(canvas, "الرصيد النهائي ($):", "$" + formatMoneyValue(finalUSD, true), boldBodyPaint, width, y) + 6;
+                }
+                if (finalSYP <= 0.5 && finalUSD <= 0.005 && finalCredSYP <= 0.5 && finalCredUSD <= 0.005) {
+                    y = drawKeyValueRow(canvas, "حالة الحساب:", "خالص (0)", boldBodyPaint, width, y) + 6;
+                }
+            } else {
+                String finalBalStr = legacyFinal > 0.01 ? formatWithCurr(legacyFinal, currency) : "خالص (0)";
+                y = drawKeyValueRow(canvas, "الرصيد النهائي على العميل:", finalBalStr, boldBodyPaint, width, y) + 6;
+            }
+
+            if (finalCredSYP > 0.5) {
+                y = drawKeyValueRow(canvas, "رصيد دائن للعميل (ل.س):", formatMoneyValue(finalCredSYP, false) + " ل.س", boldBodyPaint, width, y) + 6;
+            }
+            if (finalCredUSD > 0.005) {
+                y = drawKeyValueRow(canvas, "رصيد دائن للعميل ($):", "$" + formatMoneyValue(finalCredUSD, true), boldBodyPaint, width, y) + 6;
+            }
+        } else {
+            // Fallback if displaySummary was not attached
+            double subtotal = invoice.optDouble("subtotal", 0.0);
+            double discount = invoice.optDouble("discount", 0.0);
+            double finalTotal = invoice.optDouble("finalTotal", 0.0);
+            double paidAmount = invoice.optDouble("paidAmount", 0.0);
+            double remainingDebt = invoice.optDouble("remainingDebt", 0.0);
+            double prevBalance = invoice.optDouble("previousCustomerBalance", 0.0);
+
+            if (discount > 0) {
+                y = drawKeyValueRow(canvas, "المجموع قبل الخصم:", formatMoneyValue(subtotal, isUSD) + " " + currSymbol, regularBodyPaint, width, y) + 6;
+                y = drawKeyValueRow(canvas, "الخصم:", "-" + formatMoneyValue(discount, isUSD) + " " + currSymbol, regularBodyPaint, width, y) + 6;
+            }
+            y = drawKeyValueRow(canvas, "إجمالي الفاتورة:", formatMoneyValue(finalTotal, isUSD) + " " + currSymbol, boldBodyPaint, width, y) + 8;
+            if (prevBalance > 0) {
+                y = drawKeyValueRow(canvas, "رصيد سابق:", formatMoneyValue(prevBalance, isUSD) + " " + currSymbol, regularBodyPaint, width, y) + 6;
+            }
+            y = drawKeyValueRow(canvas, "المدفوع:", formatMoneyValue(paidAmount, isUSD) + " " + currSymbol, boldBodyPaint, width, y) + 6;
+            double totalRemaining = (prevBalance > 0) ? (prevBalance + remainingDebt) : remainingDebt;
+            y = drawKeyValueRow(canvas, "الرصيد النهائي:", formatMoneyValue(totalRemaining, isUSD) + " " + currSymbol, boldBodyPaint, width, y) + 12;
         }
 
-        y = drawKeyValueRow(canvas, "المجموع:", formatNumber(finalTotal) + " " + currSymbol, boldBodyPaint, width, y) + 8;
-
-        if (discount > 0) {
-            y = drawKeyValueRow(canvas, "الخصم:", formatNumber(discount) + " " + currSymbol, regularBodyPaint, width, y) + 8;
-        }
-
-        y = drawKeyValueRow(canvas, "المدفوع:", formatNumber(paidAmount) + " " + currSymbol, boldBodyPaint, width, y) + 8;
-
-        double totalRemaining = (prevBalance > 0) ? (prevBalance + finalTotal - paidAmount) : remainingDebt;
-        y = drawKeyValueRow(canvas, "الباقي عليه:", formatNumber(totalRemaining) + " " + currSymbol, boldBodyPaint, width, y) + 15;
-
-        // IMPORTANT (Prompt Rule #8): If fixed in USD, NEVER print the exchange rate!
-        // We do NOT draw exchange rate here.
+        // IMPORTANT: NEVER print exchange rate on thermal receipts (especially Fixed USD)!
 
         // Footer Divider
-        canvas.drawLine(15, y, width - 15, y, linePaint);
-        y += 20;
+        y += 8;
+        canvas.drawLine(14, y, width - 14, y, linePaint);
+        y += 16;
 
         // 6. Notes & Footer
         String notes = invoice.optString("notes", "");
         if (!notes.isEmpty()) {
-            y = drawRtlText(canvas, "ملاحظات: " + notes, subHeaderPaint, width - 40, 20, y) + 12;
+            y = drawRtlText(canvas, "ملاحظات: " + notes, subHeaderPaint, width - 36, 18, y) + 12;
         }
 
-        y = drawCenteredText(canvas, "شكراً لتعاملكم معنا - مركز العطايا", subHeaderPaint, width, y) + 50;
+        String receiptFooter = invoice.optString("receiptFooter", "");
+        if (receiptFooter.isEmpty()) {
+            receiptFooter = "شكراً لتعاملكم معنا - " + nameStr;
+        }
+        y = drawCenteredText(canvas, receiptFooter, subHeaderPaint, width, y) + 50;
 
         return Bitmap.createBitmap(tempBitmap, 0, 0, width, Math.min(y, initialHeight));
     }
 
     private static int drawCenteredText(Canvas canvas, String text, TextPaint paint, int width, int y) {
-        StaticLayout layout = StaticLayout.Builder.obtain(text, 0, text.length(), paint, width - 40)
+        StaticLayout layout = StaticLayout.Builder.obtain(text, 0, text.length(), paint, width - 32)
                 .setAlignment(Layout.Alignment.ALIGN_CENTER)
                 .setTextDirection(TextDirectionHeuristics.RTL)
                 .build();
         canvas.save();
-        canvas.translate(20, y);
+        canvas.translate(16, y);
         layout.draw(canvas);
         canvas.restore();
         return y + layout.getHeight();
@@ -376,41 +497,58 @@ public class EscPosRasterHelper {
     }
 
     private static int drawKeyValueRow(Canvas canvas, String label, String value, TextPaint paint, int width, int y) {
-        // Draw label on the right (RTL), value on the left
-        canvas.drawText(label, width - 25 - paint.measureText(label), y + 20, paint);
-        canvas.drawText(value, 25, y + 20, paint);
-        return y + 24;
+        int labelMaxW = (int) (width * 0.56f);
+        StaticLayout labelLayout = StaticLayout.Builder.obtain(label, 0, label.length(), paint, labelMaxW)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setTextDirection(TextDirectionHeuristics.RTL)
+                .build();
+        canvas.save();
+        canvas.translate(width - 16 - labelMaxW, y);
+        labelLayout.draw(canvas);
+        canvas.restore();
+
+        canvas.drawText(value, 16, y + Math.max(20, labelLayout.getHeight() - 4), paint);
+        return y + Math.max(26, labelLayout.getHeight() + 2);
     }
 
-    private static void drawTableRow(Canvas canvas, String colProd, String colQty, String colPrice, String colTotal, TextPaint paint, int width, int y) {
-        // 80mm column distribution:
-        // Right: Product name (width: ~220)
-        // Mid-Right: Qty (width: ~110)
-        // Mid-Left: Price (width: ~110)
-        // Left: Total (width: ~110)
-        float totalWidth = paint.measureText(colTotal);
-        canvas.drawText(colTotal, 20, y + 18, paint);
+    private static int drawTableRow(Canvas canvas, String colProd, String colQty, String colPrice, String colTotal, TextPaint paint, int width, int y) {
+        boolean isNarrow = width < 500;
+        int totalX = 14;
+        int priceX = isNarrow ? 98 : 138;
+        int qtyX = isNarrow ? 178 : 255;
+        int prodWidth = Math.max(90, width - 14 - (qtyX + (isNarrow ? 68 : 95)));
 
-        float priceWidth = paint.measureText(colPrice);
-        canvas.drawText(colPrice, 150, y + 18, paint);
+        StaticLayout prodLayout = StaticLayout.Builder.obtain(colProd, 0, colProd.length(), paint, prodWidth)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setTextDirection(TextDirectionHeuristics.RTL)
+                .build();
+        canvas.save();
+        canvas.translate(width - 14 - prodWidth, y);
+        prodLayout.draw(canvas);
+        canvas.restore();
 
-        float qtyWidth = paint.measureText(colQty);
-        canvas.drawText(colQty, 270, y + 18, paint);
+        float baselineY = y + (isNarrow ? 18f : 20f);
+        canvas.drawText(colTotal, totalX, baselineY, paint);
+        canvas.drawText(colPrice, priceX, baselineY, paint);
+        canvas.drawText(colQty, qtyX, baselineY, paint);
 
-        // Product name on right (truncated if exceeds)
-        String trimmedProd = colProd;
-        if (trimmedProd.length() > 14) {
-            trimmedProd = trimmedProd.substring(0, 13) + "…";
-        }
-        float prodWidth = paint.measureText(trimmedProd);
-        canvas.drawText(trimmedProd, width - 20 - prodWidth, y + 18, paint);
+        return y + Math.max(isNarrow ? 24 : 28, prodLayout.getHeight() + 2);
     }
 
-    private static String formatNumber(double num) {
-        if (num == (long) num) {
-            return String.format("%,d", (long) num);
-        } else {
-            return String.format("%,.2f", num);
+    private static String formatWithCurr(double num, String currency) {
+        boolean usd = "USD".equalsIgnoreCase(currency);
+        String formatted = formatMoneyValue(num, usd);
+        return usd ? ("$" + formatted) : (formatted + " ل.س");
+    }
+
+    private static String formatMoneyValue(double num, boolean isUSD) {
+        if (!isUSD) {
+            return String.format("%,d", Math.round(num));
         }
+        double rounded = Math.round(num * 100.0) / 100.0;
+        if (Math.abs(rounded - Math.round(rounded)) < 0.005) {
+            return String.format("%,d", Math.round(rounded));
+        }
+        return String.format("%,.2f", rounded);
     }
 }

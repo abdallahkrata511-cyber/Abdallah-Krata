@@ -506,7 +506,13 @@ export function computeTrueProjectValuation(
   const paidExpensesInUSD = round2(paidExpensesUSD + (rate > 0 ? paidExpensesSYP / rate : 0));
   const accruedExpensesInUSD = round2(accruedExpensesUSD + (rate > 0 ? accruedExpensesSYP / rate : 0));
   const specialExpensesInUSD = round2(specialExpensesUSD + (rate > 0 ? specialExpensesSYP / rate : 0));
-  const totalExpensesInUSD = round2(paidExpensesInUSD + accruedExpensesInUSD + specialExpensesInUSD);
+  const creditEquipmentAndRentalExpensesInUSD = round2(recon.creditEquipmentAndRentalExpensesInUSD || 0);
+  const totalExpensesInUSD = round2(
+    paidExpensesInUSD +
+      accruedExpensesInUSD +
+      specialExpensesInUSD +
+      creditEquipmentAndRentalExpensesInUSD
+  );
 
   // --------------------------------------------------------------------------
   // 4. Assets & Liabilities Drilldowns
@@ -634,9 +640,10 @@ export function computeTrueProjectValuation(
     }
   }
 
-  // Other & Personal Debts Drilldowns + Non-Project Exclusion Count
+  // Other & Personal Debts Drilldowns + Equipment Assets & Credit Rental Expenses + Non-Project Exclusion Count
   const otherReceivablesDrillItems: ValuationDrilldownRecord[] = [];
   const otherPayablesDrillItems: ValuationDrilldownRecord[] = [];
+  const equipmentAssetDrillItems: ValuationDrilldownRecord[] = [];
   let excludedNonProjectDebtsCount = 0;
 
   for (const d of deps.otherDebts.filter((x) => isBeforeDate(x.date))) {
@@ -645,6 +652,41 @@ export function computeTrueProjectValuation(
       continue;
     }
     const r = resolveOtherDebtAmounts(d);
+    const assetNature = d.type === 'payable' ? (d.assetNature || 'none') : 'none';
+    const origDebtInUSD = r.amountUSD + (rate > 0 ? r.amountSYP / rate : 0);
+
+    if (assetNature === 'owned_asset') {
+      const hasCustomVal = (d.assetValueUSD || 0) > 0 || (d.assetValueSYP || 0) > 0;
+      const eqVal = round2(
+        hasCustomVal
+          ? (d.assetValueUSD || 0) + (rate > 0 ? (d.assetValueSYP || 0) / rate : 0)
+          : origDebtInUSD
+      );
+      equipmentAssetDrillItems.push({
+        id: 'eq_' + d.id,
+        title: `أصل / تجهيز مملوك للمشروع: ${d.personName}`,
+        date: d.date,
+        counterparty: d.personName,
+        originalAmount: eqVal,
+        originalCurrency: 'USD',
+        equivalentUSD: eqVal,
+        category: 'معدات وتجهيزات',
+        notes: d.notes,
+      });
+    } else if (assetNature === 'expense_or_rental') {
+      allExpensesDrillItems.push({
+        id: 'exp_credit_' + d.id,
+        title: `مصروف تشغيلي / مركبة مستأجرة بالدين: ${d.personName}`,
+        date: d.date,
+        counterparty: d.personName,
+        originalAmount: r.amountUSD > 0 ? r.amountUSD : r.amountSYP,
+        originalCurrency: r.amountUSD > 0 ? 'USD' : 'SYP',
+        equivalentUSD: round2(origDebtInUSD),
+        category: 'مصروف تشغيلي بالدين',
+        notes: d.notes,
+      });
+    }
+
     if (r.remainingSYP <= 0 && r.remainingUSD <= 0) continue;
     const eqUSD = round2(r.remainingUSD + (rate > 0 ? r.remainingSYP / rate : 0));
     const rec: ValuationDrilldownRecord = {
@@ -668,9 +710,44 @@ export function computeTrueProjectValuation(
       continue;
     }
     const r = resolvePersonalDebtAmounts(pd);
+    const pdType = pd.type || 'payable';
+    const assetNature = pdType === 'payable' ? (pd.assetNature || 'none') : 'none';
+    const origDebtInUSD = r.amountUSD + (rate > 0 ? r.amountSYP / rate : 0);
+
+    if (assetNature === 'owned_asset') {
+      const hasCustomVal = (pd.assetValueUSD || 0) > 0 || (pd.assetValueSYP || 0) > 0;
+      const eqVal = round2(
+        hasCustomVal
+          ? (pd.assetValueUSD || 0) + (rate > 0 ? (pd.assetValueSYP || 0) / rate : 0)
+          : origDebtInUSD
+      );
+      equipmentAssetDrillItems.push({
+        id: 'eq_' + pd.id,
+        title: `أصل / تجهيز مملوك للمشروع: ${pd.personName}`,
+        date: pd.date,
+        counterparty: pd.personName,
+        originalAmount: eqVal,
+        originalCurrency: 'USD',
+        equivalentUSD: eqVal,
+        category: 'معدات وتجهيزات',
+        notes: pd.notes,
+      });
+    } else if (assetNature === 'expense_or_rental') {
+      allExpensesDrillItems.push({
+        id: 'exp_credit_' + pd.id,
+        title: `مصروف تشغيلي / مركبة مستأجرة بالدين: ${pd.personName}`,
+        date: pd.date,
+        counterparty: pd.personName,
+        originalAmount: r.amountUSD > 0 ? r.amountUSD : r.amountSYP,
+        originalCurrency: r.amountUSD > 0 ? 'USD' : 'SYP',
+        equivalentUSD: round2(origDebtInUSD),
+        category: 'مصروف تشغيلي بالدين',
+        notes: pd.notes,
+      });
+    }
+
     if (r.remainingSYP <= 0 && r.remainingUSD <= 0) continue;
     const eqUSD = round2(r.remainingUSD + (rate > 0 ? r.remainingSYP / rate : 0));
-    const pdType = pd.type || 'payable';
     const rec: ValuationDrilldownRecord = {
       id: pd.id,
       title: `${pd.personName} (${pd.isOpeningBalance ? 'افتتاحي' : 'دين مشروع'})`,
@@ -727,9 +804,10 @@ export function computeTrueProjectValuation(
   const salesDrillItems: ValuationDrilldownRecord[] = [];
 
   for (const inv of filteredInvoices) {
-    const invRate = inv.exchangeRate || defaultSettingsExchangeRate;
-    const grossBeforeDiscUSD =
-      inv.currency === 'USD' ? inv.subtotal || inv.finalTotal : invRate > 0 ? (inv.subtotal || inv.finalTotal) / invRate : 0;
+    const invRate =
+      inv.isFixedUSD && inv.fixedExchangeRate && inv.fixedExchangeRate > 0
+        ? inv.fixedExchangeRate
+        : inv.exchangeRate || defaultSettingsExchangeRate;
     const discUSD = inv.discount
       ? inv.currency === 'USD'
         ? inv.discount
@@ -737,7 +815,22 @@ export function computeTrueProjectValuation(
         ? inv.discount / invRate
         : 0
       : 0;
-    const saleUSD = inv.currency === 'USD' ? inv.finalTotal : invRate > 0 ? inv.finalTotal / invRate : 0;
+    const saleUSD =
+      inv.isFixedUSD && inv.fixedUSDAmount !== undefined
+        ? inv.fixedUSDAmount
+        : inv.currency === 'USD'
+        ? inv.finalTotal
+        : invRate > 0
+        ? inv.finalTotal / invRate
+        : 0;
+    const grossBeforeDiscUSD =
+      inv.isFixedUSD && inv.fixedUSDAmount !== undefined
+        ? inv.fixedUSDAmount + discUSD
+        : inv.currency === 'USD'
+        ? inv.subtotal || inv.finalTotal
+        : invRate > 0
+        ? (inv.subtotal || inv.finalTotal) / invRate
+        : 0;
     grossSalesRevenueUSD += grossBeforeDiscUSD;
     invoiceDiscountsUSD += discUSD;
 
@@ -1030,6 +1123,13 @@ export function computeTrueProjectValuation(
       totalUSD: round2(recon.supplierAdvancesInUSD || 0),
       items: suppAdvDrillItems,
     },
+    equipment_assets: {
+      key: 'equipment_assets',
+      title: 'معدات وتجهيزات مملوكة للمشروع',
+      subtitle: 'تجهيزات وأصول مملوكة تم تسجيلها ضمن أصول المشروع دون حذف التزامها',
+      totalUSD: round2(recon.equipmentAndFixedAssetsUSD || 0),
+      items: equipmentAssetDrillItems,
+    },
     supplier_debts: {
       key: 'supplier_debts',
       title: 'ديون الموردين المستحقة على المشروع',
@@ -1137,6 +1237,7 @@ export function computeTrueProjectValuation(
       supplierAdvancesSYP: Math.round(recon.supplierAdvancesSYP || 0),
       supplierAdvancesUSD: round2(recon.supplierAdvancesUSD || 0),
       supplierAdvancesInUSD: round2(recon.supplierAdvancesInUSD || 0),
+      equipmentAndFixedAssetsUSD: round2(recon.equipmentAndFixedAssetsUSD || 0),
       totalAssetsUSD,
       totalAssetsSYP: Math.round(totalAssetsUSD * rate),
     },
@@ -1193,6 +1294,7 @@ export function computeTrueProjectValuation(
       specialExpensesSYP: Math.round(specialExpensesSYP),
       specialExpensesUSD: round2(specialExpensesUSD),
       specialExpensesInUSD,
+      creditEquipmentAndRentalExpensesInUSD,
       totalExpensesInUSD,
       operatingProfitUSD,
       inventoryAuditImpactUSD,

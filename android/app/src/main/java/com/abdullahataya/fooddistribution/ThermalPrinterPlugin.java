@@ -1,39 +1,53 @@
 package com.abdullahataya.fooddistribution;
 
 import android.Manifest;
+import android.app.PendingIntent;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothSocket;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.hardware.usb.UsbConstants;
+import android.hardware.usb.UsbDevice;
+import android.hardware.usb.UsbDeviceConnection;
+import android.hardware.usb.UsbEndpoint;
+import android.hardware.usb.UsbInterface;
+import android.hardware.usb.UsbManager;
 import android.os.Build;
 import android.util.Base64;
 import android.util.Log;
 
 import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 
 import org.json.JSONObject;
 
 import java.io.IOException;
 import java.io.OutputStream;
 import java.lang.reflect.Method;
+import java.util.HashMap;
 import java.util.Set;
 import java.util.UUID;
 
 /**
  * ThermalPrinterPlugin:
- * Direct Android Native Bluetooth Classic (RFCOMM / SPP) plugin for Capacitor.
- * Specifically built for Xprinter XP-P801A (80mm) and compatible ESC/POS thermal printers.
+ * Direct Android Native Bluetooth Classic (RFCOMM / SPP) & USB Host OTG plugin for Capacitor.
+ * Built for Xprinter XP-P801A (80mm), 58mm thermal printers, and USB OTG ESC/POS printers.
  */
 @CapacitorPlugin(
         name = "ThermalPrinter",
@@ -45,14 +59,23 @@ import java.util.UUID;
 public class ThermalPrinterPlugin extends Plugin {
 
     private static final String TAG = "ThermalPrinterPlugin";
-    // Standard Serial Port Profile (SPP) UUID used by Xprinter and almost all ESC/POS Bluetooth printers
     private static final UUID SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805f9b34fb");
     private static final String PREFS_NAME = "AlAtayaPrinterPrefs";
     private static final String KEY_SAVED_MAC = "saved_printer_mac";
     private static final String KEY_SAVED_NAME = "saved_printer_name";
+    private static final String KEY_CONN_TYPE = "saved_printer_conn_type";
+    private static final String KEY_SAVED_USB_ID = "saved_printer_usb_id";
+    private static final String ACTION_USB_PERMISSION = "com.abdullahataya.fooddistribution.USB_PERMISSION";
 
     private BluetoothSocket bluetoothSocket = null;
     private OutputStream outputStream = null;
+
+    private UsbDevice usbDevice = null;
+    private UsbInterface usbInterface = null;
+    private UsbEndpoint usbOutEndpoint = null;
+    private UsbDeviceConnection usbConnection = null;
+
+    private String activeConnectionType = null; // "bluetooth" | "usb"
     private String connectedDeviceName = null;
     private String connectedDeviceAddress = null;
 
@@ -65,6 +88,24 @@ public class ThermalPrinterPlugin extends Plugin {
             return ActivityCompat.checkSelfPermission(getContext(), Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
         }
         return true;
+    }
+
+    @PermissionCallback
+    private void onBluetoothPermForPaired(PluginCall call) {
+        if (getPermissionState("bluetooth_connect") == PermissionState.GRANTED || hasConnectPermission()) {
+            fetchAndResolvePairedDevices(call);
+        } else {
+            call.reject("يرجى منح صلاحية البلوتوث (الأجهزة القريبة) للتطبيق من إعدادات الهاتف للوصول إلى الطابعات المقترنة.");
+        }
+    }
+
+    @PermissionCallback
+    private void onBluetoothPermForConnect(PluginCall call) {
+        if (getPermissionState("bluetooth_connect") == PermissionState.GRANTED || hasConnectPermission()) {
+            connectBluetoothInternal(call);
+        } else {
+            call.reject("تم رفض صلاحية الاتصال بالبلوتوث (BLUETOOTH_CONNECT).");
+        }
     }
 
     @PluginMethod
@@ -81,10 +122,19 @@ public class ThermalPrinterPlugin extends Plugin {
         }
 
         if (!hasConnectPermission()) {
-            call.reject("يرجى منح صلاحية الاتصال بالبلوتوث (BLUETOOTH_CONNECT) للتطبيق");
+            requestPermissionForAlias("bluetooth_connect", call, "onBluetoothPermForPaired");
             return;
         }
 
+        fetchAndResolvePairedDevices(call);
+    }
+
+    private void fetchAndResolvePairedDevices(PluginCall call) {
+        BluetoothAdapter adapter = getAdapter();
+        if (adapter == null) {
+            call.reject("الجهاز لا يدعم البلوتوث");
+            return;
+        }
         try {
             Set<BluetoothDevice> pairedDevices = adapter.getBondedDevices();
             JSArray devicesList = new JSArray();
@@ -117,7 +167,75 @@ public class ThermalPrinterPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void getUsbDevices(PluginCall call) {
+        try {
+            UsbManager usbManager = (UsbManager) getContext().getSystemService(Context.USB_SERVICE);
+            JSArray list = new JSArray();
+            if (usbManager != null) {
+                HashMap<String, UsbDevice> deviceMap = usbManager.getDeviceList();
+                if (deviceMap != null) {
+                    for (UsbDevice dev : deviceMap.values()) {
+                        boolean isPrinterOrBulkOut = hasPrinterOrBulkOutInterface(dev);
+                        if (!isPrinterOrBulkOut) continue;
+
+                        JSObject obj = new JSObject();
+                        obj.put("deviceId", dev.getDeviceId());
+                        obj.put("deviceName", dev.getDeviceName());
+                        String prodName = null;
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                            prodName = dev.getProductName();
+                        }
+                        if (prodName == null || prodName.trim().isEmpty()) {
+                            prodName = "طابعة USB (" + dev.getVendorId() + ":" + dev.getProductId() + ")";
+                        }
+                        obj.put("productName", prodName);
+                        obj.put("vendorId", dev.getVendorId());
+                        obj.put("productId", dev.getProductId());
+                        obj.put("hasPermission", usbManager.hasPermission(dev));
+                        list.put(obj);
+                    }
+                }
+            }
+            JSObject ret = new JSObject();
+            ret.put("devices", list);
+            call.resolve(ret);
+        } catch (Exception e) {
+            Log.e(TAG, "Error listing USB devices", e);
+            call.reject("تعذر جلب أجهزة USB: " + e.getMessage());
+        }
+    }
+
+    private boolean hasPrinterOrBulkOutInterface(UsbDevice dev) {
+        if (dev == null) return false;
+        for (int i = 0; i < dev.getInterfaceCount(); i++) {
+            UsbInterface intf = dev.getInterface(i);
+            for (int e = 0; e < intf.getEndpointCount(); e++) {
+                UsbEndpoint ep = intf.getEndpoint(e);
+                if (ep.getType() == UsbConstants.USB_ENDPOINT_XFER_BULK && ep.getDirection() == UsbConstants.USB_DIR_OUT) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    @PluginMethod
     public void connect(PluginCall call) {
+        BluetoothAdapter adapter = getAdapter();
+        if (adapter == null || !adapter.isEnabled()) {
+            call.reject("البلوتوث غير مفعّل");
+            return;
+        }
+
+        if (!hasConnectPermission()) {
+            requestPermissionForAlias("bluetooth_connect", call, "onBluetoothPermForConnect");
+            return;
+        }
+
+        connectBluetoothInternal(call);
+    }
+
+    private void connectBluetoothInternal(PluginCall call) {
         String address = call.getString("address");
         SharedPreferences prefs = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
 
@@ -136,30 +254,25 @@ public class ThermalPrinterPlugin extends Plugin {
             return;
         }
 
-        if (!hasConnectPermission()) {
-            call.reject("صلاحية البلوتوث غير ممنوحة");
-            return;
-        }
-
         final String targetMac = address.trim();
 
-        // Run connection in background thread
         new Thread(() -> {
             try {
-                // If already connected to target, check if still alive
-                if (bluetoothSocket != null && bluetoothSocket.isConnected() && targetMac.equalsIgnoreCase(connectedDeviceAddress)) {
+                if ("bluetooth".equals(activeConnectionType)
+                        && bluetoothSocket != null
+                        && bluetoothSocket.isConnected()
+                        && targetMac.equalsIgnoreCase(connectedDeviceAddress)) {
                     JSObject ret = new JSObject();
                     ret.put("success", true);
                     ret.put("deviceName", connectedDeviceName);
                     ret.put("address", connectedDeviceAddress);
+                    ret.put("connectionType", "bluetooth");
                     call.resolve(ret);
                     return;
                 }
 
-                // Close any existing connection cleanly
                 closeConnection();
-
-                adapter.cancelDiscovery(); // Essential for fast and reliable connection
+                adapter.cancelDiscovery();
 
                 BluetoothDevice device = adapter.getRemoteDevice(targetMac);
                 String devName = device.getName() != null ? device.getName() : "طابعة حرارية";
@@ -190,16 +303,16 @@ public class ThermalPrinterPlugin extends Plugin {
 
                 bluetoothSocket = socket;
                 outputStream = socket.getOutputStream();
+                activeConnectionType = "bluetooth";
                 connectedDeviceName = devName;
                 connectedDeviceAddress = targetMac;
 
-                // Save MAC and Name
                 prefs.edit()
                         .putString(KEY_SAVED_MAC, targetMac)
                         .putString(KEY_SAVED_NAME, devName)
+                        .putString(KEY_CONN_TYPE, "bluetooth")
                         .apply();
 
-                // Send ESC @ (Initialize)
                 try {
                     outputStream.write(new byte[]{0x1B, 0x40});
                     outputStream.flush();
@@ -209,6 +322,7 @@ public class ThermalPrinterPlugin extends Plugin {
                 ret.put("success", true);
                 ret.put("deviceName", devName);
                 ret.put("address", targetMac);
+                ret.put("connectionType", "bluetooth");
                 call.resolve(ret);
 
             } catch (SecurityException e) {
@@ -222,6 +336,167 @@ public class ThermalPrinterPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void connectUsb(PluginCall call) {
+        UsbManager usbManager = (UsbManager) getContext().getSystemService(Context.USB_SERVICE);
+        if (usbManager == null) {
+            call.reject("خدمة USB غير متوفرة على هذا الجهاز.");
+            return;
+        }
+
+        Integer reqId = call.getInt("deviceId");
+        HashMap<String, UsbDevice> map = usbManager.getDeviceList();
+        UsbDevice target = null;
+
+        if (map != null) {
+            for (UsbDevice dev : map.values()) {
+                if (reqId != null && dev.getDeviceId() == reqId) {
+                    target = dev;
+                    break;
+                }
+                if (reqId == null && hasPrinterOrBulkOutInterface(dev)) {
+                    target = dev;
+                    break;
+                }
+            }
+        }
+
+        if (target == null) {
+            call.reject("لم يتم العثور على طابعة USB متصلة. تأكد من توصيل كابل OTG وتشغيل الطابعة.");
+            return;
+        }
+
+        final UsbDevice selectedDevice = target;
+        if (usbManager.hasPermission(selectedDevice)) {
+            openUsbConnectionAsync(selectedDevice, call);
+            return;
+        }
+
+        Context ctx = getContext();
+        BroadcastReceiver usbPermReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (!ACTION_USB_PERMISSION.equals(intent.getAction())) return;
+                try {
+                    ctx.unregisterReceiver(this);
+                } catch (Exception ignored) {}
+                boolean granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
+                if (granted) {
+                    openUsbConnectionAsync(selectedDevice, call);
+                } else {
+                    call.reject("تم رفض صلاحية الوصول إلى طابعة USB.");
+                }
+            }
+        };
+
+        IntentFilter filter = new IntentFilter(ACTION_USB_PERMISSION);
+        ContextCompat.registerReceiver(ctx, usbPermReceiver, filter, ContextCompat.RECEIVER_EXPORTED);
+
+        Intent permIntent = new Intent(ACTION_USB_PERMISSION);
+        permIntent.setPackage(ctx.getPackageName());
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            flags |= PendingIntent.FLAG_MUTABLE;
+        }
+        PendingIntent pendingIntent = PendingIntent.getBroadcast(ctx, 0, permIntent, flags);
+        usbManager.requestPermission(selectedDevice, pendingIntent);
+    }
+
+    private void openUsbConnectionAsync(UsbDevice target, PluginCall call) {
+        new Thread(() -> {
+            try {
+                if (!openUsbDeviceSync(target)) {
+                    call.reject("تعذر فتح واجهة الاتصال بطابعة USB أو العثور على منفذ الطباعة (Bulk OUT).");
+                    return;
+                }
+                String name = null;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    name = target.getProductName();
+                }
+                if (name == null || name.trim().isEmpty()) {
+                    name = "طابعة USB حرارية";
+                }
+                connectedDeviceName = name;
+                connectedDeviceAddress = "USB:" + target.getDeviceId();
+
+                SharedPreferences prefs = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                prefs.edit()
+                        .putString(KEY_SAVED_NAME, name)
+                        .putString(KEY_CONN_TYPE, "usb")
+                        .putInt(KEY_SAVED_USB_ID, target.getDeviceId())
+                        .apply();
+
+                writeToActivePrinter(new byte[]{0x1B, 0x40});
+
+                JSObject ret = new JSObject();
+                ret.put("success", true);
+                ret.put("deviceName", name);
+                ret.put("deviceId", target.getDeviceId());
+                ret.put("connectionType", "usb");
+                call.resolve(ret);
+            } catch (Exception e) {
+                Log.e(TAG, "USB open failed", e);
+                call.reject("فشل الاتصال بطابعة USB: " + e.getMessage());
+            }
+        }).start();
+    }
+
+    private boolean openUsbDeviceSync(UsbDevice target) {
+        UsbManager usbManager = (UsbManager) getContext().getSystemService(Context.USB_SERVICE);
+        if (usbManager == null || target == null || !usbManager.hasPermission(target)) return false;
+
+        UsbInterface chosenIntf = null;
+        UsbEndpoint chosenOut = null;
+
+        // First pass: USB printer class interface
+        for (int i = 0; i < target.getInterfaceCount(); i++) {
+            UsbInterface intf = target.getInterface(i);
+            if (intf.getInterfaceClass() == UsbConstants.USB_CLASS_PRINTER) {
+                for (int e = 0; e < intf.getEndpointCount(); e++) {
+                    UsbEndpoint ep = intf.getEndpoint(e);
+                    if (ep.getType() == UsbConstants.USB_ENDPOINT_XFER_BULK && ep.getDirection() == UsbConstants.USB_DIR_OUT) {
+                        chosenIntf = intf;
+                        chosenOut = ep;
+                        break;
+                    }
+                }
+            }
+            if (chosenOut != null) break;
+        }
+
+        // Second pass: any bulk OUT interface
+        if (chosenOut == null) {
+            for (int i = 0; i < target.getInterfaceCount(); i++) {
+                UsbInterface intf = target.getInterface(i);
+                for (int e = 0; e < intf.getEndpointCount(); e++) {
+                    UsbEndpoint ep = intf.getEndpoint(e);
+                    if (ep.getType() == UsbConstants.USB_ENDPOINT_XFER_BULK && ep.getDirection() == UsbConstants.USB_DIR_OUT) {
+                        chosenIntf = intf;
+                        chosenOut = ep;
+                        break;
+                    }
+                }
+                if (chosenOut != null) break;
+            }
+        }
+
+        if (chosenIntf == null || chosenOut == null) return false;
+
+        closeConnection();
+        UsbDeviceConnection conn = usbManager.openDevice(target);
+        if (conn == null || !conn.claimInterface(chosenIntf, true)) {
+            if (conn != null) conn.close();
+            return false;
+        }
+
+        usbDevice = target;
+        usbInterface = chosenIntf;
+        usbOutEndpoint = chosenOut;
+        usbConnection = conn;
+        activeConnectionType = "usb";
+        return true;
+    }
+
+    @PluginMethod
     public void disconnect(PluginCall call) {
         closeConnection();
         JSObject ret = new JSObject();
@@ -231,11 +506,13 @@ public class ThermalPrinterPlugin extends Plugin {
 
     @PluginMethod
     public void isConnected(PluginCall call) {
-        boolean connected = bluetoothSocket != null && bluetoothSocket.isConnected();
+        boolean btConnected = "bluetooth".equals(activeConnectionType) && bluetoothSocket != null && bluetoothSocket.isConnected();
+        boolean usbConnected = "usb".equals(activeConnectionType) && usbConnection != null && usbOutEndpoint != null;
         JSObject ret = new JSObject();
-        ret.put("connected", connected);
+        ret.put("connected", btConnected || usbConnected);
         ret.put("deviceName", connectedDeviceName);
         ret.put("address", connectedDeviceAddress);
+        ret.put("connectionType", activeConnectionType);
         call.resolve(ret);
     }
 
@@ -244,11 +521,13 @@ public class ThermalPrinterPlugin extends Plugin {
         SharedPreferences prefs = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         String mac = prefs.getString(KEY_SAVED_MAC, null);
         String name = prefs.getString(KEY_SAVED_NAME, null);
+        String connType = prefs.getString(KEY_CONN_TYPE, "bluetooth");
 
         JSObject ret = new JSObject();
-        ret.put("hasSaved", mac != null);
+        ret.put("hasSaved", mac != null || "usb".equals(connType));
         ret.put("address", mac);
         ret.put("name", name);
+        ret.put("connectionType", connType);
         call.resolve(ret);
     }
 
@@ -260,12 +539,10 @@ public class ThermalPrinterPlugin extends Plugin {
                     return;
                 }
 
-                // Generate native Android Arabic bitmap
                 Bitmap testBitmap = EscPosRasterHelper.createTestReceiptBitmap();
                 byte[] rasterBytes = EscPosRasterHelper.bitmapToEscPosRaster(testBitmap);
 
-                outputStream.write(rasterBytes);
-                outputStream.flush();
+                writeToActivePrinter(rasterBytes);
 
                 JSObject ret = new JSObject();
                 ret.put("success", true);
@@ -297,7 +574,6 @@ public class ThermalPrinterPlugin extends Plugin {
 
                 JSONObject invoiceJson = new JSONObject(invoiceData.toString());
 
-                // Generate native Android Arabic bitmap with StaticLayout (proper RTL and Arabic shaping)
                 Bitmap invoiceBitmap = EscPosRasterHelper.createInvoiceReceiptBitmap(
                         invoiceJson,
                         centerName,
@@ -307,8 +583,7 @@ public class ThermalPrinterPlugin extends Plugin {
 
                 byte[] rasterBytes = EscPosRasterHelper.bitmapToEscPosRaster(invoiceBitmap);
 
-                outputStream.write(rasterBytes);
-                outputStream.flush();
+                writeToActivePrinter(rasterBytes);
 
                 JSObject ret = new JSObject();
                 ret.put("success", true);
@@ -335,8 +610,7 @@ public class ThermalPrinterPlugin extends Plugin {
                 }
 
                 byte[] data = Base64.decode(base64Data, Base64.DEFAULT);
-                outputStream.write(data);
-                outputStream.flush();
+                writeToActivePrinter(data);
 
                 JSObject ret = new JSObject();
                 ret.put("success", true);
@@ -348,23 +622,78 @@ public class ThermalPrinterPlugin extends Plugin {
         }).start();
     }
 
+    private synchronized void writeToActivePrinter(byte[] data) throws IOException {
+        if ("usb".equals(activeConnectionType) && usbConnection != null && usbOutEndpoint != null) {
+            int maxChunk = 8192;
+            int offset = 0;
+            while (offset < data.length) {
+                int len = Math.min(maxChunk, data.length - offset);
+                byte[] chunk = new byte[len];
+                System.arraycopy(data, offset, chunk, 0, len);
+                int transferred = usbConnection.bulkTransfer(usbOutEndpoint, chunk, len, 5000);
+                if (transferred < 0) {
+                    throw new IOException("فشل إرسال البيانات عبر كابل USB (bulkTransfer = " + transferred + ")");
+                }
+                offset += len;
+            }
+            return;
+        }
+
+        if (outputStream != null) {
+            int maxChunk = 4096;
+            int offset = 0;
+            while (offset < data.length) {
+                int len = Math.min(maxChunk, data.length - offset);
+                outputStream.write(data, offset, len);
+                outputStream.flush();
+                offset += len;
+            }
+            return;
+        }
+
+        throw new IOException("لا يوجد قناة اتصال مفتوحة مع الطابعة.");
+    }
+
     private synchronized boolean ensureConnected(PluginCall call) {
-        if (bluetoothSocket != null && bluetoothSocket.isConnected() && outputStream != null) {
+        if ("usb".equals(activeConnectionType) && usbConnection != null && usbOutEndpoint != null) {
+            return true;
+        }
+        if ("bluetooth".equals(activeConnectionType) && bluetoothSocket != null && bluetoothSocket.isConnected() && outputStream != null) {
             return true;
         }
 
-        // Attempt automatic reconnect to saved printer
         SharedPreferences prefs = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        String savedMac = prefs.getString(KEY_SAVED_MAC, null);
+        String savedType = prefs.getString(KEY_CONN_TYPE, "bluetooth");
 
+        // Try USB auto-reconnect if last used was USB and has permission
+        if ("usb".equals(savedType)) {
+            UsbManager usbManager = (UsbManager) getContext().getSystemService(Context.USB_SERVICE);
+            int savedUsbId = prefs.getInt(KEY_SAVED_USB_ID, -1);
+            if (usbManager != null && usbManager.getDeviceList() != null) {
+                for (UsbDevice dev : usbManager.getDeviceList().values()) {
+                    if ((savedUsbId != -1 && dev.getDeviceId() == savedUsbId) || hasPrinterOrBulkOutInterface(dev)) {
+                        if (usbManager.hasPermission(dev) && openUsbDeviceSync(dev)) {
+                            connectedDeviceAddress = "USB:" + dev.getDeviceId();
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
+        String savedMac = prefs.getString(KEY_SAVED_MAC, null);
         if (savedMac == null) {
-            call.reject("الطابعة غير متصلة. يرجى اختيار طابعة والاتصال بها أولاً من إعدادات الطابعة.");
+            call.reject("الطابعة غير متصلة. يرجى اختيار طابعة (بلوتوث أو USB OTG) والاتصال بها من إعدادات الطابعة.");
             return false;
         }
 
         BluetoothAdapter adapter = getAdapter();
         if (adapter == null || !adapter.isEnabled()) {
             call.reject("البلوتوث غير مفعّل");
+            return false;
+        }
+        if (!hasConnectPermission()) {
+            call.reject("يرجى منح صلاحية البلوتوث للتطبيق من إعدادات الطابعة أولاً.");
             return false;
         }
 
@@ -375,6 +704,7 @@ public class ThermalPrinterPlugin extends Plugin {
             bluetoothSocket = device.createRfcommSocketToServiceRecord(SPP_UUID);
             bluetoothSocket.connect();
             outputStream = bluetoothSocket.getOutputStream();
+            activeConnectionType = "bluetooth";
             connectedDeviceName = device.getName();
             connectedDeviceAddress = savedMac;
             return true;
@@ -396,8 +726,21 @@ public class ThermalPrinterPlugin extends Plugin {
                 bluetoothSocket.close();
             }
         } catch (Exception ignored) {}
+        try {
+            if (usbConnection != null) {
+                if (usbInterface != null) {
+                    usbConnection.releaseInterface(usbInterface);
+                }
+                usbConnection.close();
+            }
+        } catch (Exception ignored) {}
 
         outputStream = null;
         bluetoothSocket = null;
+        usbDevice = null;
+        usbInterface = null;
+        usbOutEndpoint = null;
+        usbConnection = null;
+        activeConnectionType = null;
     }
 }

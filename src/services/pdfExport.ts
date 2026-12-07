@@ -5,6 +5,7 @@ import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { Invoice, AppSettings, CustomerStatementSummary } from '../types';
 import { formatInvoiceItemPrice } from '../utils/pricing';
+import { computeInvoiceDisplaySummary } from './invoiceSummary';
 
 export type PdfPageSize = '80mm' | 'a4';
 
@@ -18,26 +19,17 @@ export interface InvoicePdfResult {
 /**
  * Builds an isolated, perfectly formatted HTML string for the invoice.
  * Uses only standard hex/rgb colors (NO oklch) to avoid html2canvas parser errors.
- * Includes complete required details:
- * - مركز العطايا لتوزيع المواد الغذائية
- * - Invoice number, date and time
- * - Customer name, shop name
- * - Previous customer balance
- * - Products, quantity (cartons + pieces), unit price, line total
- * - Subtotal, discount, grand total, paid amount, remaining debt
- * - Syrian Pounds (SYP) currency display
- * - Arabic RTL layout
+ * Consumes the unified computeInvoiceDisplaySummary() for exact parity with screen & ESC/POS receipt.
  */
 export const buildInvoiceHtml = (
   invoice: Invoice,
   settings: AppSettings,
   pageSize: PdfPageSize = '80mm'
 ): string => {
-  const rate = settings.exchangeRate || 15000;
-  const isUSD = invoice.currency === 'USD';
-  const currLabel = isUSD ? '$' : 'ل.س';
+  const summary = computeInvoiceDisplaySummary(invoice, settings);
+  const currLabel = summary.currencySymbol;
 
-  const fmtVal = (amt: number, curr: 'SYP' | 'USD' = invoice.currency) => {
+  const fmtVal = (amt: number, curr: 'SYP' | 'USD' = summary.currency) => {
     if (curr === 'USD') {
       const rounded = Math.round(amt * 100) / 100;
       return rounded === Math.round(rounded)
@@ -46,49 +38,6 @@ export const buildInvoiceHtml = (
     }
     return Math.round(amt).toLocaleString('en-US');
   };
-
-  const dist = invoice.paymentDistribution;
-  const hasSplitPayment =
-    !!dist &&
-    (dist.allocatedToOldUSD > 0.0001 ||
-      dist.allocatedToOldSYP > 0.5 ||
-      dist.excessCreditAmount > 0.0001 ||
-      (dist.receivedAmount > 0 && dist.receivedCurrency !== invoice.currency));
-
-  const hasCrossCurrencyPayment =
-    !!invoice.paidOriginalCurrency &&
-    invoice.paidOriginalCurrency !== invoice.currency &&
-    (invoice.paidOriginalAmount || 0) > 0;
-
-  const hasDualPrev =
-    invoice.previousCustomerBalanceSYP !== undefined ||
-    invoice.previousCustomerBalanceUSD !== undefined;
-
-  const prevSYP = invoice.previousCustomerBalanceSYP || 0;
-  const prevUSD = invoice.previousCustomerBalanceUSD || 0;
-  const invIsUSD = !!invoice.isFixedUSD || isUSD;
-  const fixedFx = invoice.fixedExchangeRate || invoice.exchangeRate || rate;
-  const deltaUSD = invIsUSD
-    ? (invoice.isFixedUSD && invoice.fixedUSDAmount
-        ? Math.max(0, invoice.fixedUSDAmount - ((invoice.paidAmount || 0) / fixedFx))
-        : Math.max(0, (invoice.finalTotal || 0) - (invoice.paidAmount || 0)))
-    : 0;
-  const deltaSYP = !invIsUSD
-    ? Math.max(0, (invoice.finalTotal || 0) - (invoice.paidAmount || 0))
-    : 0;
-  const toOldSYP = dist?.allocatedToOldSYP || 0;
-  const toOldUSD = dist?.allocatedToOldUSD || 0;
-  const remainingSYP = Math.max(0, Math.round(prevSYP - toOldSYP + deltaSYP));
-  const remainingUSD = Math.max(0, Number((prevUSD - toOldUSD + deltaUSD).toFixed(4)));
-  const appliedPriorCredit = invoice.creditApplied || invoice.creditUsed || 0;
-  const effectivePayMethodLabel =
-    (invoice.paymentMethod || dist?.paymentMethod) === 'transfer' ? 'حوالة' : 'نقداً';
-
-  const legacyPrev = invoice.previousCustomerBalance || 0;
-  const legacyRemaining =
-    legacyPrev > 0
-      ? legacyPrev + invoice.finalTotal - invoice.paidAmount
-      : invoice.remainingDebt;
 
   const dateFormatted = new Date(invoice.date).toLocaleString('ar-SY', {
     year: 'numeric',
@@ -137,97 +86,112 @@ export const buildInvoiceHtml = (
     })
     .join('');
 
-  const previousBalanceHtml = hasDualPrev
+  const previousBalanceHtml = summary.hasDualPreviousBalance
     ? `
-      ${prevSYP > 0.5 ? `
+      ${summary.previousBalanceSYP > 0.5 ? `
         <div style="display: flex; justify-content: space-between; padding: 3px 0; color: #475569;">
           <span>الرصيد السابق (ل.س):</span>
           <span style="font-weight: 700; font-family: monospace; color: #0f172a;">
-            ${fmtVal(prevSYP, 'SYP')} ل.س
+            ${fmtVal(summary.previousBalanceSYP, 'SYP')} ل.س
           </span>
         </div>
       ` : ''}
-      ${prevUSD > 0.005 ? `
+      ${summary.previousBalanceUSD > 0.005 ? `
         <div style="display: flex; justify-content: space-between; padding: 3px 0; color: #475569;">
           <span>الرصيد السابق (USD):</span>
           <span style="font-weight: 700; font-family: monospace; color: #0f172a;">
-            $${fmtVal(prevUSD, 'USD')}
+            $${fmtVal(summary.previousBalanceUSD, 'USD')}
           </span>
         </div>
       ` : ''}
     `
-    : legacyPrev > 0
+    : summary.legacyPreviousBalance > 0
     ? `
       <div style="display: flex; justify-content: space-between; padding: 3px 0; color: #475569;">
         <span>الرصيد السابق بذمّة العميل:</span>
         <span style="font-weight: 700; font-family: monospace; color: #0f172a;">
-          ${fmtVal(legacyPrev)} ${currLabel}
+          ${fmtVal(summary.legacyPreviousBalance)} ${currLabel}
         </span>
       </div>
     `
     : '';
 
-  const paidDisplayHtml =
-    hasSplitPayment && dist
-      ? `${fmtVal(dist.receivedAmount, dist.receivedCurrency)} ${dist.receivedCurrency === 'USD' ? '$' : 'ل.س'}`
-      : hasCrossCurrencyPayment
-      ? `${fmtVal(invoice.paidOriginalAmount || 0, invoice.paidOriginalCurrency)} ${invoice.paidOriginalCurrency === 'USD' ? '$' : 'ل.س'} (= ${fmtVal(invoice.paidAmount)} ${currLabel})`
-      : `${fmtVal(invoice.paidAmount)} ${currLabel}`;
+  const paidDisplayHtml = summary.hasSplitPayment
+    ? `${fmtVal(summary.receivedAmount, summary.receivedCurrency)} ${summary.receivedCurrencySymbol}`
+    : summary.hasCrossCurrencyPayment
+    ? `${fmtVal(invoice.paidOriginalAmount || 0, invoice.paidOriginalCurrency)} ${invoice.paidOriginalCurrency === 'USD' ? '$' : 'ل.س'} (= ${fmtVal(summary.allocatedToCurrentInInvoiceCurrency)} ${currLabel})`
+    : `${fmtVal(summary.receivedAmount, summary.receivedCurrency)} ${summary.receivedCurrencySymbol}`;
 
-  const splitBreakdownHtml =
-    hasSplitPayment && dist
-      ? `
+  const splitBreakdownHtml = summary.hasSplitPayment
+    ? `
       <div style="margin: 3px 0 4px 0; padding: 4px 8px; border-right: 2px solid #cbd5e1; background-color: #f8fafc; font-size: ${is80mm ? '10px' : '11px'}; color: #334155;">
         <div style="display: flex; justify-content: space-between;">
-          <span>مخصص للفاتورة الحالية:</span>
-          <span style="font-weight: 700; font-family: monospace;">${fmtVal(dist.allocatedToCurrentInvoiceInInvoiceCurrency)} ${currLabel}</span>
+          <span>• مخصص للفاتورة الحالية:</span>
+          <span style="font-weight: 700; font-family: monospace;">${fmtVal(summary.allocatedToCurrentInInvoiceCurrency)} ${currLabel}</span>
         </div>
-        ${toOldUSD > 0.0001 ? `
+        ${summary.allocatedToOldUSD > 0.0001 ? `
           <div style="display: flex; justify-content: space-between;">
-            <span>سداد دين سابق ($):</span>
-            <span style="font-weight: 700; font-family: monospace; color: #1d4ed8;">$${fmtVal(toOldUSD, 'USD')}</span>
+            <span>• سداد دين سابق ($):</span>
+            <span style="font-weight: 700; font-family: monospace; color: #1d4ed8;">$${fmtVal(summary.allocatedToOldUSD, 'USD')}</span>
           </div>
         ` : ''}
-        ${toOldSYP > 0.5 ? `
+        ${summary.allocatedToOldSYP > 0.5 ? `
           <div style="display: flex; justify-content: space-between;">
-            <span>سداد دين سابق (ل.س):</span>
-            <span style="font-weight: 700; font-family: monospace; color: #1d4ed8;">${fmtVal(toOldSYP, 'SYP')} ل.س</span>
+            <span>• سداد دين سابق (ل.س):</span>
+            <span style="font-weight: 700; font-family: monospace; color: #1d4ed8;">${fmtVal(summary.allocatedToOldSYP, 'SYP')} ل.س</span>
           </div>
         ` : ''}
-        ${dist.excessCreditAmount > 0.0001 ? `
+        ${summary.excessCreditAmount > 0.0001 ? `
           <div style="display: flex; justify-content: space-between;">
-            <span>فائض محفوظ كرصيد دائن:</span>
-            <span style="font-weight: 700; font-family: monospace; color: #6d28d9;">${fmtVal(dist.excessCreditAmount, dist.excessCreditCurrency)} ${dist.excessCreditCurrency === 'USD' ? '$' : 'ل.س'}</span>
+            <span>• فائض محفوظ كرصيد دائن:</span>
+            <span style="font-weight: 700; font-family: monospace; color: #6d28d9;">${fmtVal(summary.excessCreditAmount, summary.excessCreditCurrency)} ${summary.excessCreditCurrencySymbol}</span>
           </div>
         ` : ''}
       </div>
     `
-      : '';
+    : '';
 
-  const grandRemainingHtml = hasDualPrev
+  const showDualUSD =
+    summary.finalCustomerDebtUSD > 0.005 ||
+    ((summary.isFixedUSD || summary.currency === 'USD') && summary.finalCustomerDebtSYP <= 0.5);
+  const showDualSYP =
+    summary.finalCustomerDebtSYP > 0.5 ||
+    (!summary.isFixedUSD && summary.currency === 'SYP' && summary.finalCustomerDebtUSD <= 0.005);
+
+  const grandRemainingHtml = summary.hasDualPreviousBalance
     ? `
-      ${(remainingSYP > 0.5 || (!invIsUSD && remainingUSD <= 0.005)) ? `
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: ${remainingUSD > 0.005 ? '4px' : '0'};">
-          <span>صافي الحساب المتبقي (ل.س):</span>
+      ${showDualSYP ? `
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: ${showDualUSD ? '4px' : '0'};">
+          <span>صافي المتبقي على العميل (ل.س):</span>
           <span style="font-family: monospace; color: #ffaa47;">
-            ${fmtVal(remainingSYP, 'SYP')} ل.س
+            ${fmtVal(summary.finalCustomerDebtSYP, 'SYP')} ل.س
           </span>
         </div>
       ` : ''}
-      ${(remainingUSD > 0.005 || (invIsUSD && remainingSYP <= 0.5)) ? `
+      ${showDualUSD ? `
         <div style="display: flex; justify-content: space-between; align-items: center;">
-          <span>صافي الحساب المتبقي (USD):</span>
+          <span>صافي المتبقي على العميل (USD):</span>
           <span style="font-family: monospace; color: #ffaa47;">
-            $${fmtVal(remainingUSD, 'USD')}
+            $${fmtVal(summary.finalCustomerDebtUSD, 'USD')}
+          </span>
+        </div>
+      ` : ''}
+      ${(summary.finalCustomerCreditSYP > 0.5 || summary.finalCustomerCreditUSD > 0.005) ? `
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 4px; font-size: 11px; color: #86efac;">
+          <span>رصيد دائن لصالح العميل:</span>
+          <span style="font-family: monospace;">
+            ${summary.finalCustomerCreditSYP > 0.5 ? `${fmtVal(summary.finalCustomerCreditSYP, 'SYP')} ل.س` : ''}
+            ${summary.finalCustomerCreditSYP > 0.5 && summary.finalCustomerCreditUSD > 0.005 ? ' • ' : ''}
+            ${summary.finalCustomerCreditUSD > 0.005 ? `$${fmtVal(summary.finalCustomerCreditUSD, 'USD')}` : ''}
           </span>
         </div>
       ` : ''}
     `
     : `
       <div style="display: flex; justify-content: space-between; align-items: center;">
-        <span>صافي الحساب المتبقي:</span>
+        <span>صافي الحساب المتبقي على العميل:</span>
         <span style="font-family: monospace; color: #ffaa47;">
-          ${fmtVal(legacyRemaining)} ${currLabel}
+          ${fmtVal(summary.legacyFinalCustomerBalance)} ${currLabel}
         </span>
       </div>
     `;
@@ -296,22 +260,26 @@ export const buildInvoiceHtml = (
       <div style="border-top: 2px dashed #94a3b8; padding-top: 10px; font-size: ${is80mm ? '11px' : '13px'};">
         ${previousBalanceHtml}
 
-        <div style="display: flex; justify-content: space-between; padding: 3px 0; color: #0f172a; font-weight: 800;">
-          <span>قيمة الفاتورة الحالية:</span>
-          <span style="font-family: monospace;">
-            ${fmtVal(invoice.finalTotal)} ${currLabel}
-          </span>
-        </div>
-
-        ${invoice.discount > 0 ? `
+        ${summary.showDiscount ? `
+          <div style="display: flex; justify-content: space-between; padding: 3px 0; color: #475569;">
+            <span>المجموع قبل الخصم:</span>
+            <span style="font-family: monospace;">${fmtVal(summary.subtotal)} ${currLabel}</span>
+          </div>
           <div style="display: flex; justify-content: space-between; padding: 3px 0; color: #16a34a; font-weight: 700;">
             <span>الخصم الممنوح:</span>
-            <span style="font-family: monospace;">- ${fmtVal(invoice.discount)} ${currLabel}</span>
+            <span style="font-family: monospace;">- ${fmtVal(summary.discount)} ${currLabel}</span>
           </div>
         ` : ''}
 
+        <div style="display: flex; justify-content: space-between; padding: 3px 0; color: #0f172a; font-weight: 800;">
+          <span>قيمة الفاتورة الحالية:</span>
+          <span style="font-family: monospace;">
+            ${fmtVal(summary.currentInvoiceTotal)} ${currLabel}${summary.isFixedUSD && summary.currency === 'SYP' ? ` ($${fmtVal(summary.fixedUSDAmount, 'USD')})` : ''}
+          </span>
+        </div>
+
         <div style="display: flex; justify-content: space-between; padding: 3px 0; color: #475569;">
-          <span>${hasSplitPayment ? `المبلغ المستلم (${effectivePayMethodLabel}):` : `المبلغ المدفوع (${effectivePayMethodLabel}):`}</span>
+          <span>${summary.hasSplitPayment ? `المبلغ المستلم (${summary.paymentMethodLabel}):` : `المبلغ المدفوع (${summary.paymentMethodLabel}):`}</span>
           <span style="font-weight: 700; font-family: monospace; color: #15803d;">
             ${paidDisplayHtml}
           </span>
@@ -319,12 +287,19 @@ export const buildInvoiceHtml = (
 
         ${splitBreakdownHtml}
 
-        ${appliedPriorCredit > 0 ? `
+        ${summary.creditApplied > 0 ? `
           <div style="display: flex; justify-content: space-between; padding: 3px 0; color: #6d28d9; font-weight: 700;">
             <span>رصيد دائن مطبق:</span>
-            <span style="font-family: monospace;">- ${fmtVal(appliedPriorCredit)} ${currLabel}</span>
+            <span style="font-family: monospace;">- ${fmtVal(summary.creditApplied)} ${currLabel}</span>
           </div>
         ` : ''}
+
+        <div style="display: flex; justify-content: space-between; padding: 3px 0; color: #334155; font-weight: 700;">
+          <span>المتبقي من الفاتورة الحالية:</span>
+          <span style="font-family: monospace;">
+            ${fmtVal(summary.remainingCurrentInvoice)} ${currLabel}${summary.isFixedUSD && summary.currency === 'SYP' && summary.remainingCurrentInvoice > 0 ? ` ($${fmtVal(summary.remainingCurrentInvoiceEffectiveUSD, 'USD')})` : ''}
+          </span>
+        </div>
 
         <!-- Grand Remaining Balance -->
         <div style="

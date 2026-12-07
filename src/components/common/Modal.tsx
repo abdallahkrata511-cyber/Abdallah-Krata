@@ -1,5 +1,6 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useId } from 'react';
 import { X } from 'lucide-react';
+import { BACK_PRIORITY, useBackHandler } from '../../services/backNavigation';
 
 interface ModalProps {
   isOpen: boolean;
@@ -18,36 +19,20 @@ export const Modal: React.FC<ModalProps> = ({
   children,
   maxWidth = 'lg',
 }) => {
-  // Lock body scroll and register escape/back listener
+  const modalId = useId();
+  useBackHandler(`modal-${modalId}`, isOpen, onClose, BACK_PRIORITY.MODAL);
+
+  // Lock body scroll while modal is open
   useEffect(() => {
     if (isOpen) {
       document.body.style.overflow = 'hidden';
-
-      // Push a fake state to history so Android Back button closes this modal first
-      window.history.pushState({ modalOpen: true }, '');
-
-      const handlePopState = () => {
-        onClose();
-      };
-
-      const handleKeyDown = (e: KeyboardEvent) => {
-        if (e.key === 'Escape') {
-          onClose();
-        }
-      };
-
-      window.addEventListener('popstate', handlePopState);
-      window.addEventListener('keydown', handleKeyDown);
-
       return () => {
         document.body.style.overflow = 'unset';
-        window.removeEventListener('popstate', handlePopState);
-        window.removeEventListener('keydown', handleKeyDown);
       };
     } else {
       document.body.style.overflow = 'unset';
     }
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 

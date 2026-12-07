@@ -30,6 +30,7 @@ import { NumberInput } from '../common/NumberInput';
 import { Modal } from '../common/Modal';
 import { ConfirmDeleteModal } from '../common/ConfirmDeleteModal';
 import { ViewHeader } from '../common/ViewHeader';
+import { BACK_PRIORITY, useBackHandler } from '../../services/backNavigation';
 
 interface SuppliersViewProps {
   suppliers: Supplier[];
@@ -115,6 +116,13 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
 
   // Sub Tab: suppliers list vs payments register
   const [activeSubTab, setActiveSubTab] = useState<'suppliers' | 'payments'>('suppliers');
+
+  useBackHandler(
+    'suppliers-payments-subtab',
+    activeSubTab === 'payments',
+    () => setActiveSubTab('suppliers'),
+    BACK_PRIORITY.SUBVIEW
+  );
 
   // Edit Supplier Payment Modal states
   const [editingTx, setEditingTx] = useState<SupplierTransaction | null>(null);

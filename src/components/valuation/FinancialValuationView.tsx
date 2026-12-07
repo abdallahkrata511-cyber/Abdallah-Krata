@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Scale,
   TrendingUp,
@@ -60,6 +60,20 @@ export const FinancialValuationView: React.FC<FinancialValuationViewProps> = ({
   const [activeDrillKey, setActiveDrillKey] = useState<string | null>(null);
   const [showStockComparisonTable, setShowStockComparisonTable] = useState<boolean>(false);
   const [showFxDetails, setShowFxDetails] = useState<boolean>(false);
+  const [expandedSections, setExpandedSections] = useState<Record<'assets' | 'liabilities' | 'capital' | 'profit', boolean>>({
+    assets: false,
+    liabilities: false,
+    capital: false,
+    profit: false,
+  });
+
+  useEffect(() => {
+    setValuationRate(defaultRate);
+  }, [defaultRate]);
+
+  const toggleSection = (key: 'assets' | 'liabilities' | 'capital' | 'profit') => {
+    setExpandedSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   const report: TrueFinancialValuationReport = useMemo(() => {
     return LocalDatabase.getTrueProjectValuation(
@@ -288,24 +302,38 @@ export const FinancialValuationView: React.FC<FinancialValuationViewProps> = ({
       {/* 2. القسم الثاني: الموجودات                                           */}
       {/* ===================================================================== */}
       <section className="bg-white dark:bg-[#153243]/50 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
-        <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+        <button
+          type="button"
+          onClick={() => toggleSection('assets')}
+          className={`w-full flex items-center justify-between text-right cursor-pointer ${
+            expandedSections.assets ? 'border-b border-slate-100 dark:border-slate-800 pb-3' : ''
+          }`}
+        >
           <div className="flex items-center gap-2">
-            <Wallet className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+            <Wallet className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
             <h3 className="text-base font-black text-slate-900 dark:text-white">
               2. الموجودات (ما للمشروع حالياً)
             </h3>
           </div>
-          <div className="text-left">
-            <div className="text-base font-black font-mono text-emerald-600 dark:text-emerald-400" dir="ltr">
-              {fmtUSD(report.assets.totalAssetsUSD)}
+          <div className="flex items-center gap-2">
+            <div className="text-left">
+              <div className="text-base font-black font-mono text-emerald-600 dark:text-emerald-400" dir="ltr">
+                {fmtUSD(report.assets.totalAssetsUSD)}
+              </div>
+              <div className="text-[11px] text-slate-500 font-mono" dir="ltr">
+                {fmtSYP(report.assets.totalAssetsSYP)}
+              </div>
             </div>
-            <div className="text-[11px] text-slate-500 font-mono" dir="ltr">
-              {fmtSYP(report.assets.totalAssetsSYP)}
-            </div>
+            {expandedSections.assets ? (
+              <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+            )}
           </div>
-        </div>
+        </button>
 
-        <div className="divide-y divide-slate-100 dark:divide-slate-800">
+        {expandedSections.assets && (
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
           {/* Cash */}
           <button
             type="button"
@@ -486,31 +514,67 @@ export const FinancialValuationView: React.FC<FinancialValuationViewProps> = ({
               </div>
             </button>
           )}
+          {/* Owned Equipment & Fixed Assets */}
+          {(report.assets.equipmentAndFixedAssetsUSD ?? 0) > 0.009 && (
+            <button
+              type="button"
+              onClick={() => setActiveDrillKey('equipment_assets')}
+              className="w-full py-3 flex items-center justify-between gap-3 text-right hover:bg-slate-50 dark:hover:bg-slate-800/40 px-2 rounded-xl transition cursor-pointer"
+            >
+              <div>
+                <div className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                  <span>تجهيزات ومعدات وأصول مملوكة للمشروع</span>
+                  <ChevronLeft className="w-3.5 h-3.5 text-slate-400" />
+                </div>
+                <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  أصول وتجهيزات مسجلة كمقابل مملوك للمشروع (مثل الدواليب أو المعدات)
+                </div>
+              </div>
+              <div className="text-sm font-black font-mono text-slate-900 dark:text-white shrink-0" dir="ltr">
+                {fmtUSD(report.assets.equipmentAndFixedAssetsUSD ?? 0)}
+              </div>
+            </button>
+          )}
         </div>
+        )}
       </section>
 
       {/* ===================================================================== */}
       {/* 3. القسم الثالث: الالتزامات                                          */}
       {/* ===================================================================== */}
       <section className="bg-white dark:bg-[#153243]/50 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
-        <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+        <button
+          type="button"
+          onClick={() => toggleSection('liabilities')}
+          className={`w-full flex items-center justify-between text-right cursor-pointer ${
+            expandedSections.liabilities ? 'border-b border-slate-100 dark:border-slate-800 pb-3' : ''
+          }`}
+        >
           <div className="flex items-center gap-2">
-            <FileText className="w-5 h-5 text-rose-600 dark:text-rose-400" />
+            <FileText className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0" />
             <h3 className="text-base font-black text-slate-900 dark:text-white">
               3. الالتزامات (ما على المشروع حالياً)
             </h3>
           </div>
-          <div className="text-left">
-            <div className="text-base font-black font-mono text-rose-600 dark:text-rose-400" dir="ltr">
-              {fmtUSD(report.liabilities.totalLiabilitiesUSD)}
+          <div className="flex items-center gap-2">
+            <div className="text-left">
+              <div className="text-base font-black font-mono text-rose-600 dark:text-rose-400" dir="ltr">
+                {fmtUSD(report.liabilities.totalLiabilitiesUSD)}
+              </div>
+              <div className="text-[11px] text-slate-500 font-mono" dir="ltr">
+                {fmtSYP(report.liabilities.totalLiabilitiesSYP)}
+              </div>
             </div>
-            <div className="text-[11px] text-slate-500 font-mono" dir="ltr">
-              {fmtSYP(report.liabilities.totalLiabilitiesSYP)}
-            </div>
+            {expandedSections.liabilities ? (
+              <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+            )}
           </div>
-        </div>
+        </button>
 
-        <div className="divide-y divide-slate-100 dark:divide-slate-800">
+        {expandedSections.liabilities && (
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
           {/* Supplier Debts */}
           <button
             type="button"
@@ -597,30 +661,48 @@ export const FinancialValuationView: React.FC<FinancialValuationViewProps> = ({
             </button>
           )}
         </div>
+        )}
       </section>
 
       {/* ===================================================================== */}
       {/* 4. القسم الرابع: رأس المال والمسحوبات                                 */}
       {/* ===================================================================== */}
       <section className="bg-white dark:bg-[#153243]/50 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
-        <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-          <div className="flex items-center gap-2">
-            <Landmark className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-            <h3 className="text-base font-black text-slate-900 dark:text-white">
-              4. رأس المال والمسحوبات
-            </h3>
-          </div>
+        <div className={`flex items-center justify-between gap-2 ${expandedSections.capital ? 'border-b border-slate-100 dark:border-slate-800 pb-3' : ''}`}>
+          <button
+            type="button"
+            onClick={() => toggleSection('capital')}
+            className="flex-1 flex items-center justify-between gap-2 text-right cursor-pointer"
+          >
+            <div className="flex items-center gap-2">
+              <Landmark className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
+              <div>
+                <h3 className="text-base font-black text-slate-900 dark:text-white">
+                  4. رأس المال والمسحوبات
+                </h3>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono" dir="ltr">
+                  رأس المال: {fmtUSD(report.capitalAndWithdrawals.netPaidCapitalUSD)} | المسحوبات: {fmtUSD(report.capitalAndWithdrawals.totalWithdrawalsUSD)}
+                </div>
+              </div>
+            </div>
+            {expandedSections.capital ? (
+              <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+            )}
+          </button>
           {onNavigate && (
             <button
               type="button"
               onClick={() => onNavigate('partners')}
-              className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+              className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer shrink-0"
             >
               إدارة الشركاء
             </button>
           )}
         </div>
 
+        {expandedSections.capital && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {/* Capital Block */}
           <button
@@ -681,31 +763,46 @@ export const FinancialValuationView: React.FC<FinancialValuationViewProps> = ({
             </div>
           </button>
         </div>
+        )}
       </section>
 
       {/* ===================================================================== */}
       {/* 5. القسم الخامس: تحليل الربح والخسارة التفصيلي                        */}
       {/* ===================================================================== */}
       <section className="bg-white dark:bg-[#153243]/50 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
-        <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+        <button
+          type="button"
+          onClick={() => toggleSection('profit')}
+          className={`w-full flex items-center justify-between text-right cursor-pointer ${
+            expandedSections.profit ? 'border-b border-slate-100 dark:border-slate-800 pb-3' : ''
+          }`}
+        >
           <div className="flex items-center gap-2">
-            <Coins className="w-5 h-5 text-[#FFAA47]" />
+            <Coins className="w-5 h-5 text-[#FFAA47] shrink-0" />
             <h3 className="text-base font-black text-slate-900 dark:text-white">
               5. تحليل الربح والخسارة التفصيلي (تشغيلي + جرد + صرف)
             </h3>
           </div>
-          <div
-            className={`text-base font-black font-mono ${
-              report.profitBreakdown.analyzedTotalProfitUSD >= 0
-                ? 'text-emerald-600 dark:text-emerald-400'
-                : 'text-rose-600 dark:text-rose-400'
-            }`}
-            dir="ltr"
-          >
-            {fmtUSD(report.profitBreakdown.analyzedTotalProfitUSD)}
+          <div className="flex items-center gap-2">
+            <div
+              className={`text-base font-black font-mono ${
+                report.profitBreakdown.analyzedTotalProfitUSD >= 0
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-rose-600 dark:text-rose-400'
+              }`}
+              dir="ltr"
+            >
+              {fmtUSD(report.profitBreakdown.analyzedTotalProfitUSD)}
+            </div>
+            {expandedSections.profit ? (
+              <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+            )}
           </div>
-        </div>
+        </button>
 
+        {expandedSections.profit && (
         <div className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
           <button
             type="button"
@@ -736,8 +833,13 @@ export const FinancialValuationView: React.FC<FinancialValuationViewProps> = ({
                 <span>إجمالي المصاريف (مدفوعة + مستحقة + خاصة)</span>
                 <ChevronLeft className="w-3.5 h-3.5 text-slate-400" />
               </div>
-              <div className="text-[11px] text-slate-500 font-mono" dir="ltr">
-                مدفوعة: {fmtUSD(report.profitBreakdown.paidExpensesInUSD)} | مستحقة: {fmtUSD(report.profitBreakdown.accruedExpensesInUSD)} | خاصة: {fmtUSD(report.profitBreakdown.specialExpensesInUSD)}
+              <div className="text-[11px] text-slate-500 font-mono flex flex-wrap gap-2" dir="ltr">
+                <span>مدفوعة: {fmtUSD(report.profitBreakdown.paidExpensesInUSD)}</span>
+                <span>| مستحقة: {fmtUSD(report.profitBreakdown.accruedExpensesInUSD)}</span>
+                <span>| خاصة: {fmtUSD(report.profitBreakdown.specialExpensesInUSD)}</span>
+                {(report.profitBreakdown.creditEquipmentAndRentalExpensesInUSD ?? 0) > 0.009 && (
+                  <span>| تجهيز/مركبة بالدين: {fmtUSD(report.profitBreakdown.creditEquipmentAndRentalExpensesInUSD ?? 0)}</span>
+                )}
               </div>
             </div>
             <span className="font-mono font-black text-rose-600 dark:text-rose-400" dir="ltr">
@@ -835,6 +937,7 @@ export const FinancialValuationView: React.FC<FinancialValuationViewProps> = ({
             )}
           </div>
         </div>
+        )}
       </section>
 
       {/* Drill-down Records Modal */}

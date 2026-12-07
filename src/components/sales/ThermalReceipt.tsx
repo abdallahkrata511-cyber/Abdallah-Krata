@@ -7,10 +7,11 @@ import {
   Copy,
   Printer,
   Bluetooth,
-  ExternalLink,
   Smartphone,
   X,
   Settings,
+  CheckCircle2,
+  Usb,
 } from 'lucide-react';
 import { Invoice, AppSettings } from '../../types';
 import {
@@ -21,14 +22,22 @@ import {
 import { BluetoothThermalPrinter } from '../../services/bluetoothPrinter';
 import { BluetoothPrinterModal } from '../settings/BluetoothPrinterModal';
 import { formatInvoiceItemPrice } from '../../utils/pricing';
+import { computeInvoiceDisplaySummary } from '../../services/invoiceSummary';
+import { BACK_PRIORITY, useBackHandler } from '../../services/backNavigation';
 
 interface ThermalReceiptProps {
   invoice: Invoice;
   settings: AppSettings;
   onClose?: () => void;
+  postSaveMode?: 'created' | 'updated' | null;
 }
 
-export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, settings, onClose }) => {
+export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
+  invoice,
+  settings,
+  onClose,
+  postSaveMode = null,
+}) => {
   const [copied, setCopied] = useState(false);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const [activeSize, setActiveSize] = useState<PdfPageSize>('80mm');
@@ -41,14 +50,24 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, setting
   } | null>(null);
 
   const isNative = BluetoothThermalPrinter.isNativeAndroid();
-  const isUSD = invoice.currency === 'USD';
-  const currSymbol = isUSD ? '$' : 'ل.س';
+  const summary = computeInvoiceDisplaySummary(invoice, settings);
 
-  const formatAmount = (num: number) => {
-    if (num === Math.round(num)) {
-      return num.toLocaleString('en-US');
+  useBackHandler(
+    'thermal-receipt-bt-options',
+    showBtOptionsModal,
+    () => setShowBtOptionsModal(false),
+    BACK_PRIORITY.TOP_DIALOG
+  );
+  const currSymbol = summary.currencySymbol;
+
+  const formatAmount = (num: number, curr: 'SYP' | 'USD' = summary.currency) => {
+    if (curr === 'USD') {
+      const rounded = Math.round(num * 100) / 100;
+      return rounded === Math.round(rounded)
+        ? rounded.toLocaleString('en-US')
+        : rounded.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
-    return num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return Math.round(num).toLocaleString('en-US');
   };
 
   const handleSharePdf = async () => {
@@ -89,7 +108,6 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, setting
     setIsPrintingBt(true);
     setStatusMessage(null);
 
-    // If in Web browser iframe and not native android
     if (!isNative && BluetoothThermalPrinter.isWebBluetoothBlockedByPolicy()) {
       setIsPrintingBt(false);
       setShowBtOptionsModal(true);
@@ -107,7 +125,9 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, setting
             return;
           }
           setStatusMessage({
-            text: connectRes.error || 'لم يتم الاتصال بالطابعة، يرجى اختيار الطابعة من الإعدادات',
+            text:
+              (connectRes.error || 'لم يتم الاتصال بالطابعة، يرجى اختيار طابعة بلوتوث أو USB من الإعدادات') +
+              ' (الفاتورة محفوظة بأمان ويمكنك إعادة المحاولة).',
             type: 'error',
           });
           setShowPrinterSettings(true);
@@ -116,15 +136,15 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, setting
         }
       }
 
-      const printOk = await BluetoothThermalPrinter.printInvoice(invoice, settings, '80mm');
+      const printOk = await BluetoothThermalPrinter.printInvoice(invoice, settings, activeSize === '80mm' ? '80mm' : '80mm');
       if (printOk) {
         setStatusMessage({
-          text: 'تم إرسال الفاتورة بنجاح إلى طابعة Xprinter الحرارية ✓',
+          text: 'تم إرسال الفاتورة بنجاح إلى الطابعة الحرارية ✓',
           type: 'success',
         });
       } else {
         setStatusMessage({
-          text: 'تعذر إرسال أمر الطباعة إلى الطابعة',
+          text: 'تعذر إرسال أمر الطباعة إلى الطابعة — الفاتورة محفوظة بأمان ويمكنك إعادة المحاولة.',
           type: 'error',
         });
       }
@@ -133,7 +153,9 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, setting
         setShowBtOptionsModal(true);
       } else {
         setStatusMessage({
-          text: e?.message || 'حدث خطأ أثناء الاتصال بالطابعة الحرارية',
+          text:
+            (e?.message || 'حدث خطأ أثناء الطباعة الحرارية') +
+            ' — الفاتورة محفوظة بأمان في قاعدة البيانات.',
           type: 'error',
         });
       }
@@ -146,43 +168,6 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, setting
     window.print();
   };
 
-  const dist = invoice.paymentDistribution;
-  const hasSplitPayment =
-    !!dist &&
-    (dist.allocatedToOldUSD > 0.0001 ||
-      dist.allocatedToOldSYP > 0.5 ||
-      dist.excessCreditAmount > 0.0001 ||
-      (dist.receivedAmount > 0 && dist.receivedCurrency !== invoice.currency));
-
-  const hasCrossCurrencyPayment =
-    !!invoice.paidOriginalCurrency &&
-    invoice.paidOriginalCurrency !== invoice.currency &&
-    (invoice.paidOriginalAmount || 0) > 0;
-
-  const hasDualPrev =
-    invoice.previousCustomerBalanceSYP !== undefined ||
-    invoice.previousCustomerBalanceUSD !== undefined;
-
-  const prevSYP = invoice.previousCustomerBalanceSYP || 0;
-  const prevUSD = invoice.previousCustomerBalanceUSD || 0;
-  const invIsUSD = !!invoice.isFixedUSD || isUSD;
-  const fixedFx = invoice.fixedExchangeRate || invoice.exchangeRate || settings.exchangeRate || 15000;
-  const deltaUSD = invIsUSD
-    ? (invoice.isFixedUSD && invoice.fixedUSDAmount
-        ? Math.max(0, invoice.fixedUSDAmount - ((invoice.paidAmount || 0) / fixedFx))
-        : Math.max(0, (invoice.finalTotal || 0) - (invoice.paidAmount || 0)))
-    : 0;
-  const deltaSYP = !invIsUSD
-    ? Math.max(0, (invoice.finalTotal || 0) - (invoice.paidAmount || 0))
-    : 0;
-  const toOldSYP = dist?.allocatedToOldSYP || 0;
-  const toOldUSD = dist?.allocatedToOldUSD || 0;
-  const totalRemSYP = Math.max(0, Math.round(prevSYP - toOldSYP + deltaSYP));
-  const totalRemUSD = Math.max(0, Number((prevUSD - toOldUSD + deltaUSD).toFixed(4)));
-  const appliedPriorCredit = invoice.creditApplied || invoice.creditUsed || 0;
-  const effectivePayMethodLabel =
-    (invoice.paymentMethod || dist?.paymentMethod) === 'transfer' ? 'حوالة' : 'نقداً';
-
   const handleCopyText = () => {
     let msg = `*${settings.centerName}*\n`;
     msg += `فاتورة رقم: ${invoice.invoiceNumber}\n`;
@@ -194,43 +179,63 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, setting
       msg += `• ${item.productName}: ${pInfo.detailedMathLabel} = ${formatAmount(item.itemTotal)} ${currSymbol}\n`;
     });
     msg += `-------------------------\n`;
-    msg += `*المجموع:* ${formatAmount(invoice.finalTotal)} ${currSymbol}\n`;
-    if (invoice.discount > 0) {
-      msg += `الخصم: ${formatAmount(invoice.discount)} ${currSymbol}\n`;
-    }
-    if (hasSplitPayment && dist) {
-      const recSym = dist.receivedCurrency === 'USD' ? '$' : 'ل.س';
-      msg += `المستلم (${effectivePayMethodLabel}): ${formatAmount(dist.receivedAmount)} ${recSym}\n`;
-      msg += `• مخصص للفاتورة الحالية: ${formatAmount(dist.allocatedToCurrentInvoiceInInvoiceCurrency)} ${currSymbol}\n`;
-      if (toOldUSD > 0.0001) msg += `• سداد دين $ سابق: $${formatAmount(toOldUSD)}\n`;
-      if (toOldSYP > 0.5) msg += `• سداد دين ل.س سابق: ${formatAmount(toOldSYP)} ل.س\n`;
-      if (dist.excessCreditAmount > 0.0001) {
-        const excSym = dist.excessCreditCurrency === 'USD' ? '$' : 'ل.س';
-        msg += `• فائض رصيد دائن للعميل: ${formatAmount(dist.excessCreditAmount)} ${excSym}\n`;
+    if (summary.hasDualPreviousBalance) {
+      if (summary.previousBalanceSYP > 0.5) {
+        msg += `رصيد سابق (ل.س): ${formatAmount(summary.previousBalanceSYP, 'SYP')} ل.س\n`;
       }
-    } else if (hasCrossCurrencyPayment) {
+      if (summary.previousBalanceUSD > 0.005) {
+        msg += `رصيد سابق (USD): $${formatAmount(summary.previousBalanceUSD, 'USD')}\n`;
+      }
+    } else if (summary.legacyPreviousBalance > 0) {
+      msg += `رصيد سابق: ${formatAmount(summary.legacyPreviousBalance)} ${currSymbol}\n`;
+    }
+
+    if (summary.showDiscount) {
+      msg += `المجموع قبل الخصم: ${formatAmount(summary.subtotal)} ${currSymbol}\n`;
+      msg += `الخصم: -${formatAmount(summary.discount)} ${currSymbol}\n`;
+    }
+    msg += `*قيمة الفاتورة الحالية:* ${formatAmount(summary.currentInvoiceTotal)} ${currSymbol}`;
+    if (summary.isFixedUSD && summary.currency === 'SYP') {
+      msg += ` ($${formatAmount(summary.fixedUSDAmount, 'USD')})`;
+    }
+    msg += `\n`;
+
+    if (summary.hasSplitPayment) {
+      msg += `المستلم (${summary.paymentMethodLabel}): ${formatAmount(summary.receivedAmount, summary.receivedCurrency)} ${summary.receivedCurrencySymbol}\n`;
+      msg += `• مخصص للفاتورة الحالية: ${formatAmount(summary.allocatedToCurrentInInvoiceCurrency)} ${currSymbol}\n`;
+      if (summary.allocatedToOldUSD > 0.0001) {
+        msg += `• سداد دين $ سابق: $${formatAmount(summary.allocatedToOldUSD, 'USD')}\n`;
+      }
+      if (summary.allocatedToOldSYP > 0.5) {
+        msg += `• سداد دين ل.س سابق: ${formatAmount(summary.allocatedToOldSYP, 'SYP')} ل.س\n`;
+      }
+      if (summary.excessCreditAmount > 0.0001) {
+        msg += `• فائض رصيد دائن للعميل: ${formatAmount(summary.excessCreditAmount, summary.excessCreditCurrency)} ${summary.excessCreditCurrencySymbol}\n`;
+      }
+    } else if (summary.hasCrossCurrencyPayment) {
       const paidSym = invoice.paidOriginalCurrency === 'USD' ? '$' : 'ل.س';
-      msg += `المدفوع (${effectivePayMethodLabel}): ${formatAmount(invoice.paidOriginalAmount || 0)} ${paidSym} (= ${formatAmount(invoice.paidAmount)} ${currSymbol})\n`;
+      msg += `المدفوع (${summary.paymentMethodLabel}): ${formatAmount(invoice.paidOriginalAmount || 0, invoice.paidOriginalCurrency)} ${paidSym} (= ${formatAmount(summary.allocatedToCurrentInInvoiceCurrency)} ${currSymbol})\n`;
     } else {
-      msg += `المدفوع (${effectivePayMethodLabel}): ${formatAmount(invoice.paidAmount)} ${currSymbol}\n`;
+      msg += `المدفوع (${summary.paymentMethodLabel}): ${formatAmount(summary.receivedAmount, summary.receivedCurrency)} ${summary.receivedCurrencySymbol}\n`;
     }
-    if (appliedPriorCredit > 0) {
-      msg += `رصيد دائن مطبق: ${formatAmount(appliedPriorCredit)} ${currSymbol}\n`;
+
+    if (summary.creditApplied > 0) {
+      msg += `رصيد دائن مطبق: -${formatAmount(summary.creditApplied)} ${currSymbol}\n`;
     }
-    msg += `الباقي من الفاتورة: ${formatAmount(invoice.remainingDebt)} ${currSymbol}\n`;
-    if (hasDualPrev) {
-      if (prevSYP > 0.5) msg += `رصيد سابق (ل.س): ${formatAmount(prevSYP)} ل.س\n`;
-      if (prevUSD > 0.005) msg += `رصيد سابق (USD): $${formatAmount(prevUSD)}\n`;
-      if (totalRemSYP > 0.5) msg += `*إجمالي المتبقي (ل.س):* ${formatAmount(totalRemSYP)} ل.س\n`;
-      if (totalRemUSD > 0.005) msg += `*إجمالي المتبقي (USD):* $${formatAmount(totalRemUSD)}\n`;
-    } else if (
-      invoice.previousCustomerBalance !== undefined &&
-      invoice.previousCustomerBalance > 0
-    ) {
-      const finalCustomerBalance =
-        invoice.previousCustomerBalance + invoice.finalTotal - invoice.paidAmount;
-      msg += `رصيد سابق: ${formatAmount(invoice.previousCustomerBalance)} ${currSymbol}\n`;
-      msg += `*المجموع الكلي المتبقي:* ${formatAmount(finalCustomerBalance)} ${currSymbol}\n`;
+    msg += `المتبقي من الفاتورة الحالية: ${formatAmount(summary.remainingCurrentInvoice)} ${currSymbol}\n`;
+
+    if (summary.hasDualPreviousBalance) {
+      if (summary.finalCustomerDebtSYP > 0.5) {
+        msg += `*إجمالي المتبقي على العميل (ل.س):* ${formatAmount(summary.finalCustomerDebtSYP, 'SYP')} ل.س\n`;
+      }
+      if (summary.finalCustomerDebtUSD > 0.005) {
+        msg += `*إجمالي المتبقي على العميل (USD):* $${formatAmount(summary.finalCustomerDebtUSD, 'USD')}\n`;
+      }
+      if (summary.isSettledInFull) {
+        msg += `*الرصيد النهائي:* خالص (0)\n`;
+      }
+    } else {
+      msg += `*صافي الحساب المتبقي على العميل:* ${formatAmount(summary.legacyFinalCustomerBalance)} ${currSymbol}\n`;
     }
 
     if (navigator.clipboard) {
@@ -248,15 +253,68 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, setting
     minute: '2-digit',
   });
 
-  const finalTotalAmount = invoice.finalTotal;
-  const paidAmount = invoice.paidAmount;
-  const prevBalanceAmount = invoice.previousCustomerBalance || 0;
-  const remainingDue = prevBalanceAmount > 0
-    ? prevBalanceAmount + finalTotalAmount - paidAmount
-    : invoice.remainingDebt;
+  const showDualUSD =
+    summary.finalCustomerDebtUSD > 0.005 ||
+    ((summary.isFixedUSD || summary.currency === 'USD') && summary.finalCustomerDebtSYP <= 0.5);
+  const showDualSYP =
+    summary.finalCustomerDebtSYP > 0.5 ||
+    (!summary.isFixedUSD && summary.currency === 'SYP' && summary.finalCustomerDebtUSD <= 0.005);
 
   return (
     <div className="flex flex-col items-center gap-4 font-display">
+      {/* Post-Save Confirmation & Print Prompt */}
+      {postSaveMode && (
+        <div
+          className="w-full p-4 rounded-2xl bg-gradient-to-br from-emerald-50 to-teal-50 dark:from-emerald-950/50 dark:to-teal-950/40 border-2 border-emerald-300 dark:border-emerald-700 space-y-3 shadow-xs"
+          dir="rtl"
+        >
+          <div className="flex items-start gap-2.5">
+            <CheckCircle2 className="w-6 h-6 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <h4 className="font-black text-sm text-emerald-950 dark:text-emerald-100">
+                {postSaveMode === 'updated'
+                  ? `تم حفظ تعديلات الفاتورة (${invoice.invoiceNumber}) في قاعدة البيانات بنجاح`
+                  : `تم حفظ الفاتورة (${invoice.invoiceNumber}) في قاعدة البيانات بنجاح`}
+              </h4>
+              <p className="text-xs font-bold text-emerald-800 dark:text-emerald-300">
+                هل تريد طباعة الفاتورة الآن؟ (إذا تعذرت الطباعة تبقى الفاتورة محفوظة بأمان)
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <button
+              type="button"
+              onClick={handleBluetoothPrint}
+              disabled={isPrintingBt}
+              className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shadow-sm transition active:scale-95 cursor-pointer disabled:opacity-60"
+            >
+              <Printer className="w-4 h-4" />
+              <span>{isPrintingBt ? 'جاري الإرسال...' : 'طباعة الفاتورة الآن'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleSharePdf}
+              disabled={isGeneratingPdf}
+              className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-[#FFAA47] hover:bg-[#ff9f2c] text-slate-950 font-black text-xs shadow-sm transition active:scale-95 cursor-pointer disabled:opacity-60"
+            >
+              <Share2 className="w-4 h-4" />
+              <span>مشاركة / PDF</span>
+            </button>
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-200 font-bold text-xs transition active:scale-95 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+                <span>إغلاق بدون طباعة</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Action Buttons Bar */}
       <div className="w-full flex flex-col gap-2.5 p-3 bg-slate-100 dark:bg-slate-800/80 rounded-2xl border border-slate-200 dark:border-slate-700">
         {/* Page Size Selector */}
@@ -290,7 +348,7 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, setting
 
         {/* Buttons */}
         <div className="flex flex-wrap items-center justify-center gap-2">
-          {/* 1. Bluetooth Thermal Printing (ESC/POS Native) */}
+          {/* 1. Bluetooth / USB Thermal Printing (ESC/POS Native) */}
           <button
             type="button"
             onClick={handleBluetoothPrint}
@@ -298,7 +356,7 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, setting
             className="flex-1 min-w-[160px] flex items-center justify-center gap-2 py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl shadow-sm transition active:scale-95 text-xs sm:text-sm cursor-pointer disabled:opacity-60"
           >
             <Bluetooth className="w-4 h-4 stroke-[2.5]" />
-            <span>{isPrintingBt ? 'جاري الإرسال للطابعة...' : 'طباعة حرارية (Xprinter)'}</span>
+            <span>{isPrintingBt ? 'جاري الإرسال للطابعة...' : 'طباعة حرارية (BT / USB)'}</span>
           </button>
 
           {/* 2. Share PDF */}
@@ -323,7 +381,7 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, setting
             <span>حفظ PDF</span>
           </button>
 
-          {/* 4. Instant Thermal Printer (window.print) */}
+          {/* 4. Instant System Print */}
           <button
             type="button"
             onClick={handleBrowserPrint}
@@ -339,7 +397,7 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, setting
             type="button"
             onClick={() => setShowPrinterSettings(true)}
             className="flex items-center justify-center gap-1.5 py-3 px-3 bg-white dark:bg-slate-700 hover:bg-slate-50 dark:hover:bg-slate-600 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 font-bold rounded-xl shadow-xs transition active:scale-95 text-xs cursor-pointer"
-            title="إعدادات طابعة البلوتوث"
+            title="إعدادات طابعة البلوتوث و USB"
           >
             <Settings className="w-4 h-4 text-slate-600 dark:text-slate-300" />
           </button>
@@ -359,18 +417,29 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, setting
         {/* Feedback Alert */}
         {statusMessage && (
           <div
-            className={`p-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition ${
+            className={`p-2.5 rounded-xl text-xs font-bold flex items-center justify-between gap-2 transition ${
               statusMessage.type === 'success'
                 ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/80'
                 : 'bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-300 border border-red-200 dark:border-red-800/80'
             }`}
           >
-            {statusMessage.type === 'success' ? (
-              <Check className="w-4 h-4 text-emerald-600 shrink-0" />
-            ) : (
-              <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+            <div className="flex items-center gap-2">
+              {statusMessage.type === 'success' ? (
+                <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+              )}
+              <span>{statusMessage.text}</span>
+            </div>
+            {statusMessage.type === 'error' && (
+              <button
+                type="button"
+                onClick={() => setShowPrinterSettings(true)}
+                className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-red-300 dark:border-red-700 font-bold text-[11px] shrink-0 cursor-pointer"
+              >
+                اختيار الطابعة
+              </button>
             )}
-            <span>{statusMessage.text}</span>
           </div>
         )}
       </div>
@@ -396,7 +465,7 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, setting
         <div className="py-2 text-xs border-b border-dashed border-slate-400 space-y-1">
           <div className="flex justify-between">
             <span className="text-slate-600">رقم الفاتورة:</span>
-            <span className="font-bold">{invoice.invoiceNumber}</span>
+            <span className="font-bold font-mono">{invoice.invoiceNumber}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-slate-600">التاريخ:</span>
@@ -445,7 +514,7 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, setting
                         formatAmount(pInfo.effectiveUnitPrice)
                       )}
                     </td>
-                    <td className="py-1.5 text-left font-bold">{formatAmount(item.itemTotal)}</td>
+                    <td className="py-1.5 text-left font-bold font-mono">{formatAmount(item.itemTotal)}</td>
                   </tr>
                 );
               })}
@@ -453,133 +522,169 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, setting
           </table>
         </div>
 
-        {/* Totals Section */}
-        {/* Strictly compliant with prompt rule #8: No exchange rate printed for fixed USD */}
+        {/* Totals Section (Zero FX rate printed on fixed USD invoices) */}
         <div className="pt-2.5 border-t-2 border-dashed border-slate-400 space-y-1.5 text-xs">
-          {hasDualPrev ? (
+          {summary.hasDualPreviousBalance ? (
             <>
-              {prevSYP > 0.5 && (
+              {summary.previousBalanceSYP > 0.5 && (
                 <div className="flex justify-between text-slate-800 font-semibold">
                   <span>رصيد سابق (ل.س):</span>
-                  <span className="font-bold">{formatAmount(prevSYP)} ل.س</span>
+                  <span className="font-bold font-mono">{formatAmount(summary.previousBalanceSYP, 'SYP')} ل.س</span>
                 </div>
               )}
-              {prevUSD > 0.005 && (
+              {summary.previousBalanceUSD > 0.005 && (
                 <div className="flex justify-between text-slate-800 font-semibold">
                   <span>رصيد سابق (USD):</span>
-                  <span className="font-bold">${formatAmount(prevUSD)}</span>
+                  <span className="font-bold font-mono">${formatAmount(summary.previousBalanceUSD, 'USD')}</span>
                 </div>
               )}
             </>
           ) : (
-            prevBalanceAmount > 0 && (
+            summary.legacyPreviousBalance > 0 && (
               <div className="flex justify-between text-slate-800 font-semibold">
                 <span>رصيد سابق:</span>
-                <span className="font-bold">
-                  {formatAmount(prevBalanceAmount)} {currSymbol}
+                <span className="font-bold font-mono">
+                  {formatAmount(summary.legacyPreviousBalance)} {currSymbol}
                 </span>
               </div>
             )
           )}
 
+          {summary.showDiscount && (
+            <>
+              <div className="flex justify-between text-slate-700">
+                <span>المجموع قبل الخصم:</span>
+                <span className="font-mono">
+                  {formatAmount(summary.subtotal)} {currSymbol}
+                </span>
+              </div>
+              <div className="flex justify-between text-emerald-700 text-[11px] font-bold">
+                <span>الخصم:</span>
+                <span className="font-mono">
+                  -{formatAmount(summary.discount)} {currSymbol}
+                </span>
+              </div>
+            </>
+          )}
+
           <div className="flex justify-between font-bold text-slate-900">
-            <span>المجموع:</span>
-            <span>
-              {formatAmount(finalTotalAmount)} {currSymbol}
+            <span>قيمة الفاتورة الحالية:</span>
+            <span className="font-mono">
+              {formatAmount(summary.currentInvoiceTotal)} {currSymbol}
+              {summary.isFixedUSD && summary.currency === 'SYP' && (
+                <span className="text-[11px] text-slate-700 mr-1">(${formatAmount(summary.fixedUSDAmount, 'USD')})</span>
+              )}
             </span>
           </div>
 
-          {invoice.discount > 0 && (
-            <div className="flex justify-between text-slate-600 text-[11px]">
-              <span>الخصم:</span>
-              <span>
-                {formatAmount(invoice.discount)} {currSymbol}
+          <div className="flex justify-between text-slate-800 font-semibold">
+            <span>
+              {summary.hasSplitPayment
+                ? `المستلم (${summary.paymentMethodLabel}):`
+                : `المدفوع (${summary.paymentMethodLabel}):`}
+            </span>
+            <span className="font-bold text-black text-left font-mono">
+              {summary.hasSplitPayment ? (
+                <>
+                  {formatAmount(summary.receivedAmount, summary.receivedCurrency)}{' '}
+                  {summary.receivedCurrencySymbol}
+                </>
+              ) : summary.hasCrossCurrencyPayment ? (
+                <>
+                  {formatAmount(invoice.paidOriginalAmount || 0, invoice.paidOriginalCurrency)}{' '}
+                  {invoice.paidOriginalCurrency === 'USD' ? '$' : 'ل.س'}
+                  <span className="block text-[10px] text-slate-600 font-normal">
+                    (= {formatAmount(summary.allocatedToCurrentInInvoiceCurrency)} {currSymbol})
+                  </span>
+                </>
+              ) : (
+                `${formatAmount(summary.receivedAmount, summary.receivedCurrency)} ${summary.receivedCurrencySymbol}`
+              )}
+            </span>
+          </div>
+
+          {summary.hasSplitPayment && (
+            <div className="pr-2 border-r-2 border-slate-300 space-y-0.5 text-[11px] text-slate-700">
+              <div className="flex justify-between">
+                <span>• مخصص للفاتورة الحالية:</span>
+                <span className="font-bold font-mono">
+                  {formatAmount(summary.allocatedToCurrentInInvoiceCurrency)} {currSymbol}
+                </span>
+              </div>
+              {summary.allocatedToOldUSD > 0.0001 && (
+                <div className="flex justify-between">
+                  <span>• سداد دين سابق ($):</span>
+                  <span className="font-bold font-mono">${formatAmount(summary.allocatedToOldUSD, 'USD')}</span>
+                </div>
+              )}
+              {summary.allocatedToOldSYP > 0.5 && (
+                <div className="flex justify-between">
+                  <span>• سداد دين سابق (ل.س):</span>
+                  <span className="font-bold font-mono">{formatAmount(summary.allocatedToOldSYP, 'SYP')} ل.س</span>
+                </div>
+              )}
+              {summary.excessCreditAmount > 0.0001 && (
+                <div className="flex justify-between text-slate-800">
+                  <span>• فائض محفوظ كرصيد دائن:</span>
+                  <span className="font-bold font-mono">
+                    {formatAmount(summary.excessCreditAmount, summary.excessCreditCurrency)}{' '}
+                    {summary.excessCreditCurrencySymbol}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {summary.creditApplied > 0 && (
+            <div className="flex justify-between text-slate-700 text-[11px]">
+              <span>رصيد دائن مطبق:</span>
+              <span className="font-bold font-mono">
+                -{formatAmount(summary.creditApplied)} {currSymbol}
               </span>
             </div>
           )}
 
           <div className="flex justify-between text-slate-800 font-semibold">
-            <span>{hasSplitPayment ? `المستلم (${effectivePayMethodLabel}):` : `المدفوع (${effectivePayMethodLabel}):`}</span>
-            <span className="font-bold text-black text-left">
-              {hasSplitPayment && dist ? (
-                <>
-                  {formatAmount(dist.receivedAmount)}{' '}
-                  {dist.receivedCurrency === 'USD' ? '$' : 'ل.س'}
-                </>
-              ) : hasCrossCurrencyPayment ? (
-                <>
-                  {formatAmount(invoice.paidOriginalAmount || 0)}{' '}
-                  {invoice.paidOriginalCurrency === 'USD' ? '$' : 'ل.س'}
-                  <span className="block text-[10px] text-slate-600 font-normal">
-                    (= {formatAmount(paidAmount)} {currSymbol})
-                  </span>
-                </>
-              ) : (
-                `${formatAmount(paidAmount)} ${currSymbol}`
-              )}
+            <span>المتبقي من الفاتورة الحالية:</span>
+            <span className="font-bold font-mono">
+              {formatAmount(summary.remainingCurrentInvoice)} {currSymbol}
             </span>
           </div>
 
-          {hasSplitPayment && dist && (
-            <div className="pr-2 border-r-2 border-slate-300 space-y-0.5 text-[11px] text-slate-700">
-              <div className="flex justify-between">
-                <span>مخصص للفاتورة الحالية:</span>
-                <span className="font-bold">
-                  {formatAmount(dist.allocatedToCurrentInvoiceInInvoiceCurrency)} {currSymbol}
-                </span>
-              </div>
-              {toOldUSD > 0.0001 && (
-                <div className="flex justify-between">
-                  <span>سداد دين سابق ($):</span>
-                  <span className="font-bold">${formatAmount(toOldUSD)}</span>
-                </div>
-              )}
-              {toOldSYP > 0.5 && (
-                <div className="flex justify-between">
-                  <span>سداد دين سابق (ل.س):</span>
-                  <span className="font-bold">{formatAmount(toOldSYP)} ل.س</span>
-                </div>
-              )}
-              {dist.excessCreditAmount > 0.0001 && (
-                <div className="flex justify-between text-slate-800">
-                  <span>فائض محفوظ كرصيد دائن:</span>
-                  <span className="font-bold">
-                    {formatAmount(dist.excessCreditAmount)} {dist.excessCreditCurrency === 'USD' ? '$' : 'ل.س'}
-                  </span>
-                </div>
-              )}
-            </div>
-          )}
-
-          {appliedPriorCredit > 0 && (
-            <div className="flex justify-between text-slate-700 text-[11px]">
-              <span>رصيد دائن مطبق:</span>
-              <span className="font-bold">
-                -{formatAmount(appliedPriorCredit)} {currSymbol}
-              </span>
-            </div>
-          )}
-
-          {hasDualPrev ? (
+          {summary.hasDualPreviousBalance ? (
             <div className="pt-2 border-t-2 border-slate-900 space-y-1 text-sm font-black text-black">
-              {(totalRemSYP > 0.5 || (!invIsUSD && totalRemUSD <= 0.005)) && (
+              {showDualSYP && (
                 <div className="flex justify-between">
-                  <span>الباقي عليه (ل.س):</span>
-                  <span>{formatAmount(totalRemSYP)} ل.س</span>
+                  <span>إجمالي المتبقي (ل.س):</span>
+                  <span className="font-mono">{formatAmount(summary.finalCustomerDebtSYP, 'SYP')} ل.س</span>
                 </div>
               )}
-              {(totalRemUSD > 0.005 || (invIsUSD && totalRemSYP <= 0.5)) && (
+              {showDualUSD && (
                 <div className="flex justify-between">
-                  <span>الباقي عليه (USD):</span>
-                  <span>${formatAmount(totalRemUSD)}</span>
+                  <span>إجمالي المتبقي (USD):</span>
+                  <span className="font-mono">${formatAmount(summary.finalCustomerDebtUSD, 'USD')}</span>
+                </div>
+              )}
+              {(summary.finalCustomerCreditSYP > 0.5 || summary.finalCustomerCreditUSD > 0.005) && (
+                <div className="flex justify-between text-xs font-bold text-slate-700">
+                  <span>رصيد دائن للعميل:</span>
+                  <span className="font-mono">
+                    {summary.finalCustomerCreditSYP > 0.5
+                      ? `${formatAmount(summary.finalCustomerCreditSYP, 'SYP')} ل.س`
+                      : ''}
+                    {summary.finalCustomerCreditSYP > 0.5 && summary.finalCustomerCreditUSD > 0.005 ? ' • ' : ''}
+                    {summary.finalCustomerCreditUSD > 0.005
+                      ? `$${formatAmount(summary.finalCustomerCreditUSD, 'USD')}`
+                      : ''}
+                  </span>
                 </div>
               )}
             </div>
           ) : (
             <div className="pt-2 border-t-2 border-slate-900 flex justify-between text-sm font-black text-black">
-              <span>الباقي عليه:</span>
-              <span>
-                {formatAmount(remainingDue)} {currSymbol}
+              <span>صافي المتبقي على العميل:</span>
+              <span className="font-mono">
+                {formatAmount(summary.legacyFinalCustomerBalance)} {currSymbol}
               </span>
             </div>
           )}
@@ -629,12 +734,12 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, setting
                 <div className="space-y-1">
                   <p className="font-bold">تطبيق Android الأصلي (APK):</p>
                   <p className="text-[11px] leading-relaxed text-emerald-800 dark:text-emerald-300">
-                    في تطبيق الأندرويد، يتصل التطبيق مباشرة بطابعتك Xprinter XP-P801A عبر البلوتوث الكلاسيكي ويرسل الفاتورة كصورة نقطية فورية دون الحاجة لأي تطبيق خارجي.
+                    في تطبيق الأندرويد، يتصل التطبيق مباشرة بطابعتك Xprinter XP-P801A عبر البلوتوث أو كابل USB (OTG) ويرسل الفاتورة كصورة نقطية فورية دون مغادرة التطبيق.
                   </p>
                 </div>
               </div>
 
-              {/* Option 1: Direct System / Bluetooth Print */}
+              {/* Option 1: Direct System / Thermal Print */}
               <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                 <div className="space-y-1">
                   <h4 className="font-bold text-slate-900 dark:text-white text-sm">
@@ -680,25 +785,27 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({ invoice, setting
                 </button>
               </div>
 
-              {/* Option 3: Full window */}
+              {/* Option 3: Printer Settings (Bluetooth / USB) */}
               <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                 <div className="space-y-1">
                   <h4 className="font-bold text-slate-900 dark:text-white text-sm">
-                    3. فتح التطبيق في نافذة مستقلة
+                    3. إعدادات طابعة البلوتوث و USB
                   </h4>
                   <p className="text-slate-600 dark:text-slate-400 text-[11px] leading-relaxed">
-                    فتح التطبيق في متصفح خارجي مستقل خارج نافذة العرض.
+                    تحديد طابعة البلوتوث المقترنة أو كابل USB OTG وإجراء اختبار طباعة.
                   </p>
                 </div>
-                <a
-                  href={typeof window !== 'undefined' ? window.location.href : '#'}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowBtOptionsModal(false);
+                    setShowPrinterSettings(true);
+                  }}
                   className="w-full sm:w-auto shrink-0 px-4 py-2.5 rounded-xl bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-200 font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <ExternalLink className="w-4 h-4" />
-                  <span>فتح بنافذة كاملة</span>
-                </a>
+                  <Usb className="w-4 h-4" />
+                  <span>إعداد الطابعة</span>
+                </button>
               </div>
             </div>
 

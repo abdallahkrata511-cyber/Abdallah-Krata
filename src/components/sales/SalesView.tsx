@@ -70,6 +70,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
   const [viewingReceiptInvoice, setViewingReceiptInvoice] = useState<Invoice | null>(
     initialSelectedInvoice
   );
+  const [receiptPostSaveMode, setReceiptPostSaveMode] = useState<'created' | 'updated' | null>(null);
   const [deleteInvoiceTarget, setDeleteInvoiceTarget] = useState<Invoice | null>(null);
   const [listError, setListError] = useState<string | null>(null);
 
@@ -470,6 +471,8 @@ export const SalesView: React.FC<SalesViewProps> = ({
           previousCustomerBalance: prevBalanceForInvoiceLedger,
           previousCustomerBalanceSYP: prevDual.syp,
           previousCustomerBalanceUSD: prevDual.usd,
+          previousCustomerCreditSYP: prevDual.creditSYP,
+          previousCustomerCreditUSD: prevDual.creditUSD,
           totalCost: totalInvoiceCost,
           expectedProfit,
           profitMarginPercent,
@@ -484,6 +487,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
         await onUpdateInvoice(updated);
         const persisted = LocalDatabase.getInvoices().find((i) => i.id === updated.id) || updated;
         setIsCreateModalOpen(false);
+        setReceiptPostSaveMode('updated');
         setViewingReceiptInvoice(persisted);
       } else {
         const invoiceNumber = LocalDatabase.getNextInvoiceNumber();
@@ -508,6 +512,8 @@ export const SalesView: React.FC<SalesViewProps> = ({
           previousCustomerBalance: prevBalanceForInvoiceLedger,
           previousCustomerBalanceSYP: prevDual.syp,
           previousCustomerBalanceUSD: prevDual.usd,
+          previousCustomerCreditSYP: prevDual.creditSYP,
+          previousCustomerCreditUSD: prevDual.creditUSD,
           totalCost: totalInvoiceCost,
           expectedProfit,
           profitMarginPercent,
@@ -519,6 +525,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
           notes: notes.trim(),
         });
         setIsCreateModalOpen(false);
+        setReceiptPostSaveMode('created');
         setViewingReceiptInvoice(created);
       }
 
@@ -678,7 +685,10 @@ export const SalesView: React.FC<SalesViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setViewingReceiptInvoice(inv)}
+                    onClick={() => {
+                      setReceiptPostSaveMode(null);
+                      setViewingReceiptInvoice(inv);
+                    }}
                     className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition"
                     title="معاينة وطباعة الفاتورة"
                   >
@@ -1829,15 +1839,22 @@ export const SalesView: React.FC<SalesViewProps> = ({
       {viewingReceiptInvoice && (
         <Modal
           isOpen={!!viewingReceiptInvoice}
-          onClose={() => setViewingReceiptInvoice(null)}
+          onClose={() => {
+            setViewingReceiptInvoice(null);
+            setReceiptPostSaveMode(null);
+          }}
           title={`فاتورة: ${viewingReceiptInvoice.invoiceNumber}`}
-          subtitle="حفظ الفاتورة كملف PDF على هاتفك ومشاركتها عبر واتساب"
+          subtitle="معاينة الإيصال والطباعة الحرارية أو الحفظ بصيغة PDF"
           maxWidth="md"
         >
           <ThermalReceipt
             invoice={viewingReceiptInvoice}
             settings={settings}
-            onClose={() => setViewingReceiptInvoice(null)}
+            postSaveMode={receiptPostSaveMode}
+            onClose={() => {
+              setViewingReceiptInvoice(null);
+              setReceiptPostSaveMode(null);
+            }}
           />
         </Modal>
       )}

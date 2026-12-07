@@ -26,6 +26,7 @@ import {
 import { AppSettings, DailyInventoryAudit } from '../../types';
 import { LocalDatabase } from '../../services/db';
 import { shareInventoryAuditPdf, saveInventoryAuditPdfLocally } from '../../services/pdfExport';
+import { BACK_PRIORITY, useBackHandler } from '../../services/backNavigation';
 
 interface DailyInventoryModalProps {
   isOpen: boolean;
@@ -40,6 +41,7 @@ export const DailyInventoryModal: React.FC<DailyInventoryModalProps> = ({
   settings,
   onSettingsUpdate,
 }) => {
+  useBackHandler('daily-inventory-modal', isOpen, onClose, BACK_PRIORITY.MODAL);
   const [exchangeRate, setExchangeRate] = useState<number>(settings.exchangeRate || 15000);
   const [isEditingRate, setIsEditingRate] = useState(false);
   const [isSharingPdf, setIsSharingPdf] = useState(false);

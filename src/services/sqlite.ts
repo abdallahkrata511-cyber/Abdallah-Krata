@@ -53,6 +53,7 @@ export class SqliteService {
     const initSqlJs = (await import('sql.js')).default;
     const SQL = await initSqlJs();
     const db = initialBytes ? new SQL.Database(initialBytes) : new SQL.Database();
+    let inTx = false;
 
     return {
       __isTestConnection: true,
@@ -66,11 +67,43 @@ export class SqliteService {
       async isDBOpen(): Promise<{ result: boolean }> {
         return { result: true };
       },
-      async execute(sql: string): Promise<{ changes: { changes: number } }> {
+      async isTransactionActive(): Promise<{ result: boolean }> {
+        return { result: inTx };
+      },
+      async beginTransaction(): Promise<{ changes: { changes: number } }> {
+        if (inTx) {
+          throw new Error('Failed in beginTransactionAlready in transaction');
+        }
+        db.exec('BEGIN TRANSACTION;');
+        inTx = true;
+        return { changes: { changes: 0 } };
+      },
+      async commitTransaction(): Promise<{ changes: { changes: number } }> {
+        if (!inTx) {
+          throw new Error('Failed in commitTransactionNo transaction active');
+        }
+        try {
+          db.exec('COMMIT;');
+          return { changes: { changes: 0 } };
+        } finally {
+          inTx = false;
+        }
+      },
+      async rollbackTransaction(): Promise<{ changes: { changes: number } }> {
+        if (inTx) {
+          try {
+            db.exec('ROLLBACK;');
+          } finally {
+            inTx = false;
+          }
+        }
+        return { changes: { changes: 0 } };
+      },
+      async execute(sql: string, _transaction?: boolean): Promise<{ changes: { changes: number } }> {
         db.exec(sql);
         return { changes: { changes: db.getRowsModified() } };
       },
-      async run(sql: string, params?: any[]): Promise<{ changes: { changes: number } }> {
+      async run(sql: string, params?: any[], _transaction?: boolean): Promise<{ changes: { changes: number } }> {
         const sanitized = (params || []).map((p) => (p === undefined ? null : p));
         db.run(sql, sanitized);
         return { changes: { changes: db.getRowsModified() } };
@@ -132,6 +165,52 @@ export class SqliteService {
 
   static async flush(): Promise<void> {
     await this.writeQueue;
+  }
+
+  private static async runNoTx(statement: string, values: any[] = []): Promise<any> {
+    if (!this.db) return;
+    return await (this.db as any).run(statement, values, false);
+  }
+
+  private static async executeInTransaction<T>(op: () => Promise<T>): Promise<T> {
+    if (!this.db) {
+      throw new Error('SQLite connection is not initialized.');
+    }
+    const dbAny = this.db as any;
+    const supportsNativeTx =
+      typeof dbAny.beginTransaction === 'function' &&
+      typeof dbAny.commitTransaction === 'function' &&
+      typeof dbAny.rollbackTransaction === 'function';
+
+    if (supportsNativeTx) {
+      await dbAny.beginTransaction();
+      try {
+        const result = await op();
+        await dbAny.commitTransaction();
+        return result;
+      } catch (e) {
+        try {
+          await dbAny.rollbackTransaction();
+        } catch {
+          // ignore if no active transaction
+        }
+        throw e;
+      }
+    }
+
+    await dbAny.execute('BEGIN TRANSACTION;', false);
+    try {
+      const result = await op();
+      await dbAny.execute('COMMIT;', false);
+      return result;
+    } catch (e) {
+      try {
+        await dbAny.execute('ROLLBACK;', false);
+      } catch {
+        // ignore if no active transaction
+      }
+      throw e;
+    }
   }
 
   static async init(): Promise<boolean> {
@@ -1068,12 +1147,11 @@ export class SqliteService {
     });
 
     // 3. Apply atomically inside a single SQLite transaction
-    await this.db.execute('BEGIN TRANSACTION;');
-    try {
+    await this.executeInTransaction(async () => {
       if (result.changed) {
-        await this.db.run('DELETE FROM inventory_batches;');
+        await this.runNoTx('DELETE FROM inventory_batches;');
         for (const b of result.batches) {
-          await this.db.run(
+          await this.runNoTx(
             `INSERT INTO inventory_batches (id, productId, productName, supplierId, supplierName, purchaseInvoiceId, date, quantityTotalPieces, remainingPieces, unitCost, currency, exchangeRate, notes, createdAt, raw_json)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
             [
@@ -1097,12 +1175,12 @@ export class SqliteService {
         }
       }
 
-      await this.db.run(
+      await this.runNoTx(
         'INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?);',
         ['v4_migration_report', JSON.stringify(result.report)]
       );
 
-      await this.db.run(
+      await this.runNoTx(
         'INSERT OR REPLACE INTO schema_migrations (version, migratedAt, details) VALUES (?, ?, ?);',
         [
           4,
@@ -1110,12 +1188,8 @@ export class SqliteService {
           `Migration v4 completed: checked=${result.report.totalProductsChecked}, reconciled=${result.report.reconciledCount}, created=${result.report.createdBatchesCount}, unfixable=${result.report.unfixableItems.length}`,
         ]
       );
-      await this.db.execute('COMMIT;');
       console.log('✓ Migration v4 verified and recorded.');
-    } catch (e) {
-      await this.db.execute('ROLLBACK;');
-      throw e;
-    }
+    });
   }
 
   private static async runMigrationV5(): Promise<void> {
@@ -1183,12 +1257,11 @@ export class SqliteService {
       return normalized;
     });
 
-    await this.db.execute('BEGIN TRANSACTION;');
-    try {
+    await this.executeInTransaction(async () => {
       if (updatedCount > 0) {
-        await this.db.run('DELETE FROM suppliers;');
+        await this.runNoTx('DELETE FROM suppliers;');
         for (const s of normalizedSuppliers) {
-          await this.db.run(
+          await this.runNoTx(
             `INSERT INTO suppliers (id, name, company, phone, address, initialDebt, initialDebtSYP, initialDebtUSD, openingBalanceSYP, openingBalanceUSD, currency, notes, createdAt, raw_json)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
             [
@@ -1211,7 +1284,7 @@ export class SqliteService {
         }
       }
 
-      await this.db.run(
+      await this.runNoTx(
         'INSERT OR REPLACE INTO schema_migrations (version, migratedAt, details) VALUES (?, ?, ?);',
         [
           5,
@@ -1219,12 +1292,8 @@ export class SqliteService {
           `Migration v5 completed: suppliers=${normalizedSuppliers.length}, enriched=${updatedCount}`,
         ]
       );
-      await this.db.execute('COMMIT;');
       console.log('✓ Migration v5 verified and recorded.');
-    } catch (e) {
-      await this.db.execute('ROLLBACK;');
-      throw e;
-    }
+    });
   }
 
   private static async runMigrationV6(): Promise<void> {
@@ -1304,12 +1373,11 @@ export class SqliteService {
     const normalizedPersonal = existingPersonalDebts.map(normalizePersonalDebtRecord);
     const normalizedOther = existingOtherDebts.map(normalizeOtherDebtRecord);
 
-    await this.db.execute('BEGIN TRANSACTION;');
-    try {
+    await this.executeInTransaction(async () => {
       if (normalizedPersonal.length > 0) {
-        await this.db.run('DELETE FROM personal_debts;');
+        await this.runNoTx('DELETE FROM personal_debts;');
         for (const d of normalizedPersonal) {
-          await this.db.run(
+          await this.runNoTx(
             `INSERT INTO personal_debts (id, personName, type, amount, currency, amountSYP, amountUSD, paidSYP, paidUSD, remainingSYP, remainingUSD, date, notes, status, createdAt, updatedAt, raw_json)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
             [
@@ -1336,9 +1404,9 @@ export class SqliteService {
       }
 
       if (normalizedOther.length > 0) {
-        await this.db.run('DELETE FROM other_debts;');
+        await this.runNoTx('DELETE FROM other_debts;');
         for (const d of normalizedOther) {
-          await this.db.run(
+          await this.runNoTx(
             `INSERT INTO other_debts (id, personName, type, amount, currency, amountSYP, amountUSD, paidSYP, paidUSD, remainingSYP, remainingUSD, source, destination, date, notes, status, isBusiness, paidAmount, remainingAmount, createdAt, updatedAt, raw_json)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
             [
@@ -1369,7 +1437,7 @@ export class SqliteService {
         }
       }
 
-      await this.db.run(
+      await this.runNoTx(
         'INSERT OR REPLACE INTO schema_migrations (version, migratedAt, details) VALUES (?, ?, ?);',
         [
           6,
@@ -1377,12 +1445,8 @@ export class SqliteService {
           `Migration v6 completed: personalDebts=${normalizedPersonal.length}, otherDebts=${normalizedOther.length}`,
         ]
       );
-      await this.db.execute('COMMIT;');
       console.log('✓ Migration v6 verified and recorded.');
-    } catch (e) {
-      await this.db.execute('ROLLBACK;');
-      throw e;
-    }
+    });
   }
 
   private static async runMigrationV7(): Promise<void> {
@@ -1491,12 +1555,11 @@ export class SqliteService {
       });
     });
 
-    await this.db.execute('BEGIN TRANSACTION;');
-    try {
+    await this.executeInTransaction(async () => {
       if (upgradedPersonal.length > 0) {
-        await this.db.run('DELETE FROM personal_debts;');
+        await this.runNoTx('DELETE FROM personal_debts;');
         for (const d of upgradedPersonal) {
-          await this.db.run(
+          await this.runNoTx(
             `INSERT INTO personal_debts (id, personName, type, amount, currency, amountSYP, amountUSD, paidSYP, paidUSD, remainingSYP, remainingUSD, isBusiness, isOpeningBalance, entryMode, date, notes, status, createdAt, updatedAt, raw_json)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
             [
@@ -1526,9 +1589,9 @@ export class SqliteService {
       }
 
       if (upgradedOther.length > 0) {
-        await this.db.run('DELETE FROM other_debts;');
+        await this.runNoTx('DELETE FROM other_debts;');
         for (const d of upgradedOther) {
-          await this.db.run(
+          await this.runNoTx(
             `INSERT INTO other_debts (id, personName, type, amount, currency, amountSYP, amountUSD, paidSYP, paidUSD, remainingSYP, remainingUSD, source, destination, date, notes, status, isBusiness, isOpeningBalance, entryMode, paidAmount, remainingAmount, createdAt, updatedAt, raw_json)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
             [
@@ -1561,7 +1624,7 @@ export class SqliteService {
         }
       }
 
-      await this.db.run(
+      await this.runNoTx(
         'INSERT OR REPLACE INTO schema_migrations (version, migratedAt, details) VALUES (?, ?, ?);',
         [
           7,
@@ -1569,12 +1632,8 @@ export class SqliteService {
           `Migration v7 completed: personalDebts=${upgradedPersonal.length}, otherDebts=${upgradedOther.length}`,
         ]
       );
-      await this.db.execute('COMMIT;');
       console.log('✓ Migration v7 verified and recorded.');
-    } catch (e) {
-      await this.db.execute('ROLLBACK;');
-      throw e;
-    }
+    });
   }
 
   private static async runMigrationV8(): Promise<void> {
@@ -1638,7 +1697,7 @@ export class SqliteService {
 
   private static async writeSettingsNoTx(settings: AppSettings): Promise<void> {
     if (!this.db) return;
-    await this.db.run(
+    await this.runNoTx(
       'INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?);',
       ['app_settings', JSON.stringify(settings)]
     );
@@ -1661,9 +1720,9 @@ export class SqliteService {
 
   private static async writeProductsNoTx(products: Product[]): Promise<void> {
     if (!this.db) return;
-    await this.db.run('DELETE FROM products;');
+    await this.runNoTx('DELETE FROM products;');
     for (const p of products) {
-      await this.db.run(
+      await this.runNoTx(
         `INSERT INTO products (id, name, unit, piecesPerCarton, costCurrency, purchaseCost, totalPiecesInStock, barcode, notes, isArchived, createdAt, updatedAt, raw_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
@@ -1688,18 +1747,9 @@ export class SqliteService {
   // Products
   static async saveProducts(products: Product[]): Promise<void> {
     if (!this.db || !this.isNativeAndroid()) return;
-    await this.db.execute('BEGIN TRANSACTION;');
-    try {
+    await this.executeInTransaction(async () => {
       await this.writeProductsNoTx(products);
-      await this.db.execute('COMMIT;');
-    } catch (e) {
-      try {
-        await this.db.execute('ROLLBACK;');
-      } catch {
-        // ignore if no active tx
-      }
-      throw e;
-    }
+    });
   }
 
   static async loadProducts(): Promise<Product[] | null> {
@@ -1713,9 +1763,9 @@ export class SqliteService {
 
   private static async writeInventoryBatchesNoTx(batches: InventoryBatch[]): Promise<void> {
     if (!this.db) return;
-    await this.db.run('DELETE FROM inventory_batches;');
+    await this.runNoTx('DELETE FROM inventory_batches;');
     for (const b of batches) {
-      await this.db.run(
+      await this.runNoTx(
         `INSERT INTO inventory_batches (id, productId, productName, supplierId, supplierName, purchaseInvoiceId, date, quantityTotalPieces, remainingPieces, unitCost, currency, exchangeRate, notes, createdAt, raw_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
@@ -1742,18 +1792,9 @@ export class SqliteService {
   // Inventory Batches
   static async saveInventoryBatches(batches: InventoryBatch[]): Promise<void> {
     if (!this.db || !this.isNativeAndroid()) return;
-    await this.db.execute('BEGIN TRANSACTION;');
-    try {
+    await this.executeInTransaction(async () => {
       await this.writeInventoryBatchesNoTx(batches);
-      await this.db.execute('COMMIT;');
-    } catch (e) {
-      try {
-        await this.db.execute('ROLLBACK;');
-      } catch {
-        // ignore if no active tx
-      }
-      throw e;
-    }
+    });
   }
 
   static async loadInventoryBatches(): Promise<InventoryBatch[] | null> {
@@ -1767,9 +1808,9 @@ export class SqliteService {
 
   private static async writeInvoicesNoTx(invoices: Invoice[]): Promise<void> {
     if (!this.db) return;
-    await this.db.run('DELETE FROM invoices;');
+    await this.runNoTx('DELETE FROM invoices;');
     for (const inv of invoices) {
-      await this.db.run(
+      await this.runNoTx(
         `INSERT INTO invoices (id, invoiceNumber, customerId, customerName, customerShop, date, currency, subtotal, discount, finalTotal, paidAmount, remainingDebt, exchangeRate, isFixedUSD, fixedUSDAmount, totalCost, expectedProfit, paymentMethod, notes, createdAt, updatedAt, raw_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
@@ -1803,18 +1844,9 @@ export class SqliteService {
   // Invoices (Sales)
   static async saveInvoices(invoices: Invoice[]): Promise<void> {
     if (!this.db || !this.isNativeAndroid()) return;
-    await this.db.execute('BEGIN TRANSACTION;');
-    try {
+    await this.executeInTransaction(async () => {
       await this.writeInvoicesNoTx(invoices);
-      await this.db.execute('COMMIT;');
-    } catch (e) {
-      try {
-        await this.db.execute('ROLLBACK;');
-      } catch {
-        // ignore if no active tx
-      }
-      throw e;
-    }
+    });
   }
 
   static async loadInvoices(): Promise<Invoice[] | null> {
@@ -1828,9 +1860,9 @@ export class SqliteService {
 
   private static async writePurchasesNoTx(purchases: PurchaseInvoice[]): Promise<void> {
     if (!this.db) return;
-    await this.db.run('DELETE FROM purchases;');
+    await this.runNoTx('DELETE FROM purchases;');
     for (const pur of purchases) {
-      await this.db.run(
+      await this.runNoTx(
         `INSERT INTO purchases (id, invoiceNumber, supplierId, supplierName, supplierCompany, date, currency, invoiceExchangeRate, subtotal, discount, finalTotal, totalUSD, totalSYP, totalEquivalentUSD, paidUSD, paidSYP, remainingDebtUSD, supplierCreditUSD, notes, createdAt, updatedAt, raw_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
@@ -1864,18 +1896,9 @@ export class SqliteService {
   // Purchases
   static async savePurchases(purchases: PurchaseInvoice[]): Promise<void> {
     if (!this.db || !this.isNativeAndroid()) return;
-    await this.db.execute('BEGIN TRANSACTION;');
-    try {
+    await this.executeInTransaction(async () => {
       await this.writePurchasesNoTx(purchases);
-      await this.db.execute('COMMIT;');
-    } catch (e) {
-      try {
-        await this.db.execute('ROLLBACK;');
-      } catch {
-        // ignore if no active tx
-      }
-      throw e;
-    }
+    });
   }
 
   static async loadPurchases(): Promise<PurchaseInvoice[] | null> {
@@ -1889,9 +1912,9 @@ export class SqliteService {
 
   private static async writeCustomersNoTx(customers: Customer[]): Promise<void> {
     if (!this.db) return;
-    await this.db.run('DELETE FROM customers;');
+    await this.runNoTx('DELETE FROM customers;');
     for (const c of customers) {
-      await this.db.run(
+      await this.runNoTx(
         `INSERT INTO customers (id, name, phone, shopName, address, initialDebt, initialDebtUSD, currency, notes, createdAt, raw_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
@@ -1914,18 +1937,9 @@ export class SqliteService {
   // Customers
   static async saveCustomers(customers: Customer[]): Promise<void> {
     if (!this.db || !this.isNativeAndroid()) return;
-    await this.db.execute('BEGIN TRANSACTION;');
-    try {
+    await this.executeInTransaction(async () => {
       await this.writeCustomersNoTx(customers);
-      await this.db.execute('COMMIT;');
-    } catch (e) {
-      try {
-        await this.db.execute('ROLLBACK;');
-      } catch {
-        // ignore if no active tx
-      }
-      throw e;
-    }
+    });
   }
 
   static async loadCustomers(): Promise<Customer[] | null> {
@@ -1940,29 +1954,20 @@ export class SqliteService {
   static async deleteCustomer(customerId: string): Promise<void> {
     if (!this.db || !this.isNativeAndroid()) return;
     return this.enqueueWrite(async () => {
-      await this.db!.execute('BEGIN TRANSACTION;');
-      try {
-        await this.db!.run('DELETE FROM customer_payments WHERE customerId = ?;', [customerId]);
-        await this.db!.run('DELETE FROM customer_credits WHERE customerId = ?;', [customerId]);
-        await this.db!.run('DELETE FROM customers WHERE id = ?;', [customerId]);
-        await this.db!.execute('COMMIT;');
-      } catch (e) {
-        try {
-          await this.db!.execute('ROLLBACK;');
-        } catch {
-          // ignore
-        }
-        throw e;
-      }
+      await this.executeInTransaction(async () => {
+        await this.runNoTx('DELETE FROM customer_payments WHERE customerId = ?;', [customerId]);
+        await this.runNoTx('DELETE FROM customer_credits WHERE customerId = ?;', [customerId]);
+        await this.runNoTx('DELETE FROM customers WHERE id = ?;', [customerId]);
+      });
     });
   }
 
   private static async writeSuppliersNoTx(suppliers: Supplier[]): Promise<void> {
     if (!this.db) return;
-    await this.db.run('DELETE FROM suppliers;');
+    await this.runNoTx('DELETE FROM suppliers;');
     for (const rawSupp of suppliers) {
       const s = normalizeSupplierRecord(rawSupp);
-      await this.db.run(
+      await this.runNoTx(
         `INSERT INTO suppliers (id, name, company, phone, address, initialDebt, initialDebtSYP, initialDebtUSD, openingBalanceSYP, openingBalanceUSD, currency, notes, createdAt, raw_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
@@ -1988,18 +1993,9 @@ export class SqliteService {
   // Suppliers
   static async saveSuppliers(suppliers: Supplier[]): Promise<void> {
     if (!this.db || !this.isNativeAndroid()) return;
-    await this.db.execute('BEGIN TRANSACTION;');
-    try {
+    await this.executeInTransaction(async () => {
       await this.writeSuppliersNoTx(suppliers);
-      await this.db.execute('COMMIT;');
-    } catch (e) {
-      try {
-        await this.db.execute('ROLLBACK;');
-      } catch {
-        // ignore if no active tx
-      }
-      throw e;
-    }
+    });
   }
 
   static async loadSuppliers(): Promise<Supplier[] | null> {
@@ -2013,9 +2009,9 @@ export class SqliteService {
 
   private static async writeCustomerPaymentsNoTx(payments: CustomerPayment[]): Promise<void> {
     if (!this.db) return;
-    await this.db.run('DELETE FROM customer_payments;');
+    await this.runNoTx('DELETE FROM customer_payments;');
     for (const cp of payments) {
-      await this.db.run(
+      await this.runNoTx(
         `INSERT INTO customer_payments (id, customerId, customerName, amount, currency, date, paymentMethod, relatedInvoiceId, invoiceNumber, includedInInvoiceCash, notes, createdAt, raw_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
@@ -2040,18 +2036,9 @@ export class SqliteService {
   // Customer Payments
   static async saveCustomerPayments(payments: CustomerPayment[]): Promise<void> {
     if (!this.db || !this.isNativeAndroid()) return;
-    await this.db.execute('BEGIN TRANSACTION;');
-    try {
+    await this.executeInTransaction(async () => {
       await this.writeCustomerPaymentsNoTx(payments);
-      await this.db.execute('COMMIT;');
-    } catch (e) {
-      try {
-        await this.db.execute('ROLLBACK;');
-      } catch {
-        // ignore if no active tx
-      }
-      throw e;
-    }
+    });
   }
 
   static async loadCustomerPayments(): Promise<CustomerPayment[] | null> {
@@ -2065,9 +2052,9 @@ export class SqliteService {
 
   private static async writeSupplierTransactionsNoTx(txs: SupplierTransaction[]): Promise<void> {
     if (!this.db) return;
-    await this.db.run('DELETE FROM supplier_transactions;');
+    await this.runNoTx('DELETE FROM supplier_transactions;');
     for (const st of txs) {
-      await this.db.run(
+      await this.runNoTx(
         `INSERT INTO supplier_transactions (id, supplierId, supplierName, type, amount, currency, date, invoiceId, invoiceNumber, amountUSD, amountSYP, exchangeRate, creditUSD, relatedCapitalTransactionId, paymentGroupId, notes, createdAt, raw_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
@@ -2097,18 +2084,9 @@ export class SqliteService {
   // Supplier Transactions
   static async saveSupplierTransactions(txs: SupplierTransaction[]): Promise<void> {
     if (!this.db || !this.isNativeAndroid()) return;
-    await this.db.execute('BEGIN TRANSACTION;');
-    try {
+    await this.executeInTransaction(async () => {
       await this.writeSupplierTransactionsNoTx(txs);
-      await this.db.execute('COMMIT;');
-    } catch (e) {
-      try {
-        await this.db.execute('ROLLBACK;');
-      } catch {
-        // ignore if no active tx
-      }
-      throw e;
-    }
+    });
   }
 
   static async loadSupplierTransactions(): Promise<SupplierTransaction[] | null> {
@@ -2122,9 +2100,9 @@ export class SqliteService {
 
   private static async writeExpensesNoTx(expenses: Expense[]): Promise<void> {
     if (!this.db) return;
-    await this.db.run('DELETE FROM expenses;');
+    await this.runNoTx('DELETE FROM expenses;');
     for (const exp of expenses) {
-      await this.db.run(
+      await this.runNoTx(
         `INSERT INTO expenses (id, amount, currency, person, category, date, paymentStatus, paidDate, notes, createdAt, raw_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
@@ -2147,18 +2125,9 @@ export class SqliteService {
   // Expenses
   static async saveExpenses(expenses: Expense[]): Promise<void> {
     if (!this.db || !this.isNativeAndroid()) return;
-    await this.db.execute('BEGIN TRANSACTION;');
-    try {
+    await this.executeInTransaction(async () => {
       await this.writeExpensesNoTx(expenses);
-      await this.db.execute('COMMIT;');
-    } catch (e) {
-      try {
-        await this.db.execute('ROLLBACK;');
-      } catch {
-        // ignore if no active tx
-      }
-      throw e;
-    }
+    });
   }
 
   static async loadExpenses(): Promise<Expense[] | null> {
@@ -2172,9 +2141,9 @@ export class SqliteService {
 
   private static async writeCashTransactionsNoTx(txs: CashTransaction[]): Promise<void> {
     if (!this.db) return;
-    await this.db.run('DELETE FROM cash_transactions;');
+    await this.runNoTx('DELETE FROM cash_transactions;');
     for (const ctx of txs) {
-      await this.db.run(
+      await this.runNoTx(
         `INSERT INTO cash_transactions (id, type, category, title, amount, currency, date, person, notes, relatedEntityId, exchangeRate, createdAt, raw_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
@@ -2199,18 +2168,9 @@ export class SqliteService {
   // Cash Transactions
   static async saveCashTransactions(txs: CashTransaction[]): Promise<void> {
     if (!this.db || !this.isNativeAndroid()) return;
-    await this.db.execute('BEGIN TRANSACTION;');
-    try {
+    await this.executeInTransaction(async () => {
       await this.writeCashTransactionsNoTx(txs);
-      await this.db.execute('COMMIT;');
-    } catch (e) {
-      try {
-        await this.db.execute('ROLLBACK;');
-      } catch {
-        // ignore if no active tx
-      }
-      throw e;
-    }
+    });
   }
 
   static async loadCashTransactions(): Promise<CashTransaction[] | null> {
@@ -2224,9 +2184,9 @@ export class SqliteService {
 
   private static async writeUsdPurchasesNoTx(purchases: UsdPurchase[]): Promise<void> {
     if (!this.db) return;
-    await this.db.run('DELETE FROM usd_purchases;');
+    await this.runNoTx('DELETE FROM usd_purchases;');
     for (const up of purchases) {
-      await this.db.run(
+      await this.runNoTx(
         `INSERT INTO usd_purchases (id, amountUSD, exchangeRate, costSYP, date, notes, createdAt, raw_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
         [
@@ -2246,18 +2206,9 @@ export class SqliteService {
   // USD Purchases
   static async saveUsdPurchases(purchases: UsdPurchase[]): Promise<void> {
     if (!this.db || !this.isNativeAndroid()) return;
-    await this.db.execute('BEGIN TRANSACTION;');
-    try {
+    await this.executeInTransaction(async () => {
       await this.writeUsdPurchasesNoTx(purchases);
-      await this.db.execute('COMMIT;');
-    } catch (e) {
-      try {
-        await this.db.execute('ROLLBACK;');
-      } catch {
-        // ignore if no active tx
-      }
-      throw e;
-    }
+    });
   }
 
   static async loadUsdPurchases(): Promise<UsdPurchase[] | null> {
@@ -2271,9 +2222,9 @@ export class SqliteService {
 
   private static async writeGoodsWithdrawalsNoTx(withdrawals: GoodsWithdrawal[]): Promise<void> {
     if (!this.db) return;
-    await this.db.run('DELETE FROM goods_withdrawals;');
+    await this.runNoTx('DELETE FROM goods_withdrawals;');
     for (const gw of withdrawals) {
-      await this.db.run(
+      await this.runNoTx(
         `INSERT INTO goods_withdrawals (id, person, productId, productName, unit, cartons, pieces, totalPieces, unitCost, currency, totalCost, date, notes, createdAt, raw_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
@@ -2300,18 +2251,9 @@ export class SqliteService {
   // Goods Withdrawals
   static async saveGoodsWithdrawals(withdrawals: GoodsWithdrawal[]): Promise<void> {
     if (!this.db || !this.isNativeAndroid()) return;
-    await this.db.execute('BEGIN TRANSACTION;');
-    try {
+    await this.executeInTransaction(async () => {
       await this.writeGoodsWithdrawalsNoTx(withdrawals);
-      await this.db.execute('COMMIT;');
-    } catch (e) {
-      try {
-        await this.db.execute('ROLLBACK;');
-      } catch {
-        // ignore if no active tx
-      }
-      throw e;
-    }
+    });
   }
 
   static async loadGoodsWithdrawals(): Promise<GoodsWithdrawal[] | null> {
@@ -2325,9 +2267,9 @@ export class SqliteService {
 
   private static async writePartnerCapitalTransactionsNoTx(txs: PartnerCapitalTransaction[]): Promise<void> {
     if (!this.db) return;
-    await this.db.run('DELETE FROM partner_capital_transactions;');
+    await this.runNoTx('DELETE FROM partner_capital_transactions;');
     for (const cap of txs) {
-      await this.db.run(
+      await this.runNoTx(
         `INSERT INTO partner_capital_transactions (id, type, capitalKind, partnerName, amount, currency, exchangeRate, equivalentUSD, date, notes, createdAt, updatedAt, raw_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
@@ -2352,18 +2294,9 @@ export class SqliteService {
   // Partner Capital Transactions
   static async savePartnerCapitalTransactions(txs: PartnerCapitalTransaction[]): Promise<void> {
     if (!this.db || !this.isNativeAndroid()) return;
-    await this.db.execute('BEGIN TRANSACTION;');
-    try {
+    await this.executeInTransaction(async () => {
       await this.writePartnerCapitalTransactionsNoTx(txs);
-      await this.db.execute('COMMIT;');
-    } catch (e) {
-      try {
-        await this.db.execute('ROLLBACK;');
-      } catch {
-        // ignore if no active tx
-      }
-      throw e;
-    }
+    });
   }
 
   static async loadPartnerCapitalTransactions(): Promise<PartnerCapitalTransaction[] | null> {
@@ -2377,10 +2310,10 @@ export class SqliteService {
 
   private static async writeOtherDebtsNoTx(debts: OtherDebt[]): Promise<void> {
     if (!this.db) return;
-    await this.db.run('DELETE FROM other_debts;');
+    await this.runNoTx('DELETE FROM other_debts;');
     for (const rawDebt of debts) {
       const d = normalizeOtherDebtRecord(rawDebt);
-      await this.db.run(
+      await this.runNoTx(
         `INSERT INTO other_debts (id, personName, type, amount, currency, amountSYP, amountUSD, paidSYP, paidUSD, remainingSYP, remainingUSD, source, destination, date, notes, status, isBusiness, isOpeningBalance, entryMode, paidAmount, remainingAmount, createdAt, updatedAt, raw_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
@@ -2416,18 +2349,9 @@ export class SqliteService {
   // Other Debts
   static async saveOtherDebts(debts: OtherDebt[]): Promise<void> {
     if (!this.db || !this.isNativeAndroid()) return;
-    await this.db.execute('BEGIN TRANSACTION;');
-    try {
+    await this.executeInTransaction(async () => {
       await this.writeOtherDebtsNoTx(debts);
-      await this.db.execute('COMMIT;');
-    } catch (e) {
-      try {
-        await this.db.execute('ROLLBACK;');
-      } catch {
-        // ignore if no active tx
-      }
-      throw e;
-    }
+    });
   }
 
   static async loadOtherDebts(): Promise<OtherDebt[] | null> {
@@ -2441,10 +2365,10 @@ export class SqliteService {
 
   private static async writePersonalDebtsNoTx(debts: PersonalDebt[]): Promise<void> {
     if (!this.db) return;
-    await this.db.run('DELETE FROM personal_debts;');
+    await this.runNoTx('DELETE FROM personal_debts;');
     for (const rawDebt of debts) {
       const d = normalizePersonalDebtRecord(rawDebt);
-      await this.db.run(
+      await this.runNoTx(
         `INSERT INTO personal_debts (id, personName, type, amount, currency, amountSYP, amountUSD, paidSYP, paidUSD, remainingSYP, remainingUSD, isBusiness, isOpeningBalance, entryMode, date, notes, status, createdAt, updatedAt, raw_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
@@ -2476,18 +2400,9 @@ export class SqliteService {
   // Personal Debts
   static async savePersonalDebts(debts: PersonalDebt[]): Promise<void> {
     if (!this.db || !this.isNativeAndroid()) return;
-    await this.db.execute('BEGIN TRANSACTION;');
-    try {
+    await this.executeInTransaction(async () => {
       await this.writePersonalDebtsNoTx(debts);
-      await this.db.execute('COMMIT;');
-    } catch (e) {
-      try {
-        await this.db.execute('ROLLBACK;');
-      } catch {
-        // ignore if no active tx
-      }
-      throw e;
-    }
+    });
   }
 
   static async loadPersonalDebts(): Promise<PersonalDebt[] | null> {
@@ -2501,9 +2416,9 @@ export class SqliteService {
 
   private static async writeCustomerCreditsNoTx(credits: CustomerCredit[]): Promise<void> {
     if (!this.db) return;
-    await this.db.run('DELETE FROM customer_credits;');
+    await this.runNoTx('DELETE FROM customer_credits;');
     for (const c of credits) {
-      await this.db.run(
+      await this.runNoTx(
         `INSERT INTO customer_credits (id, customerId, customerName, amount, remainingAmount, currency, sourceType, sourceReferenceId, date, notes, createdAt, updatedAt, raw_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
@@ -2528,18 +2443,9 @@ export class SqliteService {
   // Customer Credits
   static async saveCustomerCredits(credits: CustomerCredit[]): Promise<void> {
     if (!this.db || !this.isNativeAndroid()) return;
-    await this.db.execute('BEGIN TRANSACTION;');
-    try {
+    await this.executeInTransaction(async () => {
       await this.writeCustomerCreditsNoTx(credits);
-      await this.db.execute('COMMIT;');
-    } catch (e) {
-      try {
-        await this.db.execute('ROLLBACK;');
-      } catch {
-        // ignore if no active tx
-      }
-      throw e;
-    }
+    });
   }
 
   static async loadCustomerCredits(): Promise<CustomerCredit[] | null> {
@@ -2553,9 +2459,9 @@ export class SqliteService {
 
   private static async writeOtherDebtPaymentsNoTx(payments: OtherDebtPayment[]): Promise<void> {
     if (!this.db) return;
-    await this.db.run('DELETE FROM other_debt_payments;');
+    await this.runNoTx('DELETE FROM other_debt_payments;');
     for (const p of payments) {
-      await this.db.run(
+      await this.runNoTx(
         `INSERT INTO other_debt_payments (id, debtId, personName, amount, currency, paidSYP, paidUSD, paymentGroupId, paymentCurrency, paymentAmount, allocatedAmount, allocatedCurrency, exchangeRate, destination, source, date, notes, createdAt, raw_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
@@ -2586,18 +2492,9 @@ export class SqliteService {
   // Other Debt Payments
   static async saveOtherDebtPayments(payments: OtherDebtPayment[]): Promise<void> {
     if (!this.db || !this.isNativeAndroid()) return;
-    await this.db.execute('BEGIN TRANSACTION;');
-    try {
+    await this.executeInTransaction(async () => {
       await this.writeOtherDebtPaymentsNoTx(payments);
-      await this.db.execute('COMMIT;');
-    } catch (e) {
-      try {
-        await this.db.execute('ROLLBACK;');
-      } catch {
-        // ignore if no active tx
-      }
-      throw e;
-    }
+    });
   }
 
   static async loadOtherDebtPayments(): Promise<OtherDebtPayment[] | null> {
@@ -2611,9 +2508,9 @@ export class SqliteService {
 
   private static async writeCustomerCreditAllocationsNoTx(allocations: CustomerCreditAllocation[]): Promise<void> {
     if (!this.db) return;
-    await this.db.run('DELETE FROM customer_credit_allocations;');
+    await this.runNoTx('DELETE FROM customer_credit_allocations;');
     for (const a of allocations) {
-      await this.db.run(
+      await this.runNoTx(
         `INSERT INTO customer_credit_allocations (id, invoiceId, creditId, customerId, amountUsed, currency, createdAt, raw_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
         [a.id, a.invoiceId, a.creditId, a.customerId, a.amountUsed, a.currency, a.createdAt, JSON.stringify(a)]
@@ -2624,18 +2521,9 @@ export class SqliteService {
   // Customer Credit Allocations
   static async saveCustomerCreditAllocations(allocations: CustomerCreditAllocation[]): Promise<void> {
     if (!this.db || !this.isNativeAndroid()) return;
-    await this.db.execute('BEGIN TRANSACTION;');
-    try {
+    await this.executeInTransaction(async () => {
       await this.writeCustomerCreditAllocationsNoTx(allocations);
-      await this.db.execute('COMMIT;');
-    } catch (e) {
-      try {
-        await this.db.execute('ROLLBACK;');
-      } catch {
-        // ignore if no active tx
-      }
-      throw e;
-    }
+    });
   }
 
   static async loadCustomerCreditAllocations(): Promise<CustomerCreditAllocation[] | null> {
@@ -2649,9 +2537,9 @@ export class SqliteService {
 
   private static async writeDailyAuditsNoTx(audits: any[]): Promise<void> {
     if (!this.db) return;
-    await this.db.run('DELETE FROM daily_audits;');
+    await this.runNoTx('DELETE FROM daily_audits;');
     for (const aud of audits) {
-      await this.db.run(
+      await this.runNoTx(
         `INSERT INTO daily_audits (id, asOfDate, timestamp, raw_json)
          VALUES (?, ?, ?, ?);`,
         [aud.id || aud.timestamp, aud.asOfDate || '', aud.timestamp || '', JSON.stringify(aud)]
@@ -2662,18 +2550,9 @@ export class SqliteService {
   // Daily Audits
   static async saveDailyAudits(audits: any[]): Promise<void> {
     if (!this.db || !this.isNativeAndroid()) return;
-    await this.db.execute('BEGIN TRANSACTION;');
-    try {
+    await this.executeInTransaction(async () => {
       await this.writeDailyAuditsNoTx(audits);
-      await this.db.execute('COMMIT;');
-    } catch (e) {
-      try {
-        await this.db.execute('ROLLBACK;');
-      } catch {
-        // ignore if no active tx
-      }
-      throw e;
-    }
+    });
   }
 
   static async loadDailyAudits(): Promise<any[] | null> {
@@ -2687,9 +2566,9 @@ export class SqliteService {
 
   private static async writePhysicalAuditSessionsNoTx(sessions: PhysicalAuditSession[]): Promise<void> {
     if (!this.db) return;
-    await this.db.run('DELETE FROM physical_audit_sessions;');
+    await this.runNoTx('DELETE FROM physical_audit_sessions;');
     for (const s of sessions) {
-      await this.db.run(
+      await this.runNoTx(
         `INSERT INTO physical_audit_sessions (id, date, type, exchangeRate, totalStockDiscrepancyUSD, totalCashDiscrepancyUSD, unexplainedDifferenceUSD, notes, createdAt, raw_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
@@ -2711,18 +2590,9 @@ export class SqliteService {
   // Physical Audit Sessions
   static async savePhysicalAuditSessions(sessions: PhysicalAuditSession[]): Promise<void> {
     if (!this.db || !this.isNativeAndroid()) return;
-    await this.db.execute('BEGIN TRANSACTION;');
-    try {
+    await this.executeInTransaction(async () => {
       await this.writePhysicalAuditSessionsNoTx(sessions);
-      await this.db.execute('COMMIT;');
-    } catch (e) {
-      try {
-        await this.db.execute('ROLLBACK;');
-      } catch {
-        // ignore if no active tx
-      }
-      throw e;
-    }
+    });
   }
 
   static async loadPhysicalAuditSessions(): Promise<PhysicalAuditSession[] | null> {
@@ -2812,23 +2682,14 @@ export class SqliteService {
     if (!this.db || !this.isNativeAndroid() || entries.length === 0) return;
     return this.enqueueWrite(async () => {
       if (!this.db) return;
-      await this.db.execute('BEGIN TRANSACTION;');
-      try {
+      await this.executeInTransaction(async () => {
         for (const entry of entries) {
           await this.writeEntityByNameNoTx(entry.entity, entry.data);
         }
         if (verifyFn) {
-          await verifyFn(this.db);
+          await verifyFn(this.db!);
         }
-        await this.db.execute('COMMIT;');
-      } catch (e) {
-        try {
-          await this.db.execute('ROLLBACK;');
-        } catch {
-          // ignore if no active transaction
-        }
-        throw e;
-      }
+      });
       if (verifyFn) {
         await verifyFn(this.db);
       }

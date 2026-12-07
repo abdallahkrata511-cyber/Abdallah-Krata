@@ -23,6 +23,7 @@ import {
 } from '../../types';
 import { LocalDatabase } from '../../services/db';
 import { NumberInput } from '../common/NumberInput';
+import { BACK_PRIORITY, useBackHandler } from '../../services/backNavigation';
 
 interface PhysicalAuditModalProps {
   isOpen: boolean;
@@ -37,6 +38,7 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
   settings,
   onDataReload,
 }) => {
+  useBackHandler('physical-audit-modal', isOpen, onClose, BACK_PRIORITY.MODAL);
   const [activeTab, setActiveTab] = useState<'daily_cash' | 'comprehensive'>('daily_cash');
   const [auditDate, setAuditDate] = useState<string>(new Date().toISOString().slice(0, 10));
 
