@@ -22,6 +22,9 @@ import {
   CustomerCreditAllocation,
   PhysicalAuditSession,
   InventoryMigrationReport,
+  SalesReturn,
+  PurchaseReturn,
+  ItemExchange,
 } from '../types';
 import { reconcileOpeningBatchesSafely } from './inventoryReconciler';
 import { normalizeSupplierRecord } from './supplierHelpers';
@@ -139,6 +142,7 @@ export class SqliteService {
    * تهيئة قاعدة بيانات SQLite معزولة في الذاكرة
    */
   static async initInMemoryDatabase(): Promise<boolean> {
+    await this.flush();
     const adapter = await this.createSqlJsAdapter();
     this.setTestingDatabase(adapter);
     return await this.init();
@@ -393,6 +397,8 @@ export class SqliteService {
         paidSYP REAL,
         remainingDebtUSD REAL,
         supplierCreditUSD REAL,
+        remainingDebtSYP REAL,
+        supplierCreditSYP REAL,
         notes TEXT,
         createdAt TEXT,
         updatedAt TEXT,
@@ -662,22 +668,84 @@ export class SqliteService {
         raw_json TEXT
       );
 
+      CREATE TABLE IF NOT EXISTS sales_returns (
+        id TEXT PRIMARY KEY,
+        operationNumber TEXT,
+        invoiceId TEXT,
+        invoiceNumber TEXT,
+        customerId TEXT,
+        customerName TEXT,
+        date TEXT,
+        currency TEXT,
+        totalReturnAmount REAL,
+        settlementMethod TEXT,
+        status TEXT,
+        createdAt TEXT,
+        updatedAt TEXT,
+        raw_json TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS purchase_returns (
+        id TEXT PRIMARY KEY,
+        operationNumber TEXT,
+        purchaseInvoiceId TEXT,
+        purchaseInvoiceNumber TEXT,
+        supplierId TEXT,
+        supplierName TEXT,
+        date TEXT,
+        totalReturnSYP REAL,
+        totalReturnUSD REAL,
+        settlementMethod TEXT,
+        status TEXT,
+        createdAt TEXT,
+        updatedAt TEXT,
+        raw_json TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS item_exchanges (
+        id TEXT PRIMARY KEY,
+        operationNumber TEXT,
+        invoiceId TEXT,
+        invoiceNumber TEXT,
+        customerId TEXT,
+        customerName TEXT,
+        date TEXT,
+        currency TEXT,
+        netDifference REAL,
+        settlementMethod TEXT,
+        status TEXT,
+        createdAt TEXT,
+        updatedAt TEXT,
+        raw_json TEXT
+      );
+
       CREATE INDEX IF NOT EXISTS idx_products_name ON products(name);
       CREATE INDEX IF NOT EXISTS idx_invoices_customer ON invoices(customerId);
       CREATE INDEX IF NOT EXISTS idx_invoices_date ON invoices(date);
+      CREATE INDEX IF NOT EXISTS idx_invoices_number ON invoices(invoiceNumber);
       CREATE INDEX IF NOT EXISTS idx_purchases_supplier ON purchases(supplierId);
+      CREATE INDEX IF NOT EXISTS idx_purchases_date ON purchases(date);
       CREATE INDEX IF NOT EXISTS idx_batches_product ON inventory_batches(productId);
       CREATE INDEX IF NOT EXISTS idx_batches_remaining ON inventory_batches(remainingPieces);
       CREATE INDEX IF NOT EXISTS idx_cust_payments ON customer_payments(customerId);
+      CREATE INDEX IF NOT EXISTS idx_customer_payments_date ON customer_payments(date);
       CREATE INDEX IF NOT EXISTS idx_cust_credits ON customer_credits(customerId);
       CREATE INDEX IF NOT EXISTS idx_cca_invoice ON customer_credit_allocations(invoiceId);
       CREATE INDEX IF NOT EXISTS idx_cca_credit ON customer_credit_allocations(creditId);
       CREATE INDEX IF NOT EXISTS idx_cca_customer ON customer_credit_allocations(customerId);
       CREATE INDEX IF NOT EXISTS idx_supp_txs ON supplier_transactions(supplierId);
+      CREATE INDEX IF NOT EXISTS idx_supplier_tx_supplierId ON supplier_transactions(supplierId);
+      CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(date);
       CREATE INDEX IF NOT EXISTS idx_cash_txs_date ON cash_transactions(date);
       CREATE INDEX IF NOT EXISTS idx_personal_debts_date ON personal_debts(date);
       CREATE INDEX IF NOT EXISTS idx_other_debts_date ON other_debts(date);
       CREATE INDEX IF NOT EXISTS idx_other_debt_payments ON other_debt_payments(debtId);
+      CREATE INDEX IF NOT EXISTS idx_sales_returns_inv ON sales_returns(invoiceId);
+      CREATE INDEX IF NOT EXISTS idx_sales_returns_cust ON sales_returns(customerId);
+      CREATE INDEX IF NOT EXISTS idx_purchase_returns_pur ON purchase_returns(purchaseInvoiceId);
+      CREATE INDEX IF NOT EXISTS idx_purchase_returns_supp ON purchase_returns(supplierId);
+      CREATE INDEX IF NOT EXISTS idx_item_exchanges_inv ON item_exchanges(invoiceId);
+      CREATE INDEX IF NOT EXISTS idx_item_exchanges_cust ON item_exchanges(customerId);
     `;
 
     await this.db.execute(schema);
@@ -717,6 +785,12 @@ export class SqliteService {
       }
       if (!executed.has(9)) {
         await this.runMigrationV9();
+      }
+      if (!executed.has(10)) {
+        await this.runMigrationV10();
+      }
+      if (!executed.has(11)) {
+        await this.runMigrationV11();
       }
     } catch (err) {
       console.error('Error running SQLite migrations:', err);
@@ -1693,6 +1767,186 @@ export class SqliteService {
     console.log('✓ Migration v9 verified and recorded.');
   }
 
+  private static async runMigrationV10(): Promise<void> {
+    if (!this.db) return;
+    console.log('🔄 Running Migration v10: Dual-currency purchase debt columns & performance indexes...');
+
+    const [
+      settings,
+      products,
+      invoices,
+      purchases,
+      customers,
+      suppliers,
+    ] = await Promise.all([
+      this.loadSettings(),
+      this.loadProducts(),
+      this.loadInvoices(),
+      this.loadPurchases(),
+      this.loadCustomers(),
+      this.loadSuppliers(),
+    ]);
+
+    if (
+      (products && products.length > 0) ||
+      (invoices && invoices.length > 0) ||
+      (purchases && purchases.length > 0) ||
+      (customers && customers.length > 0) ||
+      (suppliers && suppliers.length > 0)
+    ) {
+      const preV10Backup = JSON.stringify({
+        appName: 'مركز العطايا',
+        databaseVersion: 9,
+        preMigrationBackupForVersion: 10,
+        createdAt: new Date().toISOString(),
+        settings: settings || { ...DEFAULT_SETTINGS },
+        products: products || [],
+        invoices: invoices || [],
+        purchaseInvoices: purchases || [],
+        customers: customers || [],
+        suppliers: suppliers || [],
+      });
+      await this.db.run(
+        'INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?);',
+        ['pre_v10_safety_backup', preV10Backup]
+      );
+    }
+
+    const alterAndIndexStatements = [
+      'ALTER TABLE purchases ADD COLUMN remainingDebtSYP REAL;',
+      'ALTER TABLE purchases ADD COLUMN supplierCreditSYP REAL;',
+      'CREATE INDEX IF NOT EXISTS idx_purchases_date ON purchases(date);',
+      'CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(date);',
+      'CREATE INDEX IF NOT EXISTS idx_customer_payments_date ON customer_payments(date);',
+      'CREATE INDEX IF NOT EXISTS idx_invoices_number ON invoices(invoiceNumber);',
+      'CREATE INDEX IF NOT EXISTS idx_supplier_tx_supplierId ON supplier_transactions(supplierId);',
+    ];
+    for (const stmt of alterAndIndexStatements) {
+      try {
+        await this.db.execute(stmt);
+      } catch {
+        // Column or index may already exist
+      }
+    }
+
+    await this.db.run(
+      'INSERT OR REPLACE INTO schema_migrations (version, migratedAt, details) VALUES (?, ?, ?);',
+      [
+        10,
+        new Date().toISOString(),
+        'Migration v10 completed: added remainingDebtSYP/supplierCreditSYP on purchases and performance indexes',
+      ]
+    );
+    console.log('✓ Migration v10 verified and recorded.');
+  }
+
+  private static async runMigrationV11(): Promise<void> {
+    if (!this.db) return;
+    console.log('🔄 Running Migration v11: Real Returns & Exchanges tables + indexes...');
+
+    const [settings, products, invoices, purchases, customers, suppliers] = await Promise.all([
+      this.loadSettings(),
+      this.loadProducts(),
+      this.loadInvoices(),
+      this.loadPurchases(),
+      this.loadCustomers(),
+      this.loadSuppliers(),
+    ]);
+
+    if (
+      (products && products.length > 0) ||
+      (invoices && invoices.length > 0) ||
+      (purchases && purchases.length > 0) ||
+      (customers && customers.length > 0) ||
+      (suppliers && suppliers.length > 0)
+    ) {
+      const preV11Backup = JSON.stringify({
+        appName: 'مركز العطايا',
+        databaseVersion: 10,
+        preMigrationBackupForVersion: 11,
+        createdAt: new Date().toISOString(),
+        settings: settings || { ...DEFAULT_SETTINGS },
+        products: products || [],
+        invoices: invoices || [],
+        purchaseInvoices: purchases || [],
+        customers: customers || [],
+        suppliers: suppliers || [],
+      });
+      await this.db.run(
+        'INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?);',
+        ['pre_v11_safety_backup', preV11Backup]
+      );
+    }
+
+    const statements = `
+      CREATE TABLE IF NOT EXISTS sales_returns (
+        id TEXT PRIMARY KEY,
+        operationNumber TEXT,
+        invoiceId TEXT,
+        invoiceNumber TEXT,
+        customerId TEXT,
+        customerName TEXT,
+        date TEXT,
+        currency TEXT,
+        totalReturnAmount REAL,
+        settlementMethod TEXT,
+        status TEXT,
+        createdAt TEXT,
+        updatedAt TEXT,
+        raw_json TEXT
+      );
+      CREATE TABLE IF NOT EXISTS purchase_returns (
+        id TEXT PRIMARY KEY,
+        operationNumber TEXT,
+        purchaseInvoiceId TEXT,
+        purchaseInvoiceNumber TEXT,
+        supplierId TEXT,
+        supplierName TEXT,
+        date TEXT,
+        totalReturnSYP REAL,
+        totalReturnUSD REAL,
+        settlementMethod TEXT,
+        status TEXT,
+        createdAt TEXT,
+        updatedAt TEXT,
+        raw_json TEXT
+      );
+      CREATE TABLE IF NOT EXISTS item_exchanges (
+        id TEXT PRIMARY KEY,
+        operationNumber TEXT,
+        invoiceId TEXT,
+        invoiceNumber TEXT,
+        customerId TEXT,
+        customerName TEXT,
+        date TEXT,
+        currency TEXT,
+        netDifference REAL,
+        settlementMethod TEXT,
+        status TEXT,
+        createdAt TEXT,
+        updatedAt TEXT,
+        raw_json TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_sales_returns_inv ON sales_returns(invoiceId);
+      CREATE INDEX IF NOT EXISTS idx_sales_returns_cust ON sales_returns(customerId);
+      CREATE INDEX IF NOT EXISTS idx_purchase_returns_pur ON purchase_returns(purchaseInvoiceId);
+      CREATE INDEX IF NOT EXISTS idx_purchase_returns_supp ON purchase_returns(supplierId);
+      CREATE INDEX IF NOT EXISTS idx_item_exchanges_inv ON item_exchanges(invoiceId);
+      CREATE INDEX IF NOT EXISTS idx_item_exchanges_cust ON item_exchanges(customerId);
+    `;
+    await this.db.execute(statements);
+
+    await this.db.run(
+      'INSERT OR REPLACE INTO schema_migrations (version, migratedAt, details) VALUES (?, ?, ?);',
+      [
+        11,
+        new Date().toISOString(),
+        'Migration v11 completed: created sales_returns, purchase_returns, item_exchanges tables and indexes',
+      ]
+    );
+    console.log('✓ Migration v11 verified and recorded.');
+  }
+
   // ================= Specific Normalized Persistence Methods =================
 
   private static async writeSettingsNoTx(settings: AppSettings): Promise<void> {
@@ -1863,8 +2117,8 @@ export class SqliteService {
     await this.runNoTx('DELETE FROM purchases;');
     for (const pur of purchases) {
       await this.runNoTx(
-        `INSERT INTO purchases (id, invoiceNumber, supplierId, supplierName, supplierCompany, date, currency, invoiceExchangeRate, subtotal, discount, finalTotal, totalUSD, totalSYP, totalEquivalentUSD, paidUSD, paidSYP, remainingDebtUSD, supplierCreditUSD, notes, createdAt, updatedAt, raw_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        `INSERT INTO purchases (id, invoiceNumber, supplierId, supplierName, supplierCompany, date, currency, invoiceExchangeRate, subtotal, discount, finalTotal, totalUSD, totalSYP, totalEquivalentUSD, paidUSD, paidSYP, remainingDebtUSD, supplierCreditUSD, remainingDebtSYP, supplierCreditSYP, notes, createdAt, updatedAt, raw_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
           pur.id,
           pur.invoiceNumber,
@@ -1884,6 +2138,8 @@ export class SqliteService {
           pur.paidSYP || 0,
           pur.remainingDebtUSD || 0,
           pur.supplierCreditUSD || 0,
+          pur.remainingDebtSYP ?? null,
+          pur.supplierCreditSYP ?? null,
           pur.notes || '',
           pur.createdAt,
           pur.updatedAt,
@@ -2604,6 +2860,138 @@ export class SqliteService {
     return [];
   }
 
+  // Sales Returns
+  private static async writeSalesReturnsNoTx(returnsList: SalesReturn[]): Promise<void> {
+    if (!this.db) return;
+    await this.runNoTx('DELETE FROM sales_returns;');
+    for (const r of returnsList) {
+      await this.runNoTx(
+        `INSERT INTO sales_returns (id, operationNumber, invoiceId, invoiceNumber, customerId, customerName, date, currency, totalReturnAmount, settlementMethod, status, createdAt, updatedAt, raw_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        [
+          r.id,
+          r.operationNumber,
+          r.invoiceId,
+          r.invoiceNumber,
+          r.customerId,
+          r.customerName,
+          r.date,
+          r.currency,
+          r.totalReturnAmount,
+          r.settlementMethod,
+          r.status,
+          r.createdAt,
+          r.updatedAt || r.createdAt,
+          JSON.stringify(r),
+        ]
+      );
+    }
+  }
+
+  static async saveSalesReturns(returnsList: SalesReturn[]): Promise<void> {
+    if (!this.db || !this.isNativeAndroid()) return;
+    await this.executeInTransaction(async () => {
+      await this.writeSalesReturnsNoTx(returnsList);
+    });
+  }
+
+  static async loadSalesReturns(): Promise<SalesReturn[] | null> {
+    if (!this.db || !this.isNativeAndroid()) return null;
+    const res = await this.db.query('SELECT raw_json FROM sales_returns;');
+    if (res.values) {
+      return res.values.map((row: any) => JSON.parse(row.raw_json));
+    }
+    return [];
+  }
+
+  // Purchase Returns
+  private static async writePurchaseReturnsNoTx(returnsList: PurchaseReturn[]): Promise<void> {
+    if (!this.db) return;
+    await this.runNoTx('DELETE FROM purchase_returns;');
+    for (const r of returnsList) {
+      await this.runNoTx(
+        `INSERT INTO purchase_returns (id, operationNumber, purchaseInvoiceId, purchaseInvoiceNumber, supplierId, supplierName, date, totalReturnSYP, totalReturnUSD, settlementMethod, status, createdAt, updatedAt, raw_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        [
+          r.id,
+          r.operationNumber,
+          r.purchaseInvoiceId,
+          r.purchaseInvoiceNumber,
+          r.supplierId,
+          r.supplierName,
+          r.date,
+          r.totalReturnSYP || 0,
+          r.totalReturnUSD || 0,
+          r.settlementMethod,
+          r.status,
+          r.createdAt,
+          r.updatedAt || r.createdAt,
+          JSON.stringify(r),
+        ]
+      );
+    }
+  }
+
+  static async savePurchaseReturns(returnsList: PurchaseReturn[]): Promise<void> {
+    if (!this.db || !this.isNativeAndroid()) return;
+    await this.executeInTransaction(async () => {
+      await this.writePurchaseReturnsNoTx(returnsList);
+    });
+  }
+
+  static async loadPurchaseReturns(): Promise<PurchaseReturn[] | null> {
+    if (!this.db || !this.isNativeAndroid()) return null;
+    const res = await this.db.query('SELECT raw_json FROM purchase_returns;');
+    if (res.values) {
+      return res.values.map((row: any) => JSON.parse(row.raw_json));
+    }
+    return [];
+  }
+
+  // Item Exchanges
+  private static async writeItemExchangesNoTx(exchangesList: ItemExchange[]): Promise<void> {
+    if (!this.db) return;
+    await this.runNoTx('DELETE FROM item_exchanges;');
+    for (const ex of exchangesList) {
+      await this.runNoTx(
+        `INSERT INTO item_exchanges (id, operationNumber, invoiceId, invoiceNumber, customerId, customerName, date, currency, netDifference, settlementMethod, status, createdAt, updatedAt, raw_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        [
+          ex.id,
+          ex.operationNumber,
+          ex.invoiceId,
+          ex.invoiceNumber,
+          ex.customerId,
+          ex.customerName,
+          ex.date,
+          ex.currency,
+          ex.netDifference,
+          ex.settlementMethod,
+          ex.status,
+          ex.createdAt,
+          ex.updatedAt || ex.createdAt,
+          JSON.stringify(ex),
+        ]
+      );
+    }
+  }
+
+  static async saveItemExchanges(exchangesList: ItemExchange[]): Promise<void> {
+    if (!this.db || !this.isNativeAndroid()) return;
+    await this.executeInTransaction(async () => {
+      await this.writeItemExchangesNoTx(exchangesList);
+    });
+  }
+
+  static async loadItemExchanges(): Promise<ItemExchange[] | null> {
+    if (!this.db || !this.isNativeAndroid()) return null;
+    const res = await this.db.query('SELECT raw_json FROM item_exchanges;');
+    if (res.values) {
+      return res.values.map((row: any) => JSON.parse(row.raw_json));
+    }
+    return [];
+  }
+
   private static async writeEntityByNameNoTx(entity: string, data: any): Promise<void> {
     switch (entity) {
       case 'settings':
@@ -2668,6 +3056,15 @@ export class SqliteService {
         break;
       case 'physical_audit_sessions':
         await this.writePhysicalAuditSessionsNoTx(data as PhysicalAuditSession[]);
+        break;
+      case 'sales_returns':
+        await this.writeSalesReturnsNoTx(data as SalesReturn[]);
+        break;
+      case 'purchase_returns':
+        await this.writePurchaseReturnsNoTx(data as PurchaseReturn[]);
+        break;
+      case 'item_exchanges':
+        await this.writeItemExchangesNoTx(data as ItemExchange[]);
         break;
     }
   }

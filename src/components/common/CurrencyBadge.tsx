@@ -18,10 +18,10 @@ export const CurrencyBadge: React.FC<CurrencyBadgeProps> = ({
 }) => {
   const isUSD = currency === 'USD';
 
-  // Strict visual requirement: USD green, SYP blue
+  // Strict visual requirement: USD emerald, SYP cyan/sky
   const colorStyles = isUSD
-    ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
-    : 'text-blue-700 bg-blue-50 border-blue-200';
+    ? 'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-500/30'
+    : 'text-sky-700 dark:text-cyan-300 bg-sky-50 dark:bg-cyan-950/50 border-sky-200 dark:border-cyan-500/30';
 
   const sizeStyles = {
     sm: 'text-xs px-2 py-0.5 rounded font-semibold',

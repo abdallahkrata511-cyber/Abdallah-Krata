@@ -287,7 +287,7 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
               type="button"
               onClick={handleBluetoothPrint}
               disabled={isPrintingBt}
-              className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shadow-sm transition active:scale-95 cursor-pointer disabled:opacity-60"
+              className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs shadow-sm transition active:scale-95 cursor-pointer disabled:opacity-60"
             >
               <Printer className="w-4 h-4" />
               <span>{isPrintingBt ? 'جاري الإرسال...' : 'طباعة الفاتورة الآن'}</span>
@@ -296,7 +296,7 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
               type="button"
               onClick={handleSharePdf}
               disabled={isGeneratingPdf}
-              className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-[#FFAA47] hover:bg-[#ff9f2c] text-slate-950 font-black text-xs shadow-sm transition active:scale-95 cursor-pointer disabled:opacity-60"
+              className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl btn-neon-primary text-xs transition active:scale-95 cursor-pointer disabled:opacity-60"
             >
               <Share2 className="w-4 h-4" />
               <span>مشاركة / PDF</span>
@@ -305,7 +305,7 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-200 font-bold text-xs transition active:scale-95 cursor-pointer"
+                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl btn-glass-secondary text-xs transition active:scale-95 cursor-pointer"
               >
                 <X className="w-4 h-4" />
                 <span>إغلاق بدون طباعة</span>
@@ -316,9 +316,9 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
       )}
 
       {/* Action Buttons Bar */}
-      <div className="w-full flex flex-col gap-2.5 p-3 bg-slate-100 dark:bg-slate-800/80 rounded-2xl border border-slate-200 dark:border-slate-700">
+      <div className="w-full flex flex-col gap-2.5 p-3 glass-subcard rounded-2xl">
         {/* Page Size Selector */}
-        <div className="flex items-center justify-between gap-2 text-xs bg-white dark:bg-slate-900/60 p-1.5 rounded-xl border border-slate-200 dark:border-slate-700/60">
+        <div className="flex items-center justify-between gap-2 text-xs glass-card p-1.5 rounded-xl border border-slate-200 dark:border-cyan-500/20">
           <span className="font-bold text-slate-700 dark:text-slate-300 px-2">مقاس الفاتورة:</span>
           <div className="flex items-center gap-1">
             <button
@@ -326,7 +326,7 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
               onClick={() => setActiveSize('80mm')}
               className={`px-3 py-1.5 rounded-lg font-bold transition text-xs cursor-pointer ${
                 activeSize === '80mm'
-                  ? 'bg-[#FFAA47] text-slate-950 shadow-xs'
+                  ? 'btn-neon-primary shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
@@ -337,7 +337,7 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
               onClick={() => setActiveSize('a4')}
               className={`px-3 py-1.5 rounded-lg font-bold transition text-xs cursor-pointer ${
                 activeSize === 'a4'
-                  ? 'bg-[#FFAA47] text-slate-950 shadow-xs'
+                  ? 'btn-neon-primary shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
@@ -353,7 +353,7 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
             type="button"
             onClick={handleBluetoothPrint}
             disabled={isPrintingBt}
-            className="flex-1 min-w-[160px] flex items-center justify-center gap-2 py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl shadow-sm transition active:scale-95 text-xs sm:text-sm cursor-pointer disabled:opacity-60"
+            className="flex-1 min-w-[160px] flex items-center justify-center gap-2 py-3 px-4 bg-emerald-600 hover:bg-emerald-500 text-white font-black rounded-xl shadow-sm transition active:scale-95 text-xs sm:text-sm cursor-pointer disabled:opacity-60"
           >
             <Bluetooth className="w-4 h-4 stroke-[2.5]" />
             <span>{isPrintingBt ? 'جاري الإرسال للطابعة...' : 'طباعة حرارية (BT / USB)'}</span>
@@ -364,7 +364,7 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
             type="button"
             onClick={handleSharePdf}
             disabled={isGeneratingPdf}
-            className="flex-1 min-w-[130px] flex items-center justify-center gap-2 py-3 px-4 bg-[#FFAA47] hover:bg-[#ff9f2c] text-slate-950 font-black rounded-xl shadow-sm transition active:scale-95 text-xs sm:text-sm cursor-pointer disabled:opacity-60"
+            className="flex-1 min-w-[130px] flex items-center justify-center gap-2 py-3 px-4 btn-neon-primary rounded-xl transition active:scale-95 text-xs sm:text-sm cursor-pointer disabled:opacity-60"
           >
             <Share2 className="w-4 h-4 stroke-[2.5]" />
             <span>{isGeneratingPdf ? 'جاري التجهيز...' : 'مشاركة PDF'}</span>
@@ -375,9 +375,9 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
             type="button"
             onClick={handleSavePdf}
             disabled={isGeneratingPdf}
-            className="flex-1 min-w-[120px] flex items-center justify-center gap-2 py-3 px-4 bg-[#153243] hover:bg-[#1a3d52] text-white font-bold rounded-xl shadow-sm transition active:scale-95 text-xs sm:text-sm cursor-pointer disabled:opacity-60"
+            className="flex-1 min-w-[120px] flex items-center justify-center gap-2 py-3 px-4 btn-glass-secondary rounded-xl transition active:scale-95 text-xs sm:text-sm cursor-pointer disabled:opacity-60"
           >
-            <Download className="w-4 h-4 stroke-[2.5]" />
+            <Download className="w-4 h-4 stroke-[2.5] text-cyan-500" />
             <span>حفظ PDF</span>
           </button>
 
@@ -385,10 +385,10 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
           <button
             type="button"
             onClick={handleBrowserPrint}
-            className="flex items-center justify-center gap-1.5 py-3 px-3 bg-white dark:bg-slate-700 hover:bg-slate-50 dark:hover:bg-slate-600 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 font-bold rounded-xl shadow-xs transition active:scale-95 text-xs cursor-pointer"
+            className="flex items-center justify-center gap-1.5 py-3 px-3 btn-glass-secondary rounded-xl transition active:scale-95 text-xs cursor-pointer"
             title="طباعة عبر طابعة النظام"
           >
-            <Printer className="w-4 h-4 text-blue-500" />
+            <Printer className="w-4 h-4 text-sky-500 dark:text-cyan-400" />
             <span className="hidden sm:inline">طباعة النظام</span>
           </button>
 
@@ -396,7 +396,7 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
           <button
             type="button"
             onClick={() => setShowPrinterSettings(true)}
-            className="flex items-center justify-center gap-1.5 py-3 px-3 bg-white dark:bg-slate-700 hover:bg-slate-50 dark:hover:bg-slate-600 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 font-bold rounded-xl shadow-xs transition active:scale-95 text-xs cursor-pointer"
+            className="flex items-center justify-center gap-1.5 py-3 px-3 btn-glass-secondary rounded-xl transition active:scale-95 text-xs cursor-pointer"
             title="إعدادات طابعة البلوتوث و USB"
           >
             <Settings className="w-4 h-4 text-slate-600 dark:text-slate-300" />
@@ -406,10 +406,10 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
           <button
             type="button"
             onClick={handleCopyText}
-            className="flex items-center justify-center gap-1.5 py-3 px-3 bg-white dark:bg-slate-700 hover:bg-slate-50 dark:hover:bg-slate-600 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 font-bold rounded-xl shadow-xs transition active:scale-95 text-xs cursor-pointer"
+            className="flex items-center justify-center gap-1.5 py-3 px-3 btn-glass-secondary rounded-xl transition active:scale-95 text-xs cursor-pointer"
             title="نسخ نص الفاتورة"
           >
-            {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
+            {copied ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
             <span className="hidden sm:inline">{copied ? 'تم النسخ' : 'نسخ'}</span>
           </button>
         </div>
@@ -707,30 +707,30 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
 
       {/* Browser Fallback Options Modal */}
       {showBtOptionsModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-xs font-display" dir="rtl">
-          <div className="w-full max-w-lg bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden text-right flex flex-col">
-            <div className="p-4 sm:p-5 bg-gradient-to-r from-emerald-600 to-teal-700 text-white flex items-center justify-between">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/75 backdrop-blur-md font-display" dir="rtl">
+          <div className="w-full max-w-lg glass-panel rounded-3xl shadow-2xl border border-slate-200 dark:border-cyan-500/25 overflow-hidden text-right flex flex-col">
+            <div className="p-4 sm:p-5 bg-gradient-to-l from-sky-500 to-cyan-500 text-slate-950 flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-white/10 flex items-center justify-center border border-white/20">
-                  <Printer className="w-5 h-5 text-white" />
+                <div className="w-10 h-10 rounded-2xl bg-slate-950/15 flex items-center justify-center border border-slate-950/15">
+                  <Printer className="w-5 h-5 text-slate-950" />
                 </div>
                 <div>
                   <h3 className="font-black text-sm sm:text-base">خيارات الطباعة الحرارية</h3>
-                  <p className="text-xs text-emerald-100 mt-0.5">حلول الطباعة المتوافقة مع طابعة Xprinter</p>
+                  <p className="text-xs text-slate-900/80 font-bold mt-0.5">حلول الطباعة المتوافقة مع طابعة Xprinter</p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setShowBtOptionsModal(false)}
-                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition cursor-pointer"
+                className="w-8 h-8 rounded-full bg-slate-950/15 hover:bg-slate-950/25 text-slate-950 flex items-center justify-center transition cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="p-5 space-y-3.5 text-xs overflow-y-auto max-h-[75vh]">
-              <div className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/60 text-emerald-900 dark:text-emerald-200 flex items-start gap-2.5">
-                <Smartphone className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <div className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-500/30 text-emerald-900 dark:text-emerald-200 flex items-start gap-2.5">
+                <Smartphone className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
                 <div className="space-y-1">
                   <p className="font-bold">تطبيق Android الأصلي (APK):</p>
                   <p className="text-[11px] leading-relaxed text-emerald-800 dark:text-emerald-300">
@@ -740,7 +740,7 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
               </div>
 
               {/* Option 1: Direct System / Thermal Print */}
-              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div className="p-4 rounded-2xl glass-subcard flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                 <div className="space-y-1">
                   <h4 className="font-bold text-slate-900 dark:text-white text-sm">
                     1. الطباعة عبر طابعة النظام
@@ -755,7 +755,7 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
                     setShowBtOptionsModal(false);
                     handleBrowserPrint();
                   }}
-                  className="w-full sm:w-auto shrink-0 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
+                  className="w-full sm:w-auto shrink-0 px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
                 >
                   <Printer className="w-4 h-4" />
                   <span>طباعة النظام</span>
@@ -763,7 +763,7 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
               </div>
 
               {/* Option 2: Share PDF */}
-              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div className="p-4 rounded-2xl glass-subcard flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                 <div className="space-y-1">
                   <h4 className="font-bold text-slate-900 dark:text-white text-sm">
                     2. مشاركة الفاتورة كـ PDF
@@ -778,7 +778,7 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
                     setShowBtOptionsModal(false);
                     handleSharePdf();
                   }}
-                  className="w-full sm:w-auto shrink-0 px-4 py-2.5 rounded-xl bg-[#FFAA47] hover:bg-[#ff9f2c] text-slate-950 font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
+                  className="w-full sm:w-auto shrink-0 px-4 py-2.5 rounded-xl btn-neon-primary transition flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Share2 className="w-4 h-4" />
                   <span>مشاركة PDF</span>
@@ -786,7 +786,7 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
               </div>
 
               {/* Option 3: Printer Settings (Bluetooth / USB) */}
-              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div className="p-4 rounded-2xl glass-subcard flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                 <div className="space-y-1">
                   <h4 className="font-bold text-slate-900 dark:text-white text-sm">
                     3. إعدادات طابعة البلوتوث و USB
@@ -801,7 +801,7 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
                     setShowBtOptionsModal(false);
                     setShowPrinterSettings(true);
                   }}
-                  className="w-full sm:w-auto shrink-0 px-4 py-2.5 rounded-xl bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-200 font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="w-full sm:w-auto shrink-0 px-4 py-2.5 rounded-xl btn-glass-secondary transition flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Usb className="w-4 h-4" />
                   <span>إعداد الطابعة</span>
@@ -809,11 +809,11 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
               </div>
             </div>
 
-            <div className="p-4 bg-slate-100 dark:bg-slate-800/60 border-t border-slate-200 dark:border-slate-800 flex justify-end">
+            <div className="p-4 bg-slate-100/80 dark:bg-[#081121]/80 border-t border-slate-200 dark:border-slate-800 flex justify-end">
               <button
                 type="button"
                 onClick={() => setShowBtOptionsModal(false)}
-                className="px-5 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-200 font-bold text-xs cursor-pointer transition"
+                className="px-5 py-2 rounded-xl btn-glass-secondary text-xs cursor-pointer transition"
               >
                 إغلاق
               </button>

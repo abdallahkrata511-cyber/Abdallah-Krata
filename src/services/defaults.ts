@@ -3,7 +3,7 @@ import { AppSettings } from '../types';
 export const DEFAULT_SETTINGS: AppSettings = {
   exchangeRate: 15000,
   baseCurrency: 'SYP',
-  centerName: 'مركز العطايا لتوزيع المواد الغذائية',
+  centerName: 'مركز العطايا',
   centerPhone: '',
   centerAddress: '',
   receiptFooter: 'شكراً لتعاملكم مع مركز العطايا',
@@ -12,5 +12,5 @@ export const DEFAULT_SETTINGS: AppSettings = {
   hasPartner: true,
   partnerName: '',
   partnerCapitalUSD: 0,
-  themeMode: 'light',
+  themeMode: 'dark',
 };

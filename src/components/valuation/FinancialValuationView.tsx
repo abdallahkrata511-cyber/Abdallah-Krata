@@ -172,7 +172,7 @@ const FinancialValuationViewContent: React.FC<FinancialValuationViewProps> = ({
       />
 
       {/* Valuation FX & As-Of Date Controls */}
-      <div className="bg-white dark:bg-[#153243]/60 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs space-y-3">
+      <div className="glass-card border border-slate-200/80 dark:border-cyan-500/20 rounded-2xl p-4 space-y-3">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <div className="flex items-center justify-between mb-1">
@@ -183,7 +183,7 @@ const FinancialValuationViewContent: React.FC<FinancialValuationViewProps> = ({
                 <button
                   type="button"
                   onClick={handleResetRate}
-                  className="text-[11px] font-bold text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
+                  className="text-[11px] font-bold text-cyan-600 dark:text-cyan-400 hover:underline cursor-pointer"
                 >
                   استعادة السعر الافتراضي ({defaultRate.toLocaleString('en-US')})
                 </button>
@@ -201,14 +201,14 @@ const FinancialValuationViewContent: React.FC<FinancialValuationViewProps> = ({
           <div>
             <div className="flex items-center justify-between mb-1">
               <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1">
-                <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                <Calendar className="w-3.5 h-3.5 text-cyan-500" />
                 <span>تقييم حتى تاريخ (اختياري):</span>
               </label>
               {asOfDate && (
                 <button
                   type="button"
                   onClick={() => setAsOfDate('')}
-                  className="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                  className="text-[11px] font-bold text-cyan-600 dark:text-cyan-400 hover:underline cursor-pointer"
                 >
                   عرض حتى اليوم
                 </button>
@@ -218,7 +218,7 @@ const FinancialValuationViewContent: React.FC<FinancialValuationViewProps> = ({
               type="date"
               value={asOfDate}
               onChange={(e) => setAsOfDate(e.target.value)}
-              className="w-full h-11 px-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white font-semibold"
+              className="glass-input w-full h-11 px-3 rounded-xl text-sm font-semibold font-mono"
             />
           </div>
         </div>
@@ -267,10 +267,10 @@ const FinancialValuationViewContent: React.FC<FinancialValuationViewProps> = ({
       {/* ===================================================================== */}
       {/* 1. القسم الأول: النتيجة الرئيسية                                     */}
       {/* ===================================================================== */}
-      <div className="rounded-[28px] bg-[#153243] text-white p-5 sm:p-6 shadow-lg border border-[#1f475f] space-y-5">
+      <div className="rounded-[28px] bg-gradient-to-br from-[#0A1428] via-[#0D1B35] to-[#081022] text-white p-5 sm:p-6 shadow-2xl border border-cyan-500/30 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <div className="w-10 h-10 rounded-2xl bg-white/10 text-[#FFAA47] flex items-center justify-center">
+            <div className="w-10 h-10 rounded-2xl bg-cyan-500/15 border border-cyan-400/30 text-cyan-300 flex items-center justify-center">
               {isProfitable ? (
                 <TrendingUp className="w-5 h-5" />
               ) : isLoss ? (
@@ -304,12 +304,12 @@ const FinancialValuationViewContent: React.FC<FinancialValuationViewProps> = ({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {/* Cumulative Profit / Loss */}
-          <div className="p-4 rounded-2xl bg-white/8 border border-white/15 space-y-1.5">
+          <div className="p-4 rounded-2xl bg-white/5 border border-cyan-500/20 space-y-1.5">
             <span className="text-xs font-bold text-slate-300 block">
               الربح أو الخسارة التراكمي الحقيقي منذ التأسيس
             </span>
             <div
-              className={`text-2xl sm:text-3xl font-black font-mono ${
+              className={`text-2xl sm:text-3xl font-black font-mono tabular-nums ${
                 isProfitable
                   ? 'text-emerald-300'
                   : isLoss
@@ -322,9 +322,9 @@ const FinancialValuationViewContent: React.FC<FinancialValuationViewProps> = ({
               {fmtUSD(report.mainResult.cumulativeProfitLossUSD)}
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 font-semibold pt-1">
-              <span dir="ltr">{fmtSYP(report.mainResult.cumulativeProfitLossSYP)}</span>
+              <span dir="ltr" className="font-mono tabular-nums">{fmtSYP(report.mainResult.cumulativeProfitLossSYP)}</span>
               {report.mainResult.profitMarginOnCapitalPercent !== null && (
-                <span className="text-[#FFAA47] font-bold">
+                <span className="text-cyan-300 font-bold font-mono tabular-nums">
                   نسبة على رأس المال: {report.mainResult.profitMarginOnCapitalPercent > 0 ? '+' : ''}
                   {report.mainResult.profitMarginOnCapitalPercent}%
                 </span>
@@ -333,16 +333,16 @@ const FinancialValuationViewContent: React.FC<FinancialValuationViewProps> = ({
           </div>
 
           {/* Net Project Worth */}
-          <div className="p-4 rounded-2xl bg-white/8 border border-white/15 space-y-1.5">
+          <div className="p-4 rounded-2xl bg-white/5 border border-cyan-500/20 space-y-1.5">
             <span className="text-xs font-bold text-slate-300 block">
               صافي قيمة المشروع الحقيقية الحالية (الموجودات − الالتزامات)
             </span>
-            <div className="text-2xl sm:text-3xl font-black font-mono text-[#FFAA47]" dir="ltr">
+            <div className="text-2xl sm:text-3xl font-black font-mono tabular-nums text-cyan-300" dir="ltr">
               {fmtUSD(report.mainResult.netProjectWorthUSD)}
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 font-semibold pt-1">
-              <span dir="ltr">{fmtSYP(report.mainResult.netProjectWorthSYP)}</span>
-              <span>
+              <span dir="ltr" className="font-mono tabular-nums">{fmtSYP(report.mainResult.netProjectWorthSYP)}</span>
+              <span className="font-mono tabular-nums">
                 أصول {fmtUSD(report.mainResult.totalAssetsUSD)} − التزامات {fmtUSD(report.mainResult.totalLiabilitiesUSD)}
               </span>
             </div>
@@ -350,22 +350,22 @@ const FinancialValuationViewContent: React.FC<FinancialValuationViewProps> = ({
         </div>
 
         {/* Equation Strip */}
-        <div className="p-3 rounded-xl bg-black/25 border border-white/10 text-[11px] text-slate-200 leading-relaxed font-semibold space-y-1">
+        <div className="p-3 rounded-xl bg-black/30 border border-cyan-500/15 text-[11px] text-slate-200 leading-relaxed font-semibold space-y-1">
           <div>
             صافي القيمة: الموجودات{' '}
             <span className="font-mono text-emerald-300" dir="ltr">{fmtUSD(report.mainResult.totalAssetsUSD)}</span>
             {' − '}الالتزامات{' '}
             <span className="font-mono text-rose-300" dir="ltr">{fmtUSD(report.mainResult.totalLiabilitiesUSD)}</span>
             {' = '}
-            <span className="font-mono text-[#FFAA47]" dir="ltr">{fmtUSD(report.mainResult.netProjectWorthUSD)}</span>
+            <span className="font-mono text-cyan-300" dir="ltr">{fmtUSD(report.mainResult.netProjectWorthUSD)}</span>
           </div>
           <div>
             الربح/الخسارة التراكمية: (صافي القيمة{' '}
-            <span className="font-mono text-[#FFAA47]" dir="ltr">{fmtUSD(report.mainResult.netProjectWorthUSD)}</span>
+            <span className="font-mono text-cyan-300" dir="ltr">{fmtUSD(report.mainResult.netProjectWorthUSD)}</span>
             {' + '}مجموع السحوبات{' '}
             <span className="font-mono text-emerald-300" dir="ltr">{fmtUSD(report.mainResult.totalWithdrawalsUSD)}</span>
             ) − رأس المال{' '}
-            <span className="font-mono text-blue-300" dir="ltr">{fmtUSD(report.mainResult.netInvestedCapitalUSD)}</span>
+            <span className="font-mono text-sky-300" dir="ltr">{fmtUSD(report.mainResult.netInvestedCapitalUSD)}</span>
             {' = '}
             <span className="font-mono font-black text-white" dir="ltr">
               {report.mainResult.cumulativeProfitLossUSD > 0 ? '+' : ''}
@@ -378,7 +378,7 @@ const FinancialValuationViewContent: React.FC<FinancialValuationViewProps> = ({
       {/* ===================================================================== */}
       {/* تفاصيل الحساب الكاملة (تظهر مباشرة أسفل النتيجة الرئيسية)           */}
       {/* ===================================================================== */}
-      <section className="bg-white dark:bg-[#153243]/60 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4">
+      <section className="glass-card border border-slate-200/80 dark:border-cyan-500/20 rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
           <div>
             <h3 className="text-base font-black text-slate-900 dark:text-white">
@@ -700,7 +700,7 @@ const FinancialValuationViewContent: React.FC<FinancialValuationViewProps> = ({
       {/* ===================================================================== */}
       {/* 2. القسم الثاني: الموجودات                                           */}
       {/* ===================================================================== */}
-      <section className="bg-white dark:bg-[#153243]/50 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
+      <section className="glass-card border border-slate-200/80 dark:border-cyan-500/20 rounded-2xl p-4 sm:p-5 space-y-3">
         <button
           type="button"
           onClick={() => toggleSection('assets')}
@@ -941,7 +941,7 @@ const FinancialValuationViewContent: React.FC<FinancialValuationViewProps> = ({
       {/* ===================================================================== */}
       {/* 3. القسم الثالث: الالتزامات                                          */}
       {/* ===================================================================== */}
-      <section className="bg-white dark:bg-[#153243]/50 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
+      <section className="glass-card border border-slate-200/80 dark:border-cyan-500/20 rounded-2xl p-4 sm:p-5 space-y-3">
         <button
           type="button"
           onClick={() => toggleSection('liabilities')}
@@ -1066,7 +1066,7 @@ const FinancialValuationViewContent: React.FC<FinancialValuationViewProps> = ({
       {/* ===================================================================== */}
       {/* 4. القسم الرابع: رأس المال والمسحوبات                                 */}
       {/* ===================================================================== */}
-      <section className="bg-white dark:bg-[#153243]/50 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
+      <section className="glass-card border border-slate-200/80 dark:border-cyan-500/20 rounded-2xl p-4 sm:p-5 space-y-3">
         <div className={`flex items-center justify-between gap-2 ${expandedSections.capital ? 'border-b border-slate-100 dark:border-slate-800 pb-3' : ''}`}>
           <button
             type="button"
@@ -1168,7 +1168,7 @@ const FinancialValuationViewContent: React.FC<FinancialValuationViewProps> = ({
       {/* ===================================================================== */}
       {/* 5. القسم الخامس: تحليل الربح والخسارة التفصيلي                        */}
       {/* ===================================================================== */}
-      <section className="bg-white dark:bg-[#153243]/50 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
+      <section className="glass-card border border-slate-200/80 dark:border-cyan-500/20 rounded-2xl p-4 sm:p-5 space-y-3">
         <button
           type="button"
           onClick={() => toggleSection('profit')}
@@ -1177,7 +1177,7 @@ const FinancialValuationViewContent: React.FC<FinancialValuationViewProps> = ({
           }`}
         >
           <div className="flex items-center gap-2">
-            <Coins className="w-5 h-5 text-[#FFAA47] shrink-0" />
+            <Coins className="w-5 h-5 text-cyan-500 dark:text-cyan-400 shrink-0" />
             <h3 className="text-base font-black text-slate-900 dark:text-white">
               5. تحليل الربح والخسارة التفصيلي (تشغيلي + جرد + صرف)
             </h3>

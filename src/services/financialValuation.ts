@@ -19,6 +19,9 @@ import {
   PhysicalAuditSession,
   Product,
   PurchaseInvoice,
+  PurchaseReturn,
+  SalesReturn,
+  ItemExchange,
   Supplier,
   SupplierTransaction,
   TrueFinancialValuationReport,
@@ -239,6 +242,9 @@ export interface TrueValuationDependencies {
   otherDebtPayments: OtherDebtPayment[];
   personalDebts: PersonalDebt[];
   physicalAuditSessions: PhysicalAuditSession[];
+  salesReturns?: SalesReturn[];
+  purchaseReturns?: PurchaseReturn[];
+  itemExchanges?: ItemExchange[];
   getCustomerDualBalance: (customerId: string) => { syp: number; usd: number; creditSYP?: number; creditUSD?: number };
 }
 
@@ -626,10 +632,12 @@ export function computeTrueProjectValuation(
   const suppAdvDrillItems: ValuationDrilldownRecord[] = [];
   const filteredPurAll = deps.purchases.filter((p) => isBeforeDate(p.date));
   const filteredSuppTxAll = deps.supplierTransactions.filter((t) => isBeforeDate(t.date));
+  const filteredPurRetAll = (deps.purchaseReturns || []).filter((pr) => pr.status !== 'cancelled' && isBeforeDate(pr.date));
   for (const supp of deps.suppliers) {
     const suppPurs = filteredPurAll.filter((p) => p.supplierId === supp.id);
     const suppTxs = filteredSuppTxAll.filter((t) => t.supplierId === supp.id);
-    const { syp, usd } = calculateSupplierDualBalances(supp, suppPurs, suppTxs);
+    const suppRets = filteredPurRetAll.filter((r) => r.supplierId === supp.id);
+    const { syp, usd } = calculateSupplierDualBalances(supp, suppPurs, suppTxs, suppRets);
     if (syp > 0.01 || usd > 0.0001) {
       const posUSD = Math.max(0, usd);
       const posSYP = Math.max(0, syp);
@@ -887,6 +895,60 @@ export function computeTrueProjectValuation(
       equivalentUSD: round2(saleUSD - invCostUSD),
       category: `ربح الفاتورة (تكلفة: $${invCostUSD.toFixed(2)})`,
       notes: inv.notes,
+    });
+  }
+
+  // Reflect active Sales Returns & Item Exchanges in sales revenue & COGS
+  const filteredSalesReturns = (deps.salesReturns || []).filter(
+    (sr) => sr.status !== 'cancelled' && isBeforeDate(sr.date || sr.createdAt)
+  );
+  for (const sr of filteredSalesReturns) {
+    const srRate =
+      sr.isFixedUSD && safeNum(sr.fixedExchangeRate) > 0
+        ? safeNum(sr.fixedExchangeRate)
+        : safeNum(sr.exchangeRate) || defaultSettingsExchangeRate;
+    const retUSD =
+      sr.totalReturnUSD > 0
+        ? safeNum(sr.totalReturnUSD)
+        : sr.currency === 'USD'
+        ? safeNum(sr.totalReturnAmount)
+        : srRate > 0
+        ? safeNum(sr.totalReturnAmount) / srRate
+        : 0;
+    const restoredCostUSD = safeNum(sr.totalRestoredCostUSD);
+    grossSalesRevenueUSD -= retUSD;
+    fifoCogsUSD -= restoredCostUSD;
+    salesDrillItems.push({
+      id: sr.id,
+      title: `مرتجع مبيعات ${sr.operationNumber} (فاتورة ${sr.invoiceNumber}) — ${sr.customerName}`,
+      date: sr.date,
+      counterparty: sr.customerName,
+      originalAmount: -safeNum(sr.totalReturnAmount),
+      originalCurrency: sr.currency,
+      equivalentUSD: round2(-(retUSD - restoredCostUSD)),
+      category: `مرتجع زبون (تكلفة مستردة: $${restoredCostUSD.toFixed(2)})`,
+      notes: sr.reason || sr.notes,
+    });
+  }
+
+  const filteredItemExchanges = (deps.itemExchanges || []).filter(
+    (ex) => ex.status !== 'cancelled' && isBeforeDate(ex.date || ex.createdAt)
+  );
+  for (const ex of filteredItemExchanges) {
+    const netRevUSD = safeNum(ex.replacementTotalUSD) - safeNum(ex.returnedTotalUSD);
+    const netCogsUSD = safeNum(ex.replacementCostUSD) - safeNum(ex.returnedRestoredCostUSD);
+    grossSalesRevenueUSD += netRevUSD;
+    fifoCogsUSD += netCogsUSD;
+    salesDrillItems.push({
+      id: ex.id,
+      title: `استبدال صنف ${ex.operationNumber} (${ex.returnedProductName} ⇄ ${ex.replacementProductName})`,
+      date: ex.date,
+      counterparty: ex.customerName,
+      originalAmount: safeNum(ex.netDifference),
+      originalCurrency: ex.currency,
+      equivalentUSD: round2(netRevUSD - netCogsUSD),
+      category: 'عملية استبدال صنف',
+      notes: ex.notes,
     });
   }
 

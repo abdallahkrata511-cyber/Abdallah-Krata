@@ -12,8 +12,13 @@ import {
   Check,
   AlertTriangle,
   Eye,
+  History,
+  ArrowDownRight,
+  ArrowUpRight,
+  Repeat,
 } from 'lucide-react';
 import { Product, AppSettings, Currency } from '../../types';
+import { LocalDatabase } from '../../services/db';
 import { CurrencyBadge } from '../common/CurrencyBadge';
 import { NumberInput } from '../common/NumberInput';
 import { Modal } from '../common/Modal';
@@ -62,6 +67,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
   const [initialStockCartons, setInitialStockCartons] = useState(0);
   const [initialStockLoose, setInitialStockLoose] = useState(0);
   const [formError, setFormError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const rate = settings.exchangeRate || 15000;
 
@@ -77,6 +83,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
     setInitialStockCartons(0);
     setInitialStockLoose(0);
     setFormError(null);
+    setIsSubmitting(false);
     setIsModalOpen(true);
   };
 
@@ -94,11 +101,13 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
     setInitialStockCartons(Math.floor(p.totalPiecesInStock / ppc));
     setInitialStockLoose(p.totalPiecesInStock % ppc);
     setFormError(null);
+    setIsSubmitting(false);
     setIsModalOpen(true);
   };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     if (!name.trim()) {
       setFormError('يرجى إدخال اسم المنتج');
       return;
@@ -108,6 +117,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
       return;
     }
     setFormError(null);
+    setIsSubmitting(true);
 
     const ppc = Math.round(piecesPerCarton);
     const resolvedUnit = unit.trim() || 'كرتونة';
@@ -143,6 +153,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
     }
 
     setIsModalOpen(false);
+    setIsSubmitting(false);
     if (onCloseInitialModal) onCloseInitialModal();
   };
 
@@ -161,8 +172,14 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
     setStockAdjustProduct(null);
   };
 
-  // Cost breakdown helper
+  // Cost breakdown & movement history modal
   const [viewingProduct, setViewingProduct] = useState<Product | null>(null);
+  const [viewingTab, setViewingTab] = useState<'details' | 'movement'>('details');
+
+  const productMovements = useMemo(() => {
+    if (!viewingProduct) return [];
+    return LocalDatabase.getProductMovementHistory(viewingProduct.id);
+  }, [viewingProduct, products]);
 
   // Fast search with Arabic normalization
   const filteredProducts = useMemo(() => {
@@ -219,10 +236,11 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder="البحث السريع بالاسم أو الحروف الأولى (مثلاً: زيت، سكر، تونة)..."
-          className="w-full h-12 pr-11 pl-4 rounded-2xl bg-white dark:bg-[#153243]/50 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-[#FFAA47] focus:border-[#FFAA47] shadow-xs font-display transition"
+          className="w-full h-12 pr-11 pl-4 rounded-2xl glass-input text-sm font-display transition"
         />
         {searchQuery && (
           <button
+            type="button"
             onClick={() => setSearchQuery('')}
             className="absolute inset-y-0 left-0 pl-3 flex items-center text-xs font-bold text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer font-display"
           >
@@ -233,9 +251,9 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
 
       {/* Products Grid */}
       {filteredProducts.length === 0 ? (
-        <div className="p-8 text-center bg-white rounded-xl border border-slate-200 shadow-sm text-slate-500">
-          <Package className="w-10 h-10 mx-auto text-slate-300 mb-2" />
-          <p className="font-bold text-sm">لا توجد منتجات مطابقة للبحث</p>
+        <div className="p-8 text-center glass-card rounded-2xl border border-slate-200 dark:border-cyan-500/20 shadow-sm text-slate-500 dark:text-slate-400">
+          <Package className="w-10 h-10 mx-auto text-slate-300 dark:text-slate-600 mb-2" />
+          <p className="font-bold text-sm text-slate-700 dark:text-slate-200">لا توجد منتجات مطابقة للبحث</p>
           <p className="text-xs text-slate-400 mt-1">تأكد من كتابة الاسم أو أضف صنفاً جديداً</p>
         </div>
       ) : (
@@ -260,10 +278,10 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
             return (
               <div
                 key={product.id}
-                className={`bg-white dark:bg-slate-900 rounded-xl border shadow-sm p-4 flex flex-col justify-between transition hover:shadow-md ${
+                className={`glass-card rounded-2xl border shadow-sm p-4 flex flex-col justify-between transition hover:shadow-md ${
                   isLowStock
-                    ? 'border-amber-300 dark:border-amber-700/60'
-                    : 'border-slate-200 dark:border-slate-800'
+                    ? 'border-amber-300 dark:border-amber-500/40'
+                    : 'border-slate-200 dark:border-cyan-500/20'
                 }`}
               >
                 {/* Product Header */}
@@ -274,11 +292,11 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                         {product.name}
                       </h3>
                       <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mt-1">
-                        <span className="px-2 py-0.5 bg-slate-100 dark:bg-slate-800 rounded text-slate-700 dark:text-slate-300 font-semibold">
+                        <span className="px-2 py-0.5 bg-slate-100 dark:bg-slate-800/80 rounded text-slate-700 dark:text-slate-300 font-semibold">
                           {product.unit || 'كرتونة'}
                         </span>
                         <span>•</span>
-                        <span className="font-bold text-indigo-600 dark:text-indigo-400">
+                        <span className="font-bold text-cyan-600 dark:text-cyan-400">
                           {ppc} قطعة بالكرتونة
                         </span>
                       </div>
@@ -287,8 +305,22 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
-                        onClick={() => setViewingProduct(product)}
-                        className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 rounded-lg transition"
+                        onClick={() => {
+                          setViewingProduct(product);
+                          setViewingTab('movement');
+                        }}
+                        className="p-1.5 text-slate-400 hover:text-cyan-500 hover:bg-cyan-50 dark:hover:bg-cyan-950/50 rounded-lg transition cursor-pointer"
+                        title="سجل حركة المنتج"
+                      >
+                        <History className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setViewingProduct(product);
+                          setViewingTab('details');
+                        }}
+                        className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 rounded-lg transition cursor-pointer"
                         title="تفاصيل التكلفة وسعر الصرف"
                       >
                         <Eye className="w-4 h-4" />
@@ -296,7 +328,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                       <button
                         type="button"
                         onClick={() => handleOpenEdit(product)}
-                        className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/50 rounded-lg transition"
+                        className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/50 rounded-lg transition cursor-pointer"
                         title="تعديل"
                       >
                         <Edit2 className="w-4 h-4" />
@@ -304,7 +336,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setDeleteProductTarget(product)}
-                        className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-lg transition"
+                        className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-lg transition cursor-pointer"
                         title="حذف المنتج"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -313,16 +345,16 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                   </div>
 
                   {/* Stock Display */}
-                  <div className="mt-3 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 flex items-center justify-between">
+                  <div className="mt-3 p-2.5 rounded-xl glass-subcard flex items-center justify-between">
                     <div>
                       <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 block">المخزون الحالي:</span>
                       <div className="flex items-baseline gap-1 mt-0.5">
-                        <span className="text-lg font-black text-slate-900 dark:text-slate-100 font-mono">
+                        <span className="text-lg font-black text-slate-900 dark:text-white font-mono">
                           {cartonsInStock}
                         </span>
                         <span className="text-xs font-bold text-slate-600 dark:text-slate-300">{product.unit}</span>
                         {loosePiecesInStock > 0 && (
-                          <span className="text-xs font-bold text-blue-700 dark:text-blue-400 mr-1.5">
+                          <span className="text-xs font-bold text-sky-600 dark:text-cyan-400 mr-1.5">
                             و {loosePiecesInStock} قطعة
                           </span>
                         )}
@@ -335,7 +367,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => handleOpenStockAdjust(product)}
-                      className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-blue-50 dark:hover:bg-blue-950/50 hover:border-blue-300 text-blue-700 dark:text-blue-400 text-xs font-bold rounded-lg transition shadow-xs"
+                      className="px-2.5 py-1.5 btn-glass-secondary hover:border-cyan-400/50 text-sky-700 dark:text-cyan-300 text-xs rounded-xl transition cursor-pointer"
                     >
                       تعديل الجرد
                     </button>
@@ -443,12 +475,12 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
       >
         <form onSubmit={handleSave} className="space-y-4">
           {formError && (
-            <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs font-bold">
+            <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300 rounded-xl text-xs font-bold">
               ⚠️ {formError}
             </div>
           )}
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
               اسم المنتج *
             </label>
             <input
@@ -457,13 +489,13 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="مثال: زيت دوار الشمس 1 لتر، سكر أبيض، تونة 160غ..."
-              className="w-full h-11 px-3 bg-white border border-slate-300 rounded-lg text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-blue-600 focus:border-blue-600"
+              className="w-full h-11 px-3 glass-input rounded-xl text-sm font-semibold"
             />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 الوحدة / العبوة
               </label>
               <input
@@ -471,12 +503,12 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                 value={unit}
                 onChange={(e) => setUnit(e.target.value)}
                 placeholder="كرتونة، طرد، شوال، صندوق..."
-                className="w-full h-11 px-3 bg-white border border-slate-300 rounded-lg text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-blue-600 focus:border-blue-600"
+                className="w-full h-11 px-3 glass-input rounded-xl text-sm font-semibold"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 عدد القطع داخل العبوة *
               </label>
               <NumberInput
@@ -490,21 +522,21 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
           </div>
 
           {/* Cost of Purchase & Currency */}
-          <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
+          <div className="p-3.5 glass-subcard rounded-2xl space-y-3">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-bold text-slate-800">
+              <label className="text-xs font-bold text-slate-800 dark:text-slate-200">
                 تكلفة شراء {unit || 'الكرتونة'}:
               </label>
 
               {/* Currency Toggle for Purchase Cost */}
-              <div className="flex items-center bg-slate-200 p-0.5 rounded-lg text-xs font-bold">
+              <div className="flex items-center bg-slate-200 dark:bg-slate-800 p-0.5 rounded-lg text-xs font-bold">
                 <button
                   type="button"
                   onClick={() => setCostCurrency('USD')}
-                  className={`px-3 py-1 rounded-md transition ${
+                  className={`px-3 py-1 rounded-md transition cursor-pointer ${
                     costCurrency === 'USD'
                       ? 'bg-emerald-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
                   $ دولار
@@ -512,10 +544,10 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setCostCurrency('SYP')}
-                  className={`px-3 py-1 rounded-md transition ${
+                  className={`px-3 py-1 rounded-md transition cursor-pointer ${
                     costCurrency === 'SYP'
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-sky-600 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
                   ل.س سوري
@@ -532,18 +564,18 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
             />
 
             {/* Live Auto Calculation Box */}
-            <div className="pt-2 border-t border-slate-200/80 grid grid-cols-2 gap-2 text-xs">
+            <div className="pt-2 border-t border-slate-200/80 dark:border-slate-700/80 grid grid-cols-2 gap-2 text-xs">
               <div>
-                <span className="text-slate-500 block text-[10px]">تكلفة الكرتونة:</span>
-                <span className="font-bold text-slate-900 font-mono">
+                <span className="text-slate-500 dark:text-slate-400 block text-[10px]">تكلفة الكرتونة:</span>
+                <span className="font-bold text-slate-900 dark:text-white font-mono">
                   {costCurrency === 'USD'
                     ? `${purchaseCost} $ ≈ ${calculatedCartonSYP.toLocaleString('en-US')} ل.س`
                     : `${purchaseCost.toLocaleString('en-US')} ل.س`}
                 </span>
               </div>
               <div>
-                <span className="text-slate-500 block text-[10px]">تكلفة القطعة تلقائياً:</span>
-                <span className="font-bold text-blue-700 font-mono">
+                <span className="text-slate-500 dark:text-slate-400 block text-[10px]">تكلفة القطعة تلقائياً:</span>
+                <span className="font-bold text-sky-700 dark:text-cyan-400 font-mono">
                   {costCurrency === 'USD'
                     ? `${calculatedPieceUSD.toFixed(2)} $ ≈ ${Math.round(calculatedPieceSYP).toLocaleString('en-US')} ل.س`
                     : `${Math.round(calculatedPieceSYP).toLocaleString('en-US')} ل.س`}
@@ -552,8 +584,8 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
             </div>
           </div>
 
-          {/* Default Selling Price (Requirement 4 & 5) */}
-          <div className="p-3.5 bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-xl space-y-2">
+          {/* Default Selling Price */}
+          <div className="p-3.5 bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-500/30 rounded-2xl space-y-2">
             <div className="flex justify-between items-center">
               <label className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
                 سعر البيع المسبق (الافتراضي للفاتورة):
@@ -562,7 +594,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setDefaultSellingPriceCurrency('USD')}
-                  className={`px-3 py-1 rounded-md transition ${
+                  className={`px-3 py-1 rounded-md transition cursor-pointer ${
                     defaultSellingPriceCurrency === 'USD'
                       ? 'bg-emerald-600 text-white shadow-xs'
                       : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
@@ -573,9 +605,9 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setDefaultSellingPriceCurrency('SYP')}
-                  className={`px-3 py-1 rounded-md transition ${
+                  className={`px-3 py-1 rounded-md transition cursor-pointer ${
                     defaultSellingPriceCurrency === 'SYP'
-                      ? 'bg-blue-600 text-white shadow-xs'
+                      ? 'bg-sky-600 text-white shadow-xs'
                       : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
                   }`}
                 >
@@ -597,13 +629,13 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
           </div>
 
           {/* Initial Stock */}
-          <div className="p-3.5 bg-blue-50/60 border border-blue-100 rounded-xl space-y-2">
-            <span className="text-xs font-black text-blue-900 block">
+          <div className="p-3.5 bg-sky-50/70 dark:bg-cyan-950/25 border border-sky-200 dark:border-cyan-500/25 rounded-2xl space-y-2">
+            <span className="text-xs font-black text-sky-900 dark:text-cyan-200 block">
               الكمية المتوفرة في المستودع حالياً:
             </span>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-[11px] font-bold text-slate-600 block mb-1">
+                <label className="text-[11px] font-bold text-slate-600 dark:text-slate-400 block mb-1">
                   عدد {unit || 'الكراتين'}
                 </label>
                 <NumberInput
@@ -615,7 +647,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
               </div>
 
               <div>
-                <label className="text-[11px] font-bold text-slate-600 block mb-1">
+                <label className="text-[11px] font-bold text-slate-600 dark:text-slate-400 block mb-1">
                   قطع فردية إضافية
                 </label>
                 <NumberInput
@@ -627,7 +659,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                 />
               </div>
             </div>
-            <p className="text-[11px] text-blue-800 font-mono text-center pt-1">
+            <p className="text-[11px] text-sky-800 dark:text-cyan-300 font-mono text-center pt-1">
               الإجمالي: {initialStockCartons * piecesPerCarton + initialStockLoose} قطعة
             </p>
           </div>
@@ -636,9 +668,10 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
           <div className="pt-2">
             <button
               type="submit"
-              className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-black rounded-xl shadow-md transition active:scale-95 text-base"
+              disabled={isSubmitting}
+              className="w-full py-3 btn-neon-primary rounded-xl transition active:scale-95 text-base disabled:opacity-50 cursor-pointer"
             >
-              {editingProduct ? 'حفظ التعديلات' : 'إضافة المنتج إلى المستودع'}
+              {isSubmitting ? 'جاري الحفظ...' : editingProduct ? 'حفظ التعديلات' : 'إضافة المنتج إلى المستودع'}
             </button>
           </div>
         </form>
@@ -653,20 +686,20 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
           subtitle="تعديل الكمية الفعلية المتوفرة في المستودع"
         >
           <div className="space-y-4">
-            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-1">
+            <div className="p-3 glass-subcard rounded-xl text-xs space-y-1">
               <div className="flex justify-between">
-                <span className="text-slate-500">العبوة:</span>
-                <span className="font-bold">{stockAdjustProduct.unit}</span>
+                <span className="text-slate-500 dark:text-slate-400">العبوة:</span>
+                <span className="font-bold text-slate-900 dark:text-white">{stockAdjustProduct.unit}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">عدد القطع في العبوة:</span>
-                <span className="font-bold">{stockAdjustProduct.piecesPerCarton} قطعة</span>
+                <span className="text-slate-500 dark:text-slate-400">عدد القطع في العبوة:</span>
+                <span className="font-bold text-slate-900 dark:text-white">{stockAdjustProduct.piecesPerCarton} قطعة</span>
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
                   عدد {stockAdjustProduct.unit}
                 </label>
                 <NumberInput
@@ -677,7 +710,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                 />
               </div>
               <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
                   قطع فردية إضافية
                 </label>
                 <NumberInput
@@ -689,9 +722,9 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
               </div>
             </div>
 
-            <div className="p-3 bg-blue-50 text-blue-900 rounded-xl text-center text-xs font-bold">
+            <div className="p-3 bg-sky-50 dark:bg-cyan-950/30 border border-sky-200 dark:border-cyan-500/30 text-sky-900 dark:text-cyan-200 rounded-xl text-center text-xs font-bold">
               إجمالي القطع بعد التعديل:{' '}
-              <span className="font-mono text-base font-black text-blue-700">
+              <span className="font-mono text-base font-black text-sky-700 dark:text-cyan-300">
                 {stockCartons * (stockAdjustProduct.piecesPerCarton || 1) + stockLoosePieces}
               </span>{' '}
               قطعة
@@ -701,14 +734,14 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
               <button
                 type="button"
                 onClick={handleSaveStockAdjust}
-                className="flex-1 py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-sm transition active:scale-95 text-sm"
+                className="flex-1 py-3 btn-neon-primary rounded-xl transition active:scale-95 text-sm cursor-pointer"
               >
                 تثبيت الجرد الجديد
               </button>
               <button
                 type="button"
                 onClick={() => setStockAdjustProduct(null)}
-                className="px-4 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition text-sm"
+                className="px-4 py-3 btn-glass-secondary rounded-xl transition text-sm cursor-pointer"
               >
                 إلغاء
               </button>
@@ -737,100 +770,236 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
           <Modal
             isOpen={!!viewingProduct}
             onClose={() => setViewingProduct(null)}
-            title={`تفاصيل المنتج والتكلفة: ${viewingProduct.name}`}
-            subtitle="عرض شامل لحسابات التكلفة وسعر الصرف والمخزون الحالي"
-            maxWidth="lg"
+            title={`تفاصيل وسجل حركة المنتج: ${viewingProduct.name}`}
+            subtitle="التكلفة وسعر الصرف وسجل الحركات الزمني (الرصيد التراكمي)"
+            maxWidth="2xl"
           >
             <div className="space-y-4">
-              {/* Main Card */}
-              <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <span className="text-xs text-slate-500 dark:text-slate-400 block">اسم الصنف</span>
-                    <h3 className="text-lg font-black text-slate-900 dark:text-slate-100">{viewingProduct.name}</h3>
-                  </div>
-                  <span className="px-3 py-1 bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300 font-bold rounded-lg text-xs">
-                    {viewingProduct.unit}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-slate-700 text-xs">
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">المخزون المتوفر:</span>
-                    <span className="text-sm font-bold text-slate-800 dark:text-slate-200 font-mono">
-                      {cartonsInStock} {viewingProduct.unit} {looseInStock > 0 ? `+ ${looseInStock} قطعة` : ''}
-                    </span>
-                    <span className="text-[11px] text-slate-400 block">
-                      (إجمالي {viewingProduct.totalPiecesInStock} قطعة)
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">سعر الصرف المعتمد:</span>
-                    <span className="text-sm font-bold text-emerald-700 dark:text-emerald-400 font-mono">
-                      $1 = {rate.toLocaleString('en-US')} ل.س
-                    </span>
-                  </div>
-                </div>
+              {/* Toggle Tabs */}
+              <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-xl border border-slate-200 dark:border-cyan-500/20">
+                <button
+                  type="button"
+                  onClick={() => setViewingTab('details')}
+                  className={`py-2 px-3 rounded-lg text-xs font-black flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    viewingTab === 'details'
+                      ? 'bg-sky-500 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-700/60'
+                  }`}
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>التفاصيل والتكلفة</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewingTab('movement')}
+                  className={`py-2 px-3 rounded-lg text-xs font-black flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    viewingTab === 'movement'
+                      ? 'bg-cyan-500 text-slate-950 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-700/60'
+                  }`}
+                >
+                  <History className="w-3.5 h-3.5" />
+                  <span>سجل حركة المنتج ({productMovements.length})</span>
+                </button>
               </div>
 
-              {/* Requirement 2 Explicit Details Table */}
-              <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
-                <div className="bg-slate-100 dark:bg-slate-800 px-3.5 py-2.5 font-bold text-xs text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
-                  جدول تفاصيل التكلفة والقطع
-                </div>
-                <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs bg-white dark:bg-slate-900">
-                  <div className="flex justify-between items-center p-3">
-                    <span className="text-slate-600 dark:text-slate-400 font-medium">تكلفة الكرتونة:</span>
-                    <div className="text-left font-mono">
-                      <span className="font-bold text-sm text-slate-900 dark:text-slate-100 ml-2">
-                        {viewingProduct.purchaseCost.toLocaleString('en-US')} {viewingProduct.costCurrency}
+              {viewingTab === 'details' ? (
+                <>
+                  {/* Main Card */}
+                  <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <span className="text-xs text-slate-500 dark:text-slate-400 block">اسم الصنف</span>
+                        <h3 className="text-lg font-black text-slate-900 dark:text-slate-100">{viewingProduct.name}</h3>
+                      </div>
+                      <span className="px-3 py-1 bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300 font-bold rounded-lg text-xs">
+                        {viewingProduct.unit}
                       </span>
-                      <span className="text-xs text-slate-500 dark:text-slate-400">
-                        {viewingProduct.costCurrency === 'USD'
-                          ? `(≈ ${cartonCostSYP.toLocaleString('en-US')} ل.س)`
-                          : `(≈ $${cartonCostUSD.toFixed(2)})`}
-                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-slate-700 text-xs">
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">المخزون المتوفر:</span>
+                        <span className="text-sm font-bold text-slate-800 dark:text-slate-200 font-mono tabular-nums">
+                          {cartonsInStock} {viewingProduct.unit} {looseInStock > 0 ? `+ ${looseInStock} قطعة` : ''}
+                        </span>
+                        <span className="text-[11px] text-slate-400 block tabular-nums">
+                          (إجمالي {viewingProduct.totalPiecesInStock} قطعة)
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">سعر الصرف المعتمد:</span>
+                        <span className="text-sm font-bold text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">
+                          $1 = {rate.toLocaleString('en-US')} ل.س
+                        </span>
+                      </div>
                     </div>
                   </div>
 
-                  <div className="flex justify-between items-center p-3">
-                    <span className="text-slate-600 dark:text-slate-400 font-medium">عدد القطع بالكرتونة:</span>
-                    <span className="font-bold text-sm text-indigo-700 dark:text-indigo-400 font-mono">
-                      {ppc} قطعة / كرتونة
-                    </span>
-                  </div>
+                  {/* Cost Details Table */}
+                  <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
+                    <div className="bg-slate-100 dark:bg-slate-800 px-3.5 py-2.5 font-bold text-xs text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
+                      جدول تفاصيل التكلفة والقطع
+                    </div>
+                    <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs bg-white dark:bg-slate-900">
+                      <div className="flex justify-between items-center p-3">
+                        <span className="text-slate-600 dark:text-slate-400 font-medium">تكلفة الكرتونة:</span>
+                        <div className="text-left font-mono tabular-nums">
+                          <span className="font-bold text-sm text-slate-900 dark:text-slate-100 ml-2">
+                            {viewingProduct.purchaseCost.toLocaleString('en-US')} {viewingProduct.costCurrency}
+                          </span>
+                          <span className="text-xs text-slate-500 dark:text-slate-400">
+                            {viewingProduct.costCurrency === 'USD'
+                              ? `(≈ ${cartonCostSYP.toLocaleString('en-US')} ل.س)`
+                              : `(≈ $${cartonCostUSD.toFixed(2)})`}
+                          </span>
+                        </div>
+                      </div>
 
-                  <div className="flex justify-between items-center p-3">
-                    <span className="text-slate-600 dark:text-slate-400 font-medium">تكلفة القطعة الواحدة:</span>
-                    <div className="text-left font-mono">
-                      <span className="font-bold text-sm text-blue-700 dark:text-blue-400 ml-2">
-                        {viewingProduct.costCurrency === 'USD'
-                          ? `$${pieceCostUSD.toFixed(3)}`
-                          : `${Math.round(pieceCostSYP).toLocaleString('en-US')} ل.س`}
-                      </span>
-                      <span className="text-xs text-slate-500 dark:text-slate-400">
-                        {viewingProduct.costCurrency === 'USD'
-                          ? `(≈ ${Math.round(pieceCostSYP).toLocaleString('en-US')} ل.س)`
-                          : `(≈ $${pieceCostUSD.toFixed(3)})`}
-                      </span>
+                      <div className="flex justify-between items-center p-3">
+                        <span className="text-slate-600 dark:text-slate-400 font-medium">عدد القطع بالكرتونة:</span>
+                        <span className="font-bold text-sm text-indigo-700 dark:text-indigo-400 font-mono tabular-nums">
+                          {ppc} قطعة / كرتونة
+                        </span>
+                      </div>
+
+                      <div className="flex justify-between items-center p-3">
+                        <span className="text-slate-600 dark:text-slate-400 font-medium">تكلفة القطعة الواحدة:</span>
+                        <div className="text-left font-mono tabular-nums">
+                          <span className="font-bold text-sm text-blue-700 dark:text-blue-400 ml-2">
+                            {viewingProduct.costCurrency === 'USD'
+                              ? `$${pieceCostUSD.toFixed(3)}`
+                              : `${Math.round(pieceCostSYP).toLocaleString('en-US')} ل.س`}
+                          </span>
+                          <span className="text-xs text-slate-500 dark:text-slate-400">
+                            {viewingProduct.costCurrency === 'USD'
+                              ? `(≈ ${Math.round(pieceCostSYP).toLocaleString('en-US')} ل.س)`
+                              : `(≈ $${pieceCostUSD.toFixed(3)})`}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex justify-between items-center p-3">
+                        <span className="text-slate-600 dark:text-slate-400 font-medium">عملة التكلفة:</span>
+                        <span className="font-bold text-xs px-2.5 py-1 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 rounded font-mono">
+                          {viewingProduct.costCurrency === 'USD' ? 'USD (دولار أمريكي)' : 'SYP (ليرة سورية)'}
+                        </span>
+                      </div>
+
+                      <div className="flex justify-between items-center p-3">
+                        <span className="text-slate-600 dark:text-slate-400 font-medium">سعر الصرف المستخدم:</span>
+                        <span className="font-bold text-sm text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">
+                          1 دولار = {rate.toLocaleString('en-US')} ليرة سورية
+                        </span>
+                      </div>
                     </div>
                   </div>
-
-                  <div className="flex justify-between items-center p-3">
-                    <span className="text-slate-600 dark:text-slate-400 font-medium">عملة التكلفة:</span>
-                    <span className="font-bold text-xs px-2.5 py-1 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 rounded font-mono">
-                      {viewingProduct.costCurrency === 'USD' ? 'USD (دولار أمريكي)' : 'SYP (ليرة سورية)'}
+                </>
+              ) : (
+                <div className="space-y-3">
+                  {/* Product Stock Summary Header */}
+                  <div className="p-3 bg-slate-50 dark:bg-slate-800/70 rounded-xl border border-slate-200 dark:border-cyan-500/20 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div>
+                      <span className="text-slate-500 dark:text-slate-400">الرصيد الفعلي الحالي بالمخزون: </span>
+                      <span className="font-black text-cyan-600 dark:text-cyan-400 font-mono tabular-nums">
+                        {cartonsInStock} {viewingProduct.unit} {looseInStock > 0 ? `+ ${looseInStock} قطعة` : ''} ({viewingProduct.totalPiecesInStock} قطعة)
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-slate-400 font-mono">
+                      العبوة = {ppc} قطعة
                     </span>
                   </div>
 
-                  <div className="flex justify-between items-center p-3">
-                    <span className="text-slate-600 dark:text-slate-400 font-medium">سعر الصرف المستخدم:</span>
-                    <span className="font-bold text-sm text-emerald-700 dark:text-emerald-400 font-mono">
-                      1 دولار = {rate.toLocaleString('en-US')} ليرة سورية
-                    </span>
+                  {/* Chronological Movement Ledger */}
+                  <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
+                    <div className="bg-slate-100 dark:bg-slate-800 px-3 py-2 text-xs font-black text-slate-800 dark:text-slate-200 flex items-center justify-between">
+                      <span>سجل حركة المنتج (وارد / صادر / سحوبات / رصيد تراكمي)</span>
+                      <span className="text-[10px] font-normal text-slate-500">مرتب زمنياً</span>
+                    </div>
+
+                    {productMovements.length === 0 ? (
+                      <div className="p-8 text-center text-xs text-slate-400 bg-white dark:bg-slate-900">
+                        لا توجد حركات مسجلة لهذا الصنف حتى الآن
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-80 overflow-y-auto bg-white dark:bg-slate-900">
+                        {productMovements.map((mov) => {
+                          const isIn = mov.piecesIn > 0;
+                          const badgeConfig =
+                            mov.movementType === 'opening'
+                              ? { label: 'افتتاحي', cls: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300', Icon: Layers }
+                              : mov.movementType === 'purchase'
+                              ? { label: 'شراء وارد', cls: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300', Icon: ArrowDownRight }
+                              : mov.movementType === 'sale'
+                              ? { label: 'بيع صادر', cls: 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300', Icon: ArrowUpRight }
+                              : mov.movementType === 'sales_return'
+                              ? { label: 'مرتجع زبون', cls: 'bg-cyan-100 text-cyan-800 dark:bg-cyan-950/60 dark:text-cyan-300', Icon: ArrowDownRight }
+                              : mov.movementType === 'purchase_return'
+                              ? { label: 'مرتجع لمورد', cls: 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300', Icon: ArrowUpRight }
+                              : mov.movementType === 'exchange_in'
+                              ? { label: 'استبدال وارد', cls: 'bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300', Icon: ArrowDownRight }
+                              : mov.movementType === 'exchange_out'
+                              ? { label: 'استبدال صادر', cls: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300', Icon: ArrowUpRight }
+                              : { label: 'سحب بضاعة', cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300', Icon: Repeat };
+
+                          const IconComp = badgeConfig.Icon;
+                          return (
+                            <div key={mov.id} className="p-3 text-xs space-y-1.5">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className={`px-2 py-0.5 rounded-md text-[10px] font-black flex items-center gap-1 ${badgeConfig.cls}`}>
+                                      <IconComp className="w-3 h-3" />
+                                      <span>{badgeConfig.label}</span>
+                                    </span>
+                                    <span className="font-bold text-slate-900 dark:text-slate-100">
+                                      {mov.title}
+                                    </span>
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                                    {mov.counterpartyName && <span>الجهة: {mov.counterpartyName}</span>}
+                                    {mov.referenceNumber && <span className="font-mono">• {mov.referenceNumber}</span>}
+                                    <span className="font-mono">• {new Date(mov.date).toLocaleDateString('ar-SY')}</span>
+                                  </div>
+                                  {mov.notes && (
+                                    <p className="text-[10px] text-slate-400">ملاحظة: {mov.notes}</p>
+                                  )}
+                                </div>
+
+                                <div className="text-left shrink-0 font-mono tabular-nums">
+                                  <div className={`font-black text-xs ${isIn ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
+                                    {isIn ? '+' : '−'}
+                                    {mov.cartons > 0 ? `${mov.cartons} كرتونة` : ''}
+                                    {mov.cartons > 0 && mov.loosePieces > 0 ? ' + ' : ''}
+                                    {mov.loosePieces > 0 || mov.cartons === 0 ? `${mov.loosePieces} قطعة` : ''}
+                                  </div>
+                                  <div className="text-[10px] text-slate-400">
+                                    ({isIn ? `+${mov.piecesIn}` : `−${mov.piecesOut}`} قطعة)
+                                  </div>
+                                  {mov.unitPriceOrCost !== undefined && mov.currency && (
+                                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                      سعر الكرتونة: {mov.unitPriceOrCost.toLocaleString('en-US')} {mov.currency === 'USD' ? '$' : 'ل.س'}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="flex items-center justify-between pt-1 border-t border-slate-100 dark:border-slate-800/80 text-[10px] font-mono tabular-nums text-slate-500">
+                                <span>الرصيد التراكمي بعد الحركة:</span>
+                                <span className="font-bold text-slate-700 dark:text-cyan-300">
+                                  {mov.runningCartonsBalance} {viewingProduct.unit}
+                                  {mov.runningLooseBalance > 0 ? ` + ${mov.runningLooseBalance} قطعة` : ''}{' '}
+                                  ({mov.runningPiecesBalance} قطعة)
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 </div>
-              </div>
+              )}
 
               <div className="pt-2 flex gap-2">
                 <button
@@ -840,7 +1009,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                     setViewingProduct(null);
                     handleOpenEdit(p);
                   }}
-                  className="flex-1 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl transition text-xs flex items-center justify-center gap-1.5"
+                  className="flex-1 py-2.5 btn-neon-primary rounded-xl transition text-xs flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Edit2 className="w-3.5 h-3.5" />
                   <span>تعديل المنتج أو التكلفة</span>
@@ -848,7 +1017,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setViewingProduct(null)}
-                  className="px-5 py-2.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold rounded-xl transition text-xs"
+                  className="px-5 py-2.5 btn-glass-secondary rounded-xl transition text-xs cursor-pointer"
                 >
                   إغلاق
                 </button>

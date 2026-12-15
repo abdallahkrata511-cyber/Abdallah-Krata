@@ -58,11 +58,11 @@ export const Modal: React.FC<ModalProps> = ({
       }}
     >
       <div
-        className={`relative w-full ${maxWidthClasses} max-h-[92vh] sm:max-h-[88vh] bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden border border-slate-200/90 dark:border-slate-800 text-slate-900 dark:text-slate-100`}
+        className={`relative w-full ${maxWidthClasses} max-h-[92vh] sm:max-h-[88vh] bg-white dark:bg-[#0A1120]/95 dark:backdrop-blur-xl rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden border border-slate-200/90 dark:border-cyan-500/20 text-slate-900 dark:text-slate-100`}
         dir="rtl"
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 dark:border-slate-800/80 bg-slate-50/90 dark:bg-slate-900/90">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 dark:border-slate-800/80 bg-slate-50/90 dark:bg-[#0A1120]/90">
           <div>
             <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight">
               {title}

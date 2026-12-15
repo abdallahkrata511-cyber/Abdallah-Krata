@@ -234,24 +234,24 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
         initial={{ opacity: 0, scale: 0.96 }}
         animate={{ opacity: 1, scale: 1 }}
         exit={{ opacity: 0, scale: 0.96 }}
-        className="w-full max-w-4xl bg-white dark:bg-[#153243] rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden my-auto max-h-[92vh] flex flex-col text-slate-900 dark:text-slate-100"
+        className="w-full max-w-4xl glass-panel rounded-3xl shadow-2xl border border-slate-200/80 dark:border-cyan-500/25 overflow-hidden my-auto max-h-[92vh] flex flex-col text-slate-900 dark:text-slate-100"
       >
         {/* Header */}
-        <div className="p-5 sm:p-6 bg-linear-to-r from-blue-700 via-indigo-800 to-[#153243] text-white flex items-center justify-between shrink-0">
+        <div className="p-5 sm:p-6 bg-gradient-to-br from-[#0A1428] via-[#0D1B35] to-[#081022] border-b border-cyan-500/20 text-white flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl bg-white/15 backdrop-blur-sm flex items-center justify-center border border-white/20 shadow-inner">
-              <ClipboardList className="w-6 h-6 text-[#FFAA47]" />
+            <div className="w-12 h-12 rounded-2xl bg-cyan-500/15 backdrop-blur-sm flex items-center justify-center border border-cyan-400/30 shadow-inner">
+              <ClipboardList className="w-6 h-6 text-cyan-300" />
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-lg sm:text-xl font-black tracking-tight">
                   الجرد الفعلي والمطابقة الدورية
                 </h2>
-                <span className="bg-[#FFAA47] text-slate-950 text-[10px] font-black px-2 py-0.5 rounded-full">
-                  القسم 12
+                <span className="bg-cyan-500/20 text-cyan-300 border border-cyan-400/30 text-[10px] font-black px-2 py-0.5 rounded-lg">
+                  مطابقة معتمدة
                 </span>
               </div>
-              <p className="text-xs text-slate-200 mt-0.5">
+              <p className="text-xs text-slate-300 mt-0.5">
                 مقارنة الموجودات الحقيقية بأرصدة النظام، واكتشاف الفروقات وتسويتها بسجل تدقيق معتمد.
               </p>
             </div>
@@ -260,21 +260,21 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center text-white transition cursor-pointer"
+            className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center text-white transition cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Navigation Tabs */}
-        <div className="px-5 sm:px-6 pt-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-900/50 shrink-0">
+        <div className="px-5 sm:p-6 pt-3 pb-0 border-b border-slate-200/70 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-50/50 dark:bg-slate-900/50 shrink-0">
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setActiveTab('daily_cash')}
               className={`py-2.5 px-4 font-bold text-xs border-b-2 transition cursor-pointer flex items-center gap-1.5 ${
                 activeTab === 'daily_cash'
-                  ? 'border-blue-600 text-blue-600 dark:text-blue-400'
+                  ? 'border-cyan-400 text-sky-600 dark:text-cyan-400'
                   : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
             >
@@ -286,7 +286,7 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
               onClick={() => setActiveTab('comprehensive')}
               className={`py-2.5 px-4 font-bold text-xs border-b-2 transition cursor-pointer flex items-center gap-1.5 ${
                 activeTab === 'comprehensive'
-                  ? 'border-blue-600 text-blue-600 dark:text-blue-400'
+                  ? 'border-cyan-400 text-sky-600 dark:text-cyan-400'
                   : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
             >
@@ -297,12 +297,12 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
 
           {/* Audit Date */}
           <div className="flex items-center gap-1.5 pb-2">
-            <span className="text-[11px] text-slate-500">تاريخ الجرد:</span>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">تاريخ الجرد:</span>
             <input
               type="date"
               value={auditDate}
               onChange={(e) => setAuditDate(e.target.value)}
-              className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono"
+              className="glass-input px-2 py-1 rounded-lg text-xs font-mono"
             />
           </div>
         </div>
@@ -351,8 +351,8 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {/* SYP Cash Audit Box */}
-                <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs space-y-3">
-                  <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
+                <div className="glass-card p-4 rounded-2xl border border-slate-200/80 dark:border-cyan-500/20 space-y-3">
+                  <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-slate-800 pb-2">
                     <span className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-1.5">
                       <Coins className="w-4 h-4 text-amber-500" />
                       <span>صندوق الليرة السورية (SYP)</span>
@@ -380,10 +380,10 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
 
                     <div className={`p-2.5 rounded-xl flex justify-between items-center ${
                       diffSYP === 0
-                        ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200'
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                         : diffSYP > 0
-                        ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-800 dark:text-blue-200'
-                        : 'bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-200'
+                        ? 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300'
+                        : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
                     }`}>
                       <span className="font-sans font-bold">الفرق الناتج:</span>
                       <strong className="text-sm">
@@ -398,13 +398,13 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
                           value={cashReasonSYP}
                           onChange={(e) => setCashReasonSYP(e.target.value)}
                           placeholder="سبب الفرق (مثلاً: خطأ قبض، مصاريف نثرية...)"
-                          className="w-full px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
+                          className="glass-input w-full px-3 py-1.5 rounded-xl text-xs"
                         />
                         <button
                           type="button"
                           onClick={handleSettleCashSYP}
                           disabled={isSubmitting}
-                          className="w-full py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+                          className="btn-neon-primary w-full py-2 px-3 rounded-xl text-xs transition cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
                         >
                           <Save className="w-3.5 h-3.5" />
                           <span>{isSubmitting ? 'جاري التسوية...' : 'اعتماد تسوية فرق الليرة السورية'}</span>
@@ -415,8 +415,8 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
                 </div>
 
                 {/* USD Cash Audit Box */}
-                <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs space-y-3">
-                  <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
+                <div className="glass-card p-4 rounded-2xl border border-slate-200/80 dark:border-cyan-500/20 space-y-3">
+                  <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-slate-800 pb-2">
                     <span className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-1.5">
                       <DollarSign className="w-4 h-4 text-emerald-500" />
                       <span>صندوق الدولار الأمريكي (USD)</span>
@@ -427,7 +427,7 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
                   <div className="space-y-2 font-mono">
                     <div className="flex justify-between items-center text-xs">
                       <span className="text-slate-500 font-sans">الرصيد الدفتري للنظام:</span>
-                      <strong className="text-blue-600">${cashBoxSummary.expectedCashUSD.toLocaleString()}</strong>
+                      <strong className="text-sky-600 dark:text-cyan-400">${cashBoxSummary.expectedCashUSD.toLocaleString()}</strong>
                     </div>
 
                     <div className="space-y-1">
@@ -444,10 +444,10 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
 
                     <div className={`p-2.5 rounded-xl flex justify-between items-center ${
                       diffUSD === 0
-                        ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200'
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                         : diffUSD > 0
-                        ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-800 dark:text-blue-200'
-                        : 'bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-200'
+                        ? 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300'
+                        : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
                     }`}>
                       <span className="font-sans font-bold">الفرق الناتج:</span>
                       <strong className="text-sm">
@@ -462,13 +462,13 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
                           value={cashReasonUSD}
                           onChange={(e) => setCashReasonUSD(e.target.value)}
                           placeholder="سبب الفرق (مثلاً: فرق تصريف، حركة معلقة...)"
-                          className="w-full px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
+                          className="glass-input w-full px-3 py-1.5 rounded-xl text-xs"
                         />
                         <button
                           type="button"
                           onClick={handleSettleCashUSD}
                           disabled={isSubmitting}
-                          className="w-full py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+                          className="btn-neon-primary w-full py-2 px-3 rounded-xl text-xs transition cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
                         >
                           <Save className="w-3.5 h-3.5" />
                           <span>{isSubmitting ? 'جاري التسوية...' : 'اعتماد تسوية فرق الدولار'}</span>
@@ -482,12 +482,12 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
           ) : (
             /* Tab 2: Comprehensive Stock Physical Audit */
             <div className="space-y-5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+              <div className="glass-subcard flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl">
                 <div>
                   <h3 className="font-bold text-sm text-slate-900 dark:text-white">
                     جدول جرد المخزون الفعلي ومطابقة البضاعة
                   </h3>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                     أدخل الكمية الفعلية المعدودة في المستودع لكل صنف (بالقطع).
                   </p>
                 </div>
@@ -578,7 +578,7 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
                               value={item.reason || ''}
                               onChange={(e) => handleStockReasonChange(item.productId, e.target.value)}
                               placeholder="سبب الفرق..."
-                              className="w-32 sm:w-44 px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px]"
+                              className="glass-input w-32 sm:w-44 px-2 py-1 rounded-lg text-[11px]"
                             />
                           </td>
                         </tr>
@@ -592,14 +592,14 @@ export const PhysicalAuditModal: React.FC<PhysicalAuditModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="p-4 bg-slate-50 dark:bg-slate-900/80 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs font-display shrink-0">
-          <span className="text-slate-500">
+        <div className="p-4 bg-slate-50/80 dark:bg-slate-950/70 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between text-xs font-display shrink-0">
+          <span className="text-slate-500 dark:text-slate-400 font-mono">
             تاريخ الجرد المعتمد: {auditDate}
           </span>
           <button
             type="button"
             onClick={onClose}
-            className="px-5 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-bold hover:opacity-90 active:scale-95 transition cursor-pointer"
+            className="btn-glass-secondary px-5 py-2 rounded-xl font-bold transition cursor-pointer"
           >
             إغلاق الجرد
           </button>

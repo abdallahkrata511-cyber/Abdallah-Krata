@@ -34,6 +34,8 @@ import { ProfitsView } from './components/profits/ProfitsView';
 import { OtherDebtsView } from './components/debts/OtherDebtsView';
 import { PersonalDebtsView } from './components/debts/PersonalDebtsView';
 import { FinancialValuationView } from './components/valuation/FinancialValuationView';
+import { ReportsView } from './components/reports/ReportsView';
+import { ReturnsExchangesView } from './components/returns/ReturnsExchangesView';
 import { SettingsModal } from './components/settings/SettingsModal';
 
 export default function App() {
@@ -180,9 +182,9 @@ export default function App() {
     reloadData();
   }, [reloadData]);
 
-  // Dark / Day Mode side effect listener (Explicit 2-options: light ☀️ / dark 🌙 - Requirement 24)
+  // Dark / Day Mode side effect listener (Defaults to Dark Glassmorphism unless explicitly 'light')
   useEffect(() => {
-    const isDark = settings.themeMode === 'dark';
+    const isDark = settings.themeMode !== 'light';
     if (isDark) {
       document.documentElement.classList.add('dark');
     } else {
@@ -462,7 +464,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F6F8FA] dark:bg-[#0E1A22] text-slate-900 dark:text-slate-100 flex flex-col antialiased selection:bg-[#FFAA47]/30 selection:text-slate-900 font-display transition-colors duration-200">
+    <div className="min-h-screen bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-slate-100 flex flex-col antialiased selection:bg-cyan-500/30 selection:text-cyan-200 font-display transition-colors duration-200">
       {/* Main Content Area */}
       <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 pt-4 pb-24">
         <AnimatePresence mode="wait">
@@ -545,6 +547,7 @@ export default function App() {
                 onUpdatePurchaseInvoice={handleUpdatePurchaseInvoice}
                 onDeletePurchaseInvoice={handleDeletePurchaseInvoice}
                 getSupplierBalance={getSupplierBalance}
+                onDataReload={reloadData}
                 isCreateModalOpenInitially={quickActionModal === 'new-purchase'}
                 onCloseInitialModal={() => setQuickActionModal(null)}
               />
@@ -559,8 +562,28 @@ export default function App() {
                 onCreateInvoice={handleCreateInvoice}
                 onUpdateInvoice={handleUpdateInvoice}
                 onDeleteInvoice={handleDeleteInvoice}
+                onDataReload={reloadData}
                 isCreateModalOpenInitially={quickActionModal === 'new-invoice'}
                 onCloseInitialModal={() => setQuickActionModal(null)}
+              />
+            )}
+
+            {currentTab === 'returns' && (
+              <ReturnsExchangesView
+                settings={settings}
+                invoices={invoices}
+                purchaseInvoices={purchaseInvoices}
+                products={products}
+                onDataReload={reloadData}
+              />
+            )}
+
+            {currentTab === 'reports' && (
+              <ReportsView
+                invoices={invoices}
+                products={products}
+                customers={customers}
+                settings={settings}
               />
             )}
 

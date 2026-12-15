@@ -474,22 +474,22 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
       />
 
       {/* Total Debts Card - Both Currencies Independent */}
-      <div className="bg-amber-50/80 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/40 p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs font-display">
+      <div className="glass-card border-amber-500/25 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 font-display">
         <div>
-          <span className="text-xs font-bold text-amber-900 dark:text-amber-300 block">
+          <span className="text-xs font-bold text-amber-800 dark:text-amber-300 block">
             إجمالي الديون المستحقة للموردين (كل عملة مستقلة):
           </span>
           <div className="flex flex-wrap items-center gap-4 mt-1.5">
             <div>
               <span className="text-[11px] text-slate-500 dark:text-slate-400 block">بالليرة السورية:</span>
-              <span className={`text-lg font-black font-mono ${totalDebtSYP > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+              <span className={`text-lg font-black font-mono tabular-nums ${totalDebtSYP > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
                 {totalDebtSYP.toLocaleString('en-US')} ل.س
               </span>
             </div>
-            <div className="h-8 w-px bg-amber-200 dark:bg-amber-800 hidden sm:block" />
+            <div className="h-8 w-px bg-slate-200 dark:bg-slate-700/80 hidden sm:block" />
             <div>
               <span className="text-[11px] text-slate-500 dark:text-slate-400 block">بالدولار الأمريكي:</span>
-              <span className={`text-lg font-black font-mono ${totalDebtUSD > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+              <span className={`text-lg font-black font-mono tabular-nums ${totalDebtUSD > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
                 ${totalDebtUSD.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
               </span>
             </div>
@@ -499,7 +499,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
           </div>
         </div>
         <div className="flex items-center gap-2 self-start sm:self-auto">
-          <span className="text-xs text-amber-800 dark:text-amber-400 font-bold bg-white/80 dark:bg-slate-900/80 px-3 py-1.5 rounded-xl border border-amber-200/50 dark:border-amber-900/30">
+          <span className="glass-subcard text-xs text-cyan-700 dark:text-cyan-300 font-bold px-3 py-1.5 border border-cyan-500/25">
             {suppliers.length} موردين مسجلين
           </span>
         </div>
@@ -512,7 +512,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
           onClick={() => setActiveSubTab('suppliers')}
           className={`pb-2.5 transition border-b-2 cursor-pointer flex items-center gap-2 ${
             activeSubTab === 'suppliers'
-              ? 'border-amber-500 text-amber-600 dark:text-amber-400'
+              ? 'border-cyan-500 text-cyan-600 dark:text-cyan-400'
               : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'
           }`}
         >
@@ -524,7 +524,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
           onClick={() => setActiveSubTab('payments')}
           className={`pb-2.5 transition border-b-2 cursor-pointer flex items-center gap-2 ${
             activeSubTab === 'payments'
-              ? 'border-amber-500 text-amber-600 dark:text-amber-400'
+              ? 'border-cyan-500 text-cyan-600 dark:text-cyan-400'
               : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'
           }`}
         >
@@ -537,7 +537,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
         <>
           {/* Search Bar */}
           <div className="relative">
-        <div className="absolute inset-y-0 right-0 pr-3.5 flex items-center pointer-events-none text-slate-400">
+        <div className="absolute inset-y-0 right-0 pr-3.5 flex items-center pointer-events-none text-slate-400 dark:text-cyan-400/70">
           <Search className="w-5 h-5 stroke-[2.2]" />
         </div>
         <input
@@ -545,7 +545,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder="البحث باسم المورد أو الهاتف أو العنوان..."
-          className="w-full h-12 pr-11 pl-4 rounded-2xl bg-white dark:bg-[#153243]/50 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-[#FFAA47] focus:border-[#FFAA47] shadow-xs font-display transition"
+          className="glass-input w-full h-12 pr-11 pl-4 text-sm font-display"
         />
       </div>
 
@@ -558,7 +558,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
           return (
             <div
               key={supp.id}
-              className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 hover:shadow-md transition flex flex-col justify-between"
+              className="glass-card p-4 transition flex flex-col justify-between hover:border-cyan-500/35"
             >
               <div>
                 <div className="flex items-start justify-between gap-2">
@@ -658,9 +658,9 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setStatementSupplier(supp)}
-                    className="px-2.5 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 font-bold rounded-lg text-xs transition flex items-center gap-1 cursor-pointer"
+                    className="btn-glass-secondary px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-1 cursor-pointer"
                   >
-                    <History className="w-3.5 h-3.5" />
+                    <History className="w-3.5 h-3.5 text-cyan-500 dark:text-cyan-400" />
                     <span>حساب المورد</span>
                   </button>
                 </div>
@@ -673,8 +673,8 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
       )}
 
       {activeSubTab === 'payments' && (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden font-display">
-          <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div className="glass-card overflow-hidden font-display">
+          <div className="p-4 border-b border-slate-200 dark:border-slate-800/80 flex items-center justify-between">
             <div>
               <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100">سجل دفعات وحركات الموردين</h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -684,7 +684,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
             <button
               type="button"
               onClick={() => handleOpenTx(undefined, 'payment')}
-              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer font-sans"
+              className="btn-neon-primary px-3 py-1.5 rounded-xl text-xs flex items-center gap-1 cursor-pointer font-sans"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>تسجيل دفعة جديدة</span>
@@ -806,7 +806,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="مثال: حورية، مؤسسة الفيحاء للتجارة..."
-              className="w-full h-11 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-sm font-semibold text-slate-900 dark:text-white"
+              className="glass-input w-full h-11 px-3 text-sm font-semibold"
             />
           </div>
 
@@ -820,7 +820,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="09..."
-                className="w-full h-11 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-white"
+                className="glass-input w-full h-11 px-3 text-sm"
                 dir="ltr"
               />
             </div>
@@ -834,7 +834,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
                 placeholder="المدينة، المنطقة، السوق..."
-                className="w-full h-11 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-white"
+                className="glass-input w-full h-11 px-3 text-sm"
               />
             </div>
           </div>
@@ -848,12 +848,12 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="أي ملاحظات إضافية عن المورد أو شروط التعامل..."
-              className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-white"
+              className="glass-input w-full px-3 py-2 text-sm"
             />
           </div>
 
           {/* Dual Independent Opening Balance Section */}
-          <div className="p-3.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl space-y-3">
+          <div className="glass-subcard p-3.5 space-y-3">
             <div>
               <span className="text-xs font-black text-slate-800 dark:text-slate-100 block">
                 الرصيد الافتتاحي المستحق للمورد
@@ -894,7 +894,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
             <button
               type="submit"
               disabled={isSubmitting}
-              className="w-full py-3 bg-amber-600 hover:bg-amber-700 text-white font-black rounded-xl shadow-md transition active:scale-95 text-base cursor-pointer disabled:opacity-50"
+              className="btn-neon-primary w-full py-3 rounded-xl text-base cursor-pointer disabled:opacity-50"
             >
               {isSubmitting ? 'جاري الحفظ والتوثيق...' : editingSupplier ? 'حفظ التعديلات' : 'إضافة المورد'}
             </button>
@@ -924,7 +924,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
               value={txSupplierId}
               onChange={(e) => setTxSupplierId(e.target.value)}
               required
-              className="w-full h-11 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-sm font-bold text-slate-900 dark:text-white"
+              className="glass-input w-full h-11 px-3 text-sm font-bold"
             >
               {suppliers.map((s) => {
                 const dual = LocalDatabase.getSupplierDualBalance(s.id);
@@ -942,16 +942,16 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
               ? LocalDatabase.getSupplierDualBalance(txSupplierId)
               : { syp: 0, usd: 0 };
             return (
-              <div className="grid grid-cols-2 gap-2 p-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl text-center">
+              <div className="glass-subcard grid grid-cols-2 gap-2 p-2.5 text-center">
                 <div>
                   <span className="text-[10px] text-slate-500 block">الرصيد المستحق بالليرة</span>
-                  <span className="text-sm font-black font-mono text-red-600 dark:text-red-400">
+                  <span className="text-sm font-black font-mono text-rose-600 dark:text-rose-400">
                     {selectedDual.syp.toLocaleString('en-US')} ل.س
                   </span>
                 </div>
                 <div>
                   <span className="text-[10px] text-slate-500 block">الرصيد المستحق بالدولار</span>
-                  <span className="text-sm font-black font-mono text-red-600 dark:text-red-400">
+                  <span className="text-sm font-black font-mono text-rose-600 dark:text-rose-400">
                     ${selectedDual.usd.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
                   </span>
                 </div>
@@ -963,14 +963,14 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
               نوع الحركة *
             </label>
-            <div className="grid grid-cols-2 gap-2 h-11 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg">
+            <div className="grid grid-cols-2 gap-2 h-11 bg-slate-100 dark:bg-slate-900/90 border border-slate-200 dark:border-cyan-500/20 p-1 rounded-xl">
               <button
                 type="button"
                 onClick={() => setTxType('payment')}
-                className={`rounded-md text-xs font-bold transition flex items-center justify-center gap-1 cursor-pointer ${
+                className={`rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 cursor-pointer ${
                   txType === 'payment'
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                    ? 'bg-emerald-500 text-slate-950 font-black shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 <ArrowUpRight className="w-4 h-4" />
@@ -979,10 +979,10 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
               <button
                 type="button"
                 onClick={() => setTxType('purchase')}
-                className={`rounded-md text-xs font-bold transition flex items-center justify-center gap-1 cursor-pointer ${
+                className={`rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 cursor-pointer ${
                   txType === 'purchase'
-                    ? 'bg-amber-600 text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                    ? 'bg-cyan-500 text-slate-950 font-black shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 <ArrowDownLeft className="w-4 h-4" />
@@ -993,7 +993,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
 
           {txType === 'payment' ? (
             <div className="space-y-3">
-              <div className="p-3 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/50 rounded-xl space-y-3">
+              <div className="p-3 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-500/30 rounded-xl space-y-3">
                 <span className="text-xs font-bold text-emerald-900 dark:text-emerald-200 block">
                   إدخال مبالغ الدفع (بالليرة أو الدولار أو العملتين معاً):
                 </span>
@@ -1033,7 +1033,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                 <select
                   value={txPaymentMethod}
                   onChange={(e) => setTxPaymentMethod(e.target.value as 'cash' | 'transfer')}
-                  className="w-full h-10 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-900 dark:text-white"
+                  className="glass-input w-full h-10 px-3 text-xs font-bold"
                 >
                   <option value="cash">نقداً من الصندوق (كاش)</option>
                   <option value="transfer">حوالة / صرافة</option>
@@ -1046,9 +1046,9 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                   setIsTxModalOpen(false);
                   handleOpenSettlement(txSupplierId);
                 }}
-                className="w-full py-2 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                className="btn-glass-secondary w-full py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <ArrowLeftRight className="w-3.5 h-3.5" />
+                <ArrowLeftRight className="w-3.5 h-3.5 text-cyan-500" />
                 <span>تسوية / تحويل دين بين العملتين (عملية مستقلة)</span>
               </button>
             </div>
@@ -1070,12 +1070,12 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                   العملة
                 </label>
-                <div className="flex h-11 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg">
+                <div className="flex h-11 bg-slate-100 dark:bg-slate-900/90 border border-slate-200 dark:border-cyan-500/20 p-1 rounded-xl">
                   <button
                     type="button"
                     onClick={() => setTxCurrency('USD')}
-                    className={`flex-1 rounded text-xs font-bold cursor-pointer ${
-                      txCurrency === 'USD' ? 'bg-emerald-600 text-white' : 'text-slate-600 dark:text-slate-300'
+                    className={`flex-1 rounded-lg text-xs font-bold cursor-pointer ${
+                      txCurrency === 'USD' ? 'bg-emerald-500 text-slate-950 font-black' : 'text-slate-600 dark:text-slate-300'
                     }`}
                   >
                     $ دولار
@@ -1083,8 +1083,8 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setTxCurrency('SYP')}
-                    className={`flex-1 rounded text-xs font-bold cursor-pointer ${
-                      txCurrency === 'SYP' ? 'bg-blue-600 text-white' : 'text-slate-600 dark:text-slate-300'
+                    className={`flex-1 rounded-lg text-xs font-bold cursor-pointer ${
+                      txCurrency === 'SYP' ? 'bg-cyan-500 text-slate-950 font-black' : 'text-slate-600 dark:text-slate-300'
                     }`}
                   >
                     ل.س
@@ -1103,7 +1103,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
               value={txNotes}
               onChange={(e) => setTxNotes(e.target.value)}
               placeholder="مثال: تسليم كاش للمندوب، حوالة صرافة..."
-              className="w-full h-10 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white"
+              className="glass-input w-full h-10 px-3 text-xs"
             />
           </div>
 
@@ -1111,7 +1111,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
             <button
               type="submit"
               disabled={isSubmitting || (txType === 'payment' ? txPaidSYP <= 0 && txPaidUSD <= 0 : txAmount <= 0)}
-              className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl shadow-md transition active:scale-95 text-base disabled:opacity-50 cursor-pointer"
+              className="btn-neon-primary w-full py-3 rounded-xl text-base disabled:opacity-50 cursor-pointer"
             >
               {isSubmitting ? 'جاري الحفظ والتوثيق...' : txType === 'payment' ? 'تثبيت الدفعة' : 'تثبيت العملية'}
             </button>
@@ -1141,7 +1141,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
               value={settlementSupplierId}
               onChange={(e) => setSettlementSupplierId(e.target.value)}
               required
-              className="w-full h-11 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-sm font-bold text-slate-900 dark:text-white"
+              className="glass-input w-full h-11 px-3 text-sm font-bold"
             >
               {suppliers.map((s) => {
                 const dual = LocalDatabase.getSupplierDualBalance(s.id);
@@ -1158,13 +1158,13 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
               اتجاه التسوية
             </label>
-            <div className="grid grid-cols-2 gap-2 h-11 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg">
+            <div className="grid grid-cols-2 gap-2 h-11 bg-slate-100 dark:bg-slate-900/90 border border-slate-200 dark:border-cyan-500/20 p-1 rounded-xl">
               <button
                 type="button"
                 onClick={() => setSettlementFromCurrency('SYP')}
-                className={`rounded-md text-xs font-bold transition cursor-pointer ${
+                className={`rounded-lg text-xs font-bold transition cursor-pointer ${
                   settlementFromCurrency === 'SYP'
-                    ? 'bg-indigo-600 text-white shadow-xs'
+                    ? 'bg-cyan-500 text-slate-950 font-black shadow-xs'
                     : 'text-slate-600 dark:text-slate-300'
                 }`}
               >
@@ -1173,9 +1173,9 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
               <button
                 type="button"
                 onClick={() => setSettlementFromCurrency('USD')}
-                className={`rounded-md text-xs font-bold transition cursor-pointer ${
+                className={`rounded-lg text-xs font-bold transition cursor-pointer ${
                   settlementFromCurrency === 'USD'
-                    ? 'bg-indigo-600 text-white shadow-xs'
+                    ? 'bg-cyan-500 text-slate-950 font-black shadow-xs'
                     : 'text-slate-600 dark:text-slate-300'
                 }`}
               >
@@ -1211,11 +1211,11 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
           </div>
 
           {settlementFromAmount > 0 && settlementRate > 0 && (
-            <div className="p-3 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-xl text-xs space-y-1">
-              <span className="font-bold text-indigo-900 dark:text-indigo-200 block">
+            <div className="glass-subcard p-3 border-cyan-500/25 text-xs space-y-1">
+              <span className="font-bold text-cyan-800 dark:text-cyan-200 block">
                 معاينة أثر التسوية:
               </span>
-              <div className="font-mono text-indigo-700 dark:text-indigo-300 font-bold">
+              <div className="font-mono text-cyan-700 dark:text-cyan-300 font-bold">
                 {settlementFromCurrency === 'SYP'
                   ? `خصم ${settlementFromAmount.toLocaleString('en-US')} ل.س ← إضافة $${(settlementFromAmount / settlementRate).toFixed(2)} إلى دين الدولار`
                   : `خصم $${settlementFromAmount.toLocaleString('en-US')} ← إضافة ${Math.round(settlementFromAmount * settlementRate).toLocaleString('en-US')} ل.س إلى دين الليرة`}
@@ -1235,14 +1235,14 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
               value={settlementNotes}
               onChange={(e) => setSettlementNotes(e.target.value)}
               placeholder="مثال: تسوية بالاتفاق مع المورد..."
-              className="w-full h-10 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white"
+              className="glass-input w-full h-10 px-3 text-xs"
             />
           </div>
 
           <button
             type="submit"
             disabled={isSubmitting || settlementFromAmount <= 0 || settlementRate <= 0}
-            className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-xl shadow-md transition active:scale-95 text-sm disabled:opacity-50 cursor-pointer"
+            className="btn-neon-primary w-full py-3 rounded-xl text-sm disabled:opacity-50 cursor-pointer"
           >
             {isSubmitting ? 'جاري التثبيت...' : 'تثبيت عملية التسوية'}
           </button>
@@ -1309,7 +1309,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
               )}
 
               {/* Prominent Dual-Currency Balance Header (Requirement 4 Example) */}
-              <div className="p-4 bg-slate-900 text-white rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="p-4 bg-slate-900 dark:bg-[#081121] border border-cyan-500/20 text-white rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <div className="text-lg font-black">{statement.supplier.name}</div>
                   {statement.supplier.notes && (
@@ -1331,21 +1331,21 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
 
               {/* 5 Summary KPI Cards (Requirement 4) */}
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center text-xs">
-                <div className="p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
+                <div className="glass-subcard p-2.5">
                   <span className="text-[10px] text-slate-500 block mb-0.5">الرصيد المستحق (ل.س):</span>
-                  <span className={`text-sm font-black font-mono ${statement.currentBalanceSYP > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                  <span className={`text-sm font-black font-mono ${statement.currentBalanceSYP > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
                     {statement.currentBalanceSYP.toLocaleString('en-US')} ل.س
                   </span>
                 </div>
 
-                <div className="p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
+                <div className="glass-subcard p-2.5">
                   <span className="text-[10px] text-slate-500 block mb-0.5">الرصيد المستحق ($):</span>
-                  <span className={`text-sm font-black font-mono ${statement.currentBalanceUSD > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                  <span className={`text-sm font-black font-mono ${statement.currentBalanceUSD > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
                     ${statement.currentBalanceUSD.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
                   </span>
                 </div>
 
-                <div className="p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
+                <div className="glass-subcard p-2.5">
                   <span className="text-[10px] text-slate-500 block mb-0.5">إجمالي الفواتير:</span>
                   <span className="text-sm font-black font-mono text-slate-800 dark:text-slate-200">
                     {statement.totalInvoicesCount}
@@ -1358,14 +1358,14 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                   )}
                 </div>
 
-                <div className="p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
+                <div className="glass-subcard p-2.5">
                   <span className="text-[10px] text-slate-500 block mb-0.5">إجمالي المدفوعات بالليرة:</span>
                   <span className="text-sm font-black font-mono text-emerald-600 dark:text-emerald-400">
                     {statement.totalPaymentsSYP.toLocaleString('en-US')} ل.س
                   </span>
                 </div>
 
-                <div className="p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 col-span-2 sm:col-span-1">
+                <div className="glass-subcard p-2.5 col-span-2 sm:col-span-1">
                   <span className="text-[10px] text-slate-500 block mb-0.5">إجمالي المدفوعات بالدولار:</span>
                   <span className="text-sm font-black font-mono text-emerald-600 dark:text-emerald-400">
                     ${statement.totalPaymentsUSD.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
@@ -1374,7 +1374,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
               </div>
 
               {/* Date Filter & PDF Export Bar */}
-              <div className="p-3 bg-slate-50 dark:bg-slate-800/80 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="glass-subcard p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="flex items-center gap-1.5">
                     <span className="font-bold text-slate-600 dark:text-slate-400">من تاريخ:</span>
@@ -1382,7 +1382,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                       type="date"
                       value={statementStartDate}
                       onChange={(e) => setStatementStartDate(e.target.value)}
-                      className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs"
+                      className="glass-input px-2.5 py-1.5 text-xs"
                     />
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -1391,7 +1391,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                       type="date"
                       value={statementEndDate}
                       onChange={(e) => setStatementEndDate(e.target.value)}
-                      className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs"
+                      className="glass-input px-2.5 py-1.5 text-xs"
                     />
                   </div>
                   {(statementStartDate || statementEndDate) && (
@@ -1401,7 +1401,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                         setStatementStartDate('');
                         setStatementEndDate('');
                       }}
-                      className="px-2 py-1 text-[11px] text-slate-500 hover:text-red-600 underline cursor-pointer"
+                      className="px-2 py-1 text-[11px] text-cyan-600 dark:text-cyan-400 hover:underline cursor-pointer"
                     >
                       إلغاء الفلترة
                     </button>
@@ -1413,7 +1413,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                     type="button"
                     onClick={handleExportPdf}
                     disabled={isExportingPdf}
-                    className="flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-xs transition active:scale-95 disabled:opacity-50 cursor-pointer"
+                    className="btn-neon-primary flex items-center gap-1.5 px-3.5 py-2 rounded-xl disabled:opacity-50 cursor-pointer"
                   >
                     <FileText className="w-3.5 h-3.5" />
                     <span>{isExportingPdf ? 'جاري إنشاء PDF...' : 'تصدير PDF'}</span>
@@ -1421,7 +1421,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                   <button
                     type="button"
                     onClick={() => window.print()}
-                    className="flex items-center gap-1.5 px-3 py-2 bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 text-slate-800 dark:text-slate-200 font-bold rounded-xl transition cursor-pointer"
+                    className="btn-glass-secondary flex items-center gap-1.5 px-3 py-2 rounded-xl cursor-pointer"
                     title="طباعة كشف الحساب"
                   >
                     <Printer className="w-3.5 h-3.5" />
@@ -1793,7 +1793,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                   type="datetime-local"
                   value={editTxDate ? editTxDate.substring(0, 16) : ''}
                   onChange={(e) => setEditTxDate(e.target.value ? new Date(e.target.value).toISOString() : new Date().toISOString())}
-                  className="w-full h-11 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-semibold"
+                  className="glass-input w-full h-11 px-3 text-xs font-semibold"
                 />
               </div>
 
@@ -1804,7 +1804,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                 <select
                   value={editTxMethod}
                   onChange={(e) => setEditTxMethod(e.target.value)}
-                  className="w-full h-11 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-bold"
+                  className="glass-input w-full h-11 px-3 text-xs font-bold"
                 >
                   <option value="cash">نقداً من الصندوق (كاش)</option>
                   <option value="transfer">حوالة مكتب صرافة</option>
@@ -1836,7 +1836,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                 value={editTxNotes}
                 onChange={(e) => setEditTxNotes(e.target.value)}
                 placeholder="ملاحظات حول التعديل أو سند القبض..."
-                className="w-full h-10 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs"
+                className="glass-input w-full h-10 px-3 text-xs"
               />
             </div>
 
@@ -1845,14 +1845,14 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
               <button
                 type="submit"
                 disabled={isSubmitting || editTxAmount <= 0}
-                className="py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl transition text-sm disabled:opacity-50 cursor-pointer"
+                className="btn-neon-primary py-2.5 rounded-xl text-sm disabled:opacity-50 cursor-pointer"
               >
                 {isSubmitting ? 'جاري الحفظ...' : 'حفظ التعديلات'}
               </button>
               <button
                 type="button"
                 onClick={() => setEditingTx(null)}
-                className="py-2.5 bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold rounded-xl transition text-sm cursor-pointer"
+                className="btn-glass-secondary py-2.5 rounded-xl text-sm cursor-pointer"
               >
                 إلغاء
               </button>

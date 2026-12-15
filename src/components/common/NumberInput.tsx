@@ -155,7 +155,7 @@ export const NumberInput: React.FC<NumberInputProps> = ({
           type="button"
           onClick={handleDecrement}
           disabled={disabled || (min !== undefined && value <= min)}
-          className="w-11 h-11 shrink-0 flex items-center justify-center rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 active:scale-95 transition disabled:opacity-30 disabled:cursor-not-allowed select-none border border-slate-200 dark:border-slate-700 shadow-xs"
+          className="w-11 h-11 shrink-0 flex items-center justify-center rounded-xl btn-glass-secondary active:scale-95 transition disabled:opacity-30 disabled:cursor-not-allowed select-none cursor-pointer"
           title="إنقاص"
           aria-label="إنقاص"
         >
@@ -178,7 +178,7 @@ export const NumberInput: React.FC<NumberInputProps> = ({
         placeholder={placeholder}
         disabled={disabled}
         autoFocus={autoFocus}
-        className="w-full h-11 px-3 text-center text-base sm:text-lg font-bold font-mono bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600 dark:focus:ring-blue-500 focus:border-blue-600 transition shadow-2xs"
+        className="w-full h-11 px-3 text-center text-base sm:text-lg font-bold font-mono glass-input rounded-xl transition tabular-nums"
       />
 
       {showStepper && (
@@ -186,7 +186,7 @@ export const NumberInput: React.FC<NumberInputProps> = ({
           type="button"
           onClick={handleIncrement}
           disabled={disabled || (max !== undefined && value >= max)}
-          className="w-11 h-11 shrink-0 flex items-center justify-center rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 active:scale-95 transition disabled:opacity-30 disabled:cursor-not-allowed select-none border border-blue-200 dark:border-blue-800/60 shadow-xs"
+          className="w-11 h-11 shrink-0 flex items-center justify-center rounded-xl bg-sky-50 hover:bg-sky-100 dark:bg-cyan-500/15 dark:hover:bg-cyan-500/25 text-sky-700 dark:text-cyan-300 active:scale-95 transition disabled:opacity-30 disabled:cursor-not-allowed select-none border border-sky-200 dark:border-cyan-500/30 cursor-pointer"
           title="زيادة"
           aria-label="زيادة"
         >

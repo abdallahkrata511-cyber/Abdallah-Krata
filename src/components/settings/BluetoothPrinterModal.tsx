@@ -28,7 +28,7 @@ interface BluetoothPrinterModalProps {
 export const BluetoothPrinterModal: React.FC<BluetoothPrinterModalProps> = ({
   isOpen,
   onClose,
-  centerName = 'مركز العطايا لتوزيع المواد الغذائية',
+  centerName = 'مركز العطايا',
 }) => {
   const [connectionMode, setConnectionMode] = useState<PrinterConnectionType>('bluetooth');
   const [isConnected, setIsConnected] = useState(false);
@@ -219,10 +219,8 @@ export const BluetoothPrinterModal: React.FC<BluetoothPrinterModalProps> = ({
       <div className="space-y-4 text-slate-800 dark:text-slate-200 font-display text-right">
         {/* Connection Status Card */}
         <div
-          className={`p-4 rounded-2xl border transition-all ${
-            isConnected
-              ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800'
-              : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+          className={`glass-subcard p-4 rounded-2xl transition-all ${
+            isConnected ? 'border-emerald-500/35' : ''
           }`}
         >
           <div className="flex items-center justify-between">
@@ -253,7 +251,7 @@ export const BluetoothPrinterModal: React.FC<BluetoothPrinterModalProps> = ({
             </div>
 
             {isConnected && (
-              <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-900/60 px-2.5 py-1 rounded-full">
+              <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 rounded-lg">
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 متصل
               </span>
@@ -262,7 +260,7 @@ export const BluetoothPrinterModal: React.FC<BluetoothPrinterModalProps> = ({
         </div>
 
         {/* Connection Type Switcher (Bluetooth vs USB OTG) */}
-        <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
+        <div className="glass-subcard grid grid-cols-2 gap-2 p-1 rounded-xl">
           <button
             type="button"
             onClick={() => {
@@ -271,8 +269,8 @@ export const BluetoothPrinterModal: React.FC<BluetoothPrinterModalProps> = ({
             }}
             className={`py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
               connectionMode === 'bluetooth'
-                ? 'bg-[#153243] text-white shadow-2xs'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-white/60'
+                ? 'btn-neon-primary'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-slate-800/60'
             }`}
           >
             <Bluetooth className="w-3.5 h-3.5" />
@@ -286,8 +284,8 @@ export const BluetoothPrinterModal: React.FC<BluetoothPrinterModalProps> = ({
             }}
             className={`py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
               connectionMode === 'usb'
-                ? 'bg-[#153243] text-white shadow-2xs'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-white/60'
+                ? 'btn-neon-primary'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-slate-800/60'
             }`}
           >
             <Usb className="w-3.5 h-3.5" />
@@ -297,17 +295,17 @@ export const BluetoothPrinterModal: React.FC<BluetoothPrinterModalProps> = ({
 
         {/* Paired Bluetooth Devices OR USB OTG Devices */}
         {connectionMode === 'bluetooth' ? (
-          <div className="p-3.5 bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-xl space-y-2.5">
+          <div className="glass-subcard p-3.5 rounded-xl space-y-2.5">
             <div className="flex items-center justify-between">
               <label className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                <Radio className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                <Radio className="w-4 h-4 text-sky-600 dark:text-cyan-400" />
                 <span>الأجهزة المقترنة بالبلوتوث (Paired Devices):</span>
               </label>
               <button
                 type="button"
                 onClick={() => loadDevices('bluetooth')}
                 disabled={isLoadingDevices}
-                className="text-xs text-blue-600 hover:text-blue-700 dark:text-blue-400 font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                className="text-xs text-sky-600 dark:text-cyan-400 font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isLoadingDevices ? 'animate-spin' : ''}`} />
                 <span>تحديث</span>
@@ -315,7 +313,7 @@ export const BluetoothPrinterModal: React.FC<BluetoothPrinterModalProps> = ({
             </div>
 
             {pairedDevices.length === 0 ? (
-              <div className="p-3 text-center bg-white dark:bg-slate-800 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-xs text-slate-500">
+              <div className="glass-card p-3 text-center rounded-xl border border-dashed border-slate-300/60 dark:border-cyan-500/20 text-xs text-slate-500 dark:text-slate-400">
                 لم يتم العثور على أجهزة بلوتوث مقترنة. يرجى إقران طابعة Xprinter من إعدادات البلوتوث في الهاتف أولاً.
               </div>
             ) : (
@@ -331,23 +329,23 @@ export const BluetoothPrinterModal: React.FC<BluetoothPrinterModalProps> = ({
                       onClick={() => setSelectedAddress(devAddr)}
                       className={`p-2.5 rounded-xl border cursor-pointer transition flex items-center justify-between text-xs ${
                         isSelected
-                          ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/40 text-blue-950 dark:text-blue-200'
-                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100'
+                          ? 'border-cyan-400 bg-cyan-500/15 text-slate-900 dark:text-cyan-200'
+                          : 'glass-card border-slate-200/70 dark:border-slate-700 text-slate-700 dark:text-slate-300'
                       }`}
                     >
                       <div className="flex items-center gap-2">
                         <div
                           className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${
-                            isSelected ? 'border-blue-600' : 'border-slate-400'
+                            isSelected ? 'border-cyan-400' : 'border-slate-400'
                           }`}
                         >
-                          {isSelected && <div className="w-2 h-2 rounded-full bg-blue-600" />}
+                          {isSelected && <div className="w-2 h-2 rounded-full bg-cyan-400" />}
                         </div>
                         <div>
                           <div className="font-bold flex items-center gap-1.5">
                             <span>{dev.name}</span>
                             {dev.isSaved && (
-                              <span className="text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.2 rounded-sm">
+                              <span className="text-[10px] bg-amber-500/20 text-amber-700 dark:text-amber-300 px-1.5 py-0.2 rounded-sm">
                                 محفوظة
                               </span>
                             )}
@@ -359,7 +357,7 @@ export const BluetoothPrinterModal: React.FC<BluetoothPrinterModalProps> = ({
                       </div>
 
                       {isCurrentConnected ? (
-                        <span className="text-[11px] font-bold text-emerald-600 flex items-center gap-1">
+                        <span className="text-[11px] font-bold text-emerald-500 flex items-center gap-1">
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           متصل الآن
                         </span>
@@ -372,7 +370,7 @@ export const BluetoothPrinterModal: React.FC<BluetoothPrinterModalProps> = ({
                             handleConnect(devAddr);
                           }}
                           disabled={isConnecting}
-                          className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                          className="btn-neon-primary px-2.5 py-1 rounded-lg text-[11px] cursor-pointer disabled:opacity-50"
                         >
                           اتصال
                         </button>
@@ -384,17 +382,17 @@ export const BluetoothPrinterModal: React.FC<BluetoothPrinterModalProps> = ({
             )}
           </div>
         ) : (
-          <div className="p-3.5 bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-xl space-y-2.5">
+          <div className="glass-subcard p-3.5 rounded-xl space-y-2.5">
             <div className="flex items-center justify-between">
               <label className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                <Usb className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                <Usb className="w-4 h-4 text-sky-600 dark:text-cyan-400" />
                 <span>طابعات USB المتصلة عبر OTG:</span>
               </label>
               <button
                 type="button"
                 onClick={() => loadDevices('usb')}
                 disabled={isLoadingDevices}
-                className="text-xs text-blue-600 hover:text-blue-700 dark:text-blue-400 font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                className="text-xs text-sky-600 dark:text-cyan-400 font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isLoadingDevices ? 'animate-spin' : ''}`} />
                 <span>فحص USB</span>
@@ -402,7 +400,7 @@ export const BluetoothPrinterModal: React.FC<BluetoothPrinterModalProps> = ({
             </div>
 
             {usbDevices.length === 0 ? (
-              <div className="p-3 text-center bg-white dark:bg-slate-800 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-xs text-slate-500">
+              <div className="glass-card p-3 text-center rounded-xl border border-dashed border-slate-300/60 dark:border-cyan-500/20 text-xs text-slate-500 dark:text-slate-400">
                 لم يتم العثور على طابعة USB متصلة حالياً. وصّل الطابعة عبر وصلة OTG ثم اضغط "فحص USB".
               </div>
             ) : (
@@ -417,12 +415,12 @@ export const BluetoothPrinterModal: React.FC<BluetoothPrinterModalProps> = ({
                       onClick={() => setSelectedUsbId(uDev.deviceId)}
                       className={`p-2.5 rounded-xl border cursor-pointer transition flex items-center justify-between text-xs ${
                         isSelected
-                          ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/40 text-blue-950 dark:text-blue-200'
-                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100'
+                          ? 'border-cyan-400 bg-cyan-500/15 text-slate-900 dark:text-cyan-200'
+                          : 'glass-card border-slate-200/70 dark:border-slate-700 text-slate-700 dark:text-slate-300'
                       }`}
                     >
                       <div className="flex items-center gap-2">
-                        <Usb className="w-4 h-4 text-blue-600 shrink-0" />
+                        <Usb className="w-4 h-4 text-cyan-400 shrink-0" />
                         <div>
                           <div className="font-bold">{uDev.productName}</div>
                           <div className="text-[10px] text-slate-400 font-mono" dir="ltr">
@@ -432,7 +430,7 @@ export const BluetoothPrinterModal: React.FC<BluetoothPrinterModalProps> = ({
                       </div>
 
                       {isCurrentConnected ? (
-                        <span className="text-[11px] font-bold text-emerald-600 flex items-center gap-1">
+                        <span className="text-[11px] font-bold text-emerald-500 flex items-center gap-1">
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           متصل الآن
                         </span>
@@ -445,7 +443,7 @@ export const BluetoothPrinterModal: React.FC<BluetoothPrinterModalProps> = ({
                             handleConnectUsb(uDev.deviceId);
                           }}
                           disabled={isConnecting}
-                          className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                          className="btn-neon-primary px-2.5 py-1 rounded-lg text-[11px] cursor-pointer disabled:opacity-50"
                         >
                           اتصال
                         </button>
@@ -459,19 +457,19 @@ export const BluetoothPrinterModal: React.FC<BluetoothPrinterModalProps> = ({
         )}
 
         {/* Paper Width Selection */}
-        <div className="p-3.5 bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-xl space-y-2">
+        <div className="glass-subcard p-3.5 rounded-xl space-y-2">
           <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-            <Settings2 className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+            <Settings2 className="w-4 h-4 text-sky-600 dark:text-cyan-400" />
             <span>عرض ورق الطابعة الحرارية:</span>
           </label>
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => handlePaperWidthChange('80mm')}
-              className={`py-2 px-3 rounded-lg text-xs font-bold border transition ${
+              className={`py-2 px-3 rounded-lg text-xs font-bold border transition cursor-pointer ${
                 paperWidth === '80mm'
-                  ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
-                  : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                  ? 'btn-neon-primary border-transparent'
+                  : 'btn-glass-secondary'
               }`}
             >
               طابعة 80 ملم (XP-P801A الافتراضية)
@@ -479,10 +477,10 @@ export const BluetoothPrinterModal: React.FC<BluetoothPrinterModalProps> = ({
             <button
               type="button"
               onClick={() => handlePaperWidthChange('58mm')}
-              className={`py-2 px-3 rounded-lg text-xs font-bold border transition ${
+              className={`py-2 px-3 rounded-lg text-xs font-bold border transition cursor-pointer ${
                 paperWidth === '58mm'
-                  ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
-                  : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                  ? 'btn-neon-primary border-transparent'
+                  : 'btn-glass-secondary'
               }`}
             >
               طابعة 58 ملم (المصغرة)
@@ -495,16 +493,16 @@ export const BluetoothPrinterModal: React.FC<BluetoothPrinterModalProps> = ({
           <div
             className={`p-3 rounded-xl text-xs font-bold flex items-center gap-2 ${
               statusMessage.type === 'success'
-                ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
                 : statusMessage.type === 'error'
-                ? 'bg-red-50 text-red-800 dark:bg-red-950/50 dark:text-red-300 border border-red-200 dark:border-red-800'
-                : 'bg-blue-50 text-blue-800 dark:bg-blue-950/50 dark:text-blue-300 border border-blue-200 dark:border-blue-800'
+                ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30'
+                : 'bg-cyan-500/15 text-sky-700 dark:text-cyan-300 border border-cyan-500/30'
             }`}
           >
             {statusMessage.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-500" />
             ) : (
-              <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
+              <AlertCircle className="w-4 h-4 shrink-0 text-amber-500" />
             )}
             <span>{statusMessage.text}</span>
           </div>
@@ -518,7 +516,7 @@ export const BluetoothPrinterModal: React.FC<BluetoothPrinterModalProps> = ({
                 type="button"
                 onClick={() => handleConnectUsb()}
                 disabled={isConnecting || usbDevices.length === 0}
-                className="w-full flex items-center justify-center gap-2 py-3 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-xs transition active:scale-95 disabled:opacity-50 text-sm cursor-pointer"
+                className="btn-neon-primary w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl disabled:opacity-50 text-sm cursor-pointer"
               >
                 {isConnecting ? (
                   <RefreshCw className="w-4 h-4 animate-spin" />
@@ -532,7 +530,7 @@ export const BluetoothPrinterModal: React.FC<BluetoothPrinterModalProps> = ({
                 type="button"
                 onClick={() => handleConnect()}
                 disabled={isConnecting || !selectedAddress}
-                className="w-full flex items-center justify-center gap-2 py-3 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-xs transition active:scale-95 disabled:opacity-50 text-sm cursor-pointer"
+                className="btn-neon-primary w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl disabled:opacity-50 text-sm cursor-pointer"
               >
                 {isConnecting ? (
                   <RefreshCw className="w-4 h-4 animate-spin" />
@@ -548,7 +546,7 @@ export const BluetoothPrinterModal: React.FC<BluetoothPrinterModalProps> = ({
                 type="button"
                 onClick={handleTestPrint}
                 disabled={isTesting}
-                className="flex items-center justify-center gap-2 py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-xs transition active:scale-95 disabled:opacity-50 text-xs sm:text-sm cursor-pointer"
+                className="flex items-center justify-center gap-2 py-2.5 px-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl shadow-xs transition active:scale-95 disabled:opacity-50 text-xs sm:text-sm cursor-pointer"
               >
                 <Printer className="w-4 h-4" />
                 <span>{isTesting ? 'جاري الطباعة...' : 'اختبار الطباعة'}</span>
@@ -557,7 +555,7 @@ export const BluetoothPrinterModal: React.FC<BluetoothPrinterModalProps> = ({
               <button
                 type="button"
                 onClick={handleDisconnect}
-                className="flex items-center justify-center gap-2 py-2.5 px-3 bg-slate-200 dark:bg-slate-800 hover:bg-red-100 hover:text-red-700 dark:hover:bg-red-950/50 dark:hover:text-red-300 text-slate-700 dark:text-slate-300 font-bold rounded-xl transition active:scale-95 text-xs sm:text-sm cursor-pointer"
+                className="btn-glass-secondary flex items-center justify-center gap-2 py-2.5 px-3 hover:text-rose-500 rounded-xl text-xs sm:text-sm cursor-pointer"
               >
                 <Unplug className="w-4 h-4" />
                 <span>فصل الاتصال</span>
@@ -565,9 +563,9 @@ export const BluetoothPrinterModal: React.FC<BluetoothPrinterModalProps> = ({
             </div>
           )}
 
-          <div className="p-2.5 bg-slate-100 dark:bg-slate-800 rounded-xl text-[11px] text-slate-500 dark:text-slate-400 space-y-1">
+          <div className="glass-subcard p-2.5 rounded-xl text-[11px] text-slate-500 dark:text-slate-400 space-y-1">
             <div className="flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-300">
-              <Smartphone className="w-3.5 h-3.5 text-emerald-600" />
+              <Smartphone className="w-3.5 h-3.5 text-emerald-500" />
               <span>طريقة عمل الطباعة:</span>
             </div>
             <p className="leading-relaxed">

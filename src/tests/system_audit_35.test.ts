@@ -656,7 +656,7 @@ console.log('\n--- TEST 19: Backup & Restore Integrity ---');
   const backupJSON = LocalDatabase.exportBackup();
   const parsed = JSON.parse(backupJSON);
   assert(parsed.appName.includes('مركز العطايا'), 'Backup authenticity confirmed');
-  assert(parsed.backupVersion === '2.4.0', 'Backup version 2.4.0');
+  assert(parsed.backupVersion === '2.5.0', 'Backup version 2.5.0');
   assert(Array.isArray(parsed.products), 'Backup contains products array');
   assert(Array.isArray(parsed.invoices), 'Backup contains invoices array');
 

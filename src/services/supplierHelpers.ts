@@ -1,4 +1,4 @@
-import { PurchaseInvoice, Supplier, SupplierTransaction } from '../types';
+import { PurchaseInvoice, PurchaseReturn, Supplier, SupplierTransaction } from '../types';
 
 /**
  * Resolves independent SYP & USD opening balances for any supplier record
@@ -52,7 +52,8 @@ export function normalizeSupplierRecord(supplier: Supplier): Supplier {
 export function calculateSupplierDualBalances(
   supplier: Supplier,
   purchaseInvoices: PurchaseInvoice[],
-  supplierTransactions: SupplierTransaction[]
+  supplierTransactions: SupplierTransaction[],
+  purchaseReturns: PurchaseReturn[] = []
 ): { syp: number; usd: number } {
   const opening = resolveSupplierOpeningBalances(supplier);
   let syp = opening.syp;
@@ -60,9 +61,20 @@ export function calculateSupplierDualBalances(
 
   for (const pur of purchaseInvoices) {
     if (pur.supplierId !== supplier.id) continue;
-    if (pur.remainingDebtUSD !== undefined || pur.supplierCreditUSD !== undefined) {
-      usd += pur.remainingDebtUSD || 0;
-      usd -= pur.supplierCreditUSD || 0;
+    const hasIndependentSYP =
+      pur.remainingDebtSYP !== undefined || pur.supplierCreditSYP !== undefined;
+    const hasUSD =
+      pur.remainingDebtUSD !== undefined || pur.supplierCreditUSD !== undefined;
+
+    if (hasIndependentSYP || hasUSD) {
+      if (hasIndependentSYP) {
+        syp += pur.remainingDebtSYP || 0;
+        syp -= pur.supplierCreditSYP || 0;
+      }
+      if (hasUSD) {
+        usd += pur.remainingDebtUSD || 0;
+        usd -= pur.supplierCreditUSD || 0;
+      }
     } else {
       const remaining =
         pur.remainingDebt !== undefined
@@ -93,6 +105,18 @@ export function calculateSupplierDualBalances(
       usd += sign * t.amount;
     } else {
       syp += sign * t.amount;
+    }
+  }
+
+  // Purchase returns (reduce_debt or credit lower net payable or create supplier advance < 0)
+  for (const pr of purchaseReturns) {
+    if (pr.supplierId !== supplier.id || pr.status === 'cancelled') continue;
+    if (pr.settlementMethod === 'reduce_debt') {
+      syp -= pr.debtReductionSYP || 0;
+      usd -= pr.debtReductionUSD || 0;
+    } else if (pr.settlementMethod === 'credit') {
+      syp -= pr.supplierCreditSYP || 0;
+      usd -= pr.supplierCreditUSD || 0;
     }
   }
 

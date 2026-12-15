@@ -213,7 +213,7 @@ export const buildInvoiceHtml = (
       <!-- Header -->
       <div style="text-align: center; border-bottom: 2px dashed #94a3b8; padding-bottom: 12px; margin-bottom: 12px;">
         <h1 style="margin: 0 0 4px 0; font-size: ${is80mm ? '18px' : '22px'}; font-weight: 900; color: #153243;">
-          ${settings.centerName || 'مركز العطايا لتوزيع المواد الغذائية'}
+          ${settings.centerName || 'مركز العطايا'}
         </h1>
         ${settings.centerAddress ? `<div style="font-size: 11px; color: #64748b; margin-top: 2px;">${settings.centerAddress}</div>` : ''}
         ${settings.centerPhone ? `<div style="font-size: 11px; color: #334155; font-weight: 700; margin-top: 2px;">هاتف: ${settings.centerPhone}</div>` : ''}
@@ -560,7 +560,7 @@ export const buildInventoryAuditHtml = (
       <!-- Header -->
       <div style="text-align: center; border-bottom: 2px solid #0f766e; padding-bottom: 16px; margin-bottom: 20px;">
         <h1 style="margin: 0; font-size: 22px; color: #0f766e; font-weight: bold;">
-          ${settings.centerName || 'مركز العطايا لتوزيع المواد الغذائية'}
+          ${settings.centerName || 'مركز العطايا'}
         </h1>
         <div style="font-size: 16px; font-weight: bold; color: #1e293b; margin-top: 6px;">
           تقرير الجرد والمركز المالي اليومي الشامل (Jard)
@@ -998,7 +998,7 @@ export const buildSupplierStatementHtml = (
       <!-- Header -->
       <div style="border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: flex-start;">
         <div>
-          <h1 style="margin: 0; font-size: 20px; font-weight: 900; color: #0f172a;">مركز العطايا لتوزيع المواد الغذائية</h1>
+          <h1 style="margin: 0; font-size: 20px; font-weight: 900; color: #0f172a;">${escapeHtmlStr(settings.centerName || 'مركز العطايا')}</h1>
           <p style="margin: 3px 0 0 0; font-size: 11px; color: #475569;">سجل المحاسبة وإدارة حسابات الموردين وتوريد البضاعة</p>
         </div>
         <div style="text-align: left;">
@@ -1255,7 +1255,7 @@ export const buildCustomerAuditHtml = (
       <!-- Header -->
       <div style="text-align: center; border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 14px;">
         <h1 style="margin: 0 0 4px 0; font-size: 20px; font-weight: 900; color: #153243;">
-          ${settings.centerName || 'مركز العطايا لتوزيع المواد الغذائية'}
+          ${settings.centerName || 'مركز العطايا'}
         </h1>
         <div style="font-size: 14px; font-weight: 800; color: #2563eb;">
           تقرير جرد وتدقيق ديون العملاء وأثر تغير سعر الصرف (Customer Audit)
@@ -1313,7 +1313,7 @@ export const buildCustomerAuditHtml = (
 
       <!-- Footer -->
       <div style="border-top: 1px solid #e2e8f0; padding-top: 12px; display: flex; justify-content: space-between; font-size: 10px; color: #64748b;">
-        <span>تطبيق مركز العطايا لتوزيع المواد الغذائية • نظام محاسبي دقيق ثنائي العملة</span>
+        <span>تطبيق مركز العطايا • نظام محاسبي دقيق ثنائي العملة</span>
         <span>توقيع المحاسب / الإدارة: ..............................</span>
       </div>
     </div>
@@ -1450,6 +1450,18 @@ export const buildCustomerStatementHtml = (
           : '—';
 
       const detailParts: string[] = [];
+      if (row.movementType === 'invoice' && row.hasDiscount && row.discount && row.discount > 0 && row.currency) {
+        const sym = row.currency === 'USD' ? '$' : 'ل.س';
+        const subFmt =
+          row.currency === 'USD'
+            ? fmtUSD(row.subtotal || 0)
+            : Math.round(row.subtotal || 0).toLocaleString('en-US');
+        const discFmt =
+          row.currency === 'USD'
+            ? fmtUSD(row.discount)
+            : Math.round(row.discount).toLocaleString('en-US');
+        detailParts.push(`قبل الخصم: ${subFmt} ${sym} • خصم: -${discFmt} ${sym}`);
+      }
       if (row.originalAmount !== undefined && row.currency) {
         const sym = row.currency === 'USD' ? '$' : 'ل.س';
         const pmLabel = row.paymentMethod === 'transfer' ? 'حوالة' : row.paymentMethod === 'cash' ? 'نقداً' : '';
@@ -1606,7 +1618,7 @@ export const buildCustomerStatementHtml = (
 
       <!-- Footer -->
       <div style="border-top: 1px solid #e2e8f0; padding-top: 12px; display: flex; justify-content: space-between; align-items: center; font-size: 10px; color: #64748b;">
-        <div>${escapeHtmlStr(settings.receiptFooter || 'شكراً لتعاملكم مع مركز العطايا لتوزيع المواد الغذائية')}</div>
+        <div>${escapeHtmlStr(settings.receiptFooter || 'شكراً لتعاملكم مع مركز العطايا')}</div>
         <div style="text-align: left;">توقيع وختم المركز: .......................................</div>
       </div>
     </div>

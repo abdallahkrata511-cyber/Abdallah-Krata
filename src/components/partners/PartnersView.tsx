@@ -69,6 +69,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
   const [cashNotes, setCashNotes] = useState<string>('');
   const [cashDate, setCashDate] = useState<string>(new Date().toISOString().slice(0, 10));
   const [isOpeningNonCashWithdrawal, setIsOpeningNonCashWithdrawal] = useState<boolean>(false);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
   // Partner name state
   const [partnerName, setPartnerName] = useState<string>(settings.partnerName || 'الشريك');
@@ -238,30 +239,35 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
   // Handle Save Cash Withdrawal (or Opening Non-Cash Historical Withdrawal)
   const handleSaveCashWithdrawal = (e: React.FormEvent) => {
     e.preventDefault();
-    if (cashAmount <= 0) return;
+    if (isSubmitting || cashAmount <= 0) return;
+    setIsSubmitting(true);
 
-    const isPartner = withdrawer === 'partner';
-    const personName = isPartner ? (settings.partnerName || 'الشريك') : 'عبدالله';
+    try {
+      const isPartner = withdrawer === 'partner';
+      const personName = isPartner ? (settings.partnerName || 'الشريك') : 'عبدالله';
 
-    LocalDatabase.addCashTransaction({
-      type: 'out',
-      category: isPartner ? 'partner_withdrawal' : 'abdallah_withdrawal',
-      title: isOpeningNonCashWithdrawal
-        ? `رصيد مسحوبات افتتاحي (بدون صندوق) - ${personName}`
-        : `سحب نقدي شخصي - ${personName}`,
-      amount: cashAmount,
-      currency: cashCurrency,
-      date: cashDate ? new Date(cashDate).toISOString() : new Date().toISOString(),
-      person: personName,
-      notes: cashNotes.trim() || undefined,
-      isOpeningNonCash: isOpeningNonCashWithdrawal || undefined,
-    });
+      LocalDatabase.addCashTransaction({
+        type: 'out',
+        category: isPartner ? 'partner_withdrawal' : 'abdallah_withdrawal',
+        title: isOpeningNonCashWithdrawal
+          ? `رصيد مسحوبات افتتاحي (بدون صندوق) - ${personName}`
+          : `سحب نقدي شخصي - ${personName}`,
+        amount: cashAmount,
+        currency: cashCurrency,
+        date: cashDate ? new Date(cashDate).toISOString() : new Date().toISOString(),
+        person: personName,
+        notes: cashNotes.trim() || undefined,
+        isOpeningNonCash: isOpeningNonCashWithdrawal || undefined,
+      });
 
-    setIsCashWithdrawalOpen(false);
-    setCashAmount(0);
-    setCashNotes('');
-    setIsOpeningNonCashWithdrawal(false);
-    if (onRefreshData) onRefreshData();
+      setIsCashWithdrawalOpen(false);
+      setCashAmount(0);
+      setCashNotes('');
+      setIsOpeningNonCashWithdrawal(false);
+      if (onRefreshData) onRefreshData();
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   // Capital Transaction Handlers
@@ -295,55 +301,60 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
 
   const handleSaveCapitalTx = (e: React.FormEvent) => {
     e.preventDefault();
-    if (capitalAmount <= 0) return;
+    if (isSubmitting || capitalAmount <= 0) return;
+    setIsSubmitting(true);
 
-    const opRate = capitalCurrency === 'SYP' ? (capitalExchangeRate || settings.exchangeRate || 15000) : 1;
-    const equivalentUSD = capitalCurrency === 'USD'
-      ? capitalAmount
-      : (opRate > 0 ? Number((capitalAmount / opRate).toFixed(2)) : 0);
+    try {
+      const opRate = capitalCurrency === 'SYP' ? (capitalExchangeRate || settings.exchangeRate || 15000) : 1;
+      const equivalentUSD = capitalCurrency === 'USD'
+        ? capitalAmount
+        : (opRate > 0 ? Number((capitalAmount / opRate).toFixed(2)) : 0);
 
-    const txDate = capitalDate ? new Date(capitalDate).toISOString() : new Date().toISOString();
-    const suppliers = LocalDatabase.getSuppliers();
-    const sup = suppliers.find((s) => s.id === selectedSupplierId);
+      const txDate = capitalDate ? new Date(capitalDate).toISOString() : new Date().toISOString();
+      const suppliers = LocalDatabase.getSuppliers();
+      const sup = suppliers.find((s) => s.id === selectedSupplierId);
 
-    if (editingCapitalTx) {
-      LocalDatabase.updatePartnerCapitalTransaction({
-        ...editingCapitalTx,
-        type: capitalTxType,
-        capitalKind: capitalTxType === 'deposit' ? capitalKind : undefined,
-        partnerName: partnerName.trim() || settings.partnerName || 'الشريك',
-        amount: capitalAmount,
-        currency: capitalCurrency,
-        exchangeRate: capitalCurrency === 'SYP' ? opRate : undefined,
-        equivalentUSD,
-        depositDestination: capitalTxType === 'deposit' ? depositDestination : undefined,
-        supplierId: (capitalTxType === 'deposit' && depositDestination === 'direct_supplier_payment') ? selectedSupplierId : undefined,
-        supplierName: (capitalTxType === 'deposit' && depositDestination === 'direct_supplier_payment') ? sup?.name : undefined,
-        date: txDate,
-        notes: capitalNotes.trim() || undefined,
-      });
-    } else {
-      LocalDatabase.addPartnerCapitalTransaction({
-        type: capitalTxType,
-        capitalKind: capitalTxType === 'deposit' ? capitalKind : undefined,
-        partnerName: partnerName.trim() || settings.partnerName || 'الشريك',
-        amount: capitalAmount,
-        currency: capitalCurrency,
-        exchangeRate: capitalCurrency === 'SYP' ? opRate : undefined,
-        equivalentUSD,
-        depositDestination: capitalTxType === 'deposit' ? depositDestination : undefined,
-        supplierId: (capitalTxType === 'deposit' && depositDestination === 'direct_supplier_payment') ? selectedSupplierId : undefined,
-        supplierName: (capitalTxType === 'deposit' && depositDestination === 'direct_supplier_payment') ? sup?.name : undefined,
-        date: txDate,
-        notes: capitalNotes.trim() || undefined,
-      });
+      if (editingCapitalTx) {
+        LocalDatabase.updatePartnerCapitalTransaction({
+          ...editingCapitalTx,
+          type: capitalTxType,
+          capitalKind: capitalTxType === 'deposit' ? capitalKind : undefined,
+          partnerName: partnerName.trim() || settings.partnerName || 'الشريك',
+          amount: capitalAmount,
+          currency: capitalCurrency,
+          exchangeRate: capitalCurrency === 'SYP' ? opRate : undefined,
+          equivalentUSD,
+          depositDestination: capitalTxType === 'deposit' ? depositDestination : undefined,
+          supplierId: (capitalTxType === 'deposit' && depositDestination === 'direct_supplier_payment') ? selectedSupplierId : undefined,
+          supplierName: (capitalTxType === 'deposit' && depositDestination === 'direct_supplier_payment') ? sup?.name : undefined,
+          date: txDate,
+          notes: capitalNotes.trim() || undefined,
+        });
+      } else {
+        LocalDatabase.addPartnerCapitalTransaction({
+          type: capitalTxType,
+          capitalKind: capitalTxType === 'deposit' ? capitalKind : undefined,
+          partnerName: partnerName.trim() || settings.partnerName || 'الشريك',
+          amount: capitalAmount,
+          currency: capitalCurrency,
+          exchangeRate: capitalCurrency === 'SYP' ? opRate : undefined,
+          equivalentUSD,
+          depositDestination: capitalTxType === 'deposit' ? depositDestination : undefined,
+          supplierId: (capitalTxType === 'deposit' && depositDestination === 'direct_supplier_payment') ? selectedSupplierId : undefined,
+          supplierName: (capitalTxType === 'deposit' && depositDestination === 'direct_supplier_payment') ? sup?.name : undefined,
+          date: txDate,
+          notes: capitalNotes.trim() || undefined,
+        });
+      }
+
+      setIsCapitalModalOpen(false);
+      setEditingCapitalTx(null);
+      setCapitalAmount(0);
+      setCapitalNotes('');
+      if (onRefreshData) onRefreshData();
+    } finally {
+      setIsSubmitting(false);
     }
-
-    setIsCapitalModalOpen(false);
-    setEditingCapitalTx(null);
-    setCapitalAmount(0);
-    setCapitalNotes('');
-    if (onRefreshData) onRefreshData();
   };
 
   // Prompt in-app deletion modal (Requirement 3: strict sourceId and sourceType, no window.confirm)
@@ -391,18 +402,18 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
   return (
     <div className="space-y-6 pb-24 font-display">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-gradient-to-l from-[#153243] to-[#0f2430] p-6 rounded-3xl text-white shadow-xl border border-white/10">
-        <div>
-          <div className="flex items-center gap-3 mb-2">
-            <div className="w-12 h-12 rounded-2xl bg-[#FFAA47] text-slate-950 flex items-center justify-center font-bold shadow-lg">
-              <Users className="w-6 h-6 stroke-[2.5]" />
-            </div>
-            <div>
-              <h2 className="text-xl sm:text-2xl font-black">الشركاء ورأس المال والحسابات الجارية</h2>
-              <p className="text-xs text-slate-300">
-                إدارة دقيقة لحركات رأس مال الشريك (يبدأ من 0 $)، مسحوبات الشركاء بالتكلفة، وحساب عبدالله
-              </p>
-            </div>
+      <div className="glass-card p-5 sm:p-6 rounded-[28px] border border-slate-200/80 dark:border-cyan-500/20 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="w-12 h-12 rounded-2xl bg-sky-50 dark:bg-cyan-500/10 text-sky-600 dark:text-cyan-400 flex items-center justify-center shrink-0 border border-sky-200/60 dark:border-cyan-400/25 shadow-xs">
+            <Users className="w-6 h-6 stroke-[2.5]" />
+          </div>
+          <div>
+            <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white">
+              الشركاء ورأس المال والحسابات الجارية
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              إدارة دقيقة لحركات رأس مال الشريك (يبدأ من 0 $)، مسحوبات الشركاء بالتكلفة، وحساب عبدالله
+            </p>
           </div>
         </div>
 
@@ -411,7 +422,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
           <button
             type="button"
             onClick={() => handleOpenAddCapital('deposit')}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-black text-xs transition cursor-pointer shadow-md active:scale-95"
+            className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs transition cursor-pointer shadow-md active:scale-95"
           >
             <PlusCircle className="w-4 h-4" />
             <span>إضافة رأس مال</span>
@@ -420,7 +431,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
           <button
             type="button"
             onClick={() => handleOpenAddCapital('refund')}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-xs transition cursor-pointer shadow-md active:scale-95"
+            className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-amber-600 hover:bg-amber-500 text-white font-black text-xs transition cursor-pointer shadow-md active:scale-95"
           >
             <MinusCircle className="w-4 h-4" />
             <span>استرداد رأس مال</span>
@@ -436,7 +447,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
               setCashDate(new Date().toISOString().slice(0, 10));
               setIsCashWithdrawalOpen(true);
             }}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-purple-600 hover:bg-purple-700 text-white font-black text-xs transition cursor-pointer shadow-md active:scale-95"
+            className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-purple-600 hover:bg-purple-500 text-white font-black text-xs transition cursor-pointer shadow-md active:scale-95"
           >
             <Coins className="w-4 h-4" />
             <span>سحب نقدي (كاش)</span>
@@ -453,7 +464,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
               setCashDate(new Date().toISOString().slice(0, 10));
               setIsCashWithdrawalOpen(true);
             }}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs transition cursor-pointer shadow-md active:scale-95"
+            className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs transition cursor-pointer shadow-md active:scale-95"
           >
             <Clock className="w-4 h-4" />
             <span>مسحوبات افتتاحية (بدون صندوق)</span>
@@ -462,25 +473,25 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
           <button
             type="button"
             onClick={() => setIsGoodsModalOpen(true)}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs transition cursor-pointer border border-white/10"
+            className="btn-glass-secondary flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs transition cursor-pointer"
           >
-            <Package className="w-4 h-4 text-[#FFAA47]" />
+            <Package className="w-4 h-4 text-cyan-500" />
             <span>سحب بضاعة</span>
           </button>
         </div>
       </div>
 
       {/* ================= SECTION: Partner Capital & Movements (رأس مال الشريك وحركاته) ================= */}
-      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-emerald-200/80 dark:border-emerald-900/50 p-6 shadow-sm space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-emerald-100 dark:border-emerald-950/60 pb-4">
+      <div className="glass-card rounded-3xl border border-emerald-500/25 p-6 shadow-sm space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200/70 dark:border-slate-800 pb-4">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-emerald-50 dark:bg-emerald-950/80 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-bold">
+            <div className="w-11 h-11 rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 flex items-center justify-center font-bold">
               <Wallet className="w-6 h-6" />
             </div>
             <div>
               <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
                 <span>رأس مال {settings.partnerName || 'الشريك'} وحركاته الموثقة</span>
-                <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 font-bold">
+                <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 font-bold">
                   {capitalSummary.transactionsCount} حركة
                 </span>
               </h3>
@@ -568,19 +579,19 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
           </div>
 
           {capitalSummary.transactions.length === 0 ? (
-            <div className="p-6 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-dashed border-slate-200 dark:border-slate-800 text-center space-y-2">
-              <div className="w-10 h-10 rounded-full bg-slate-200 dark:bg-slate-700 flex items-center justify-center mx-auto text-slate-500">
+            <div className="glass-subcard p-6 rounded-2xl border-dashed text-center space-y-2">
+              <div className="w-10 h-10 rounded-full glass-subcard flex items-center justify-center mx-auto text-slate-500">
                 <DollarSign className="w-5 h-5" />
               </div>
               <p className="text-xs font-bold text-slate-700 dark:text-slate-300">
                 رأس مال الشريك يبدأ من 0 USD (لا توجد مبالغ مفترضة)
               </p>
               <p className="text-[11px] text-slate-400">
-                اضغط على زر <strong className="text-emerald-600">"إضافة رأس مال"</strong> لتسجيل رأس المال الأصلي أو أي مساهمة جديدة.
+                اضغط على زر <strong className="text-emerald-600 dark:text-emerald-400">"إضافة رأس مال"</strong> لتسجيل رأس المال الأصلي أو أي مساهمة جديدة.
               </p>
             </div>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden bg-white dark:bg-slate-900 shadow-2xs">
+            <div className="glass-subcard divide-y divide-slate-200/70 dark:divide-slate-800 rounded-2xl overflow-hidden shadow-2xs">
               {capitalSummary.transactions.map((tx) => {
                 const isDeposit = tx.type === 'deposit';
                 return (
@@ -668,8 +679,8 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
       {/* Main 2 Cards: Partner Account vs Abdallah Account */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* 1. Partner Account Card */}
-        <div className="bg-white dark:bg-slate-900 rounded-3xl border border-purple-200 dark:border-purple-900/50 p-6 shadow-sm space-y-4">
-          <div className="flex items-center justify-between border-b border-purple-100 dark:border-purple-900/40 pb-4">
+        <div className="glass-card rounded-3xl border border-purple-500/25 p-6 shadow-sm space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-purple-900/40 pb-4">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-2xl bg-purple-100 dark:bg-purple-950/80 text-purple-600 dark:text-purple-400 flex items-center justify-center font-bold">
                 <Users className="w-5 h-5" />
@@ -765,8 +776,8 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
         </div>
 
         {/* 2. Abdallah Account Card */}
-        <div className="bg-white dark:bg-slate-900 rounded-3xl border border-amber-200 dark:border-amber-900/50 p-6 shadow-sm space-y-4">
-          <div className="flex items-center justify-between border-b border-amber-100 dark:border-amber-900/40 pb-4">
+        <div className="glass-card rounded-3xl border border-amber-500/25 p-6 shadow-sm space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-amber-900/40 pb-4">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-2xl bg-amber-100 dark:bg-amber-950/80 text-amber-600 dark:text-amber-400 flex items-center justify-center font-bold">
                 <ShieldCheck className="w-5 h-5" />
@@ -858,14 +869,14 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
       </div>
 
       {/* Operations Ledger & History */}
-      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 space-y-4 shadow-sm">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
+      <div className="glass-card rounded-3xl border border-slate-200/80 dark:border-cyan-500/20 p-6 space-y-4 shadow-sm">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-200/70 dark:border-slate-800 pb-4">
           <div>
             <h3 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
-              <FileSpreadsheet className="w-5 h-5 text-purple-600" />
+              <FileSpreadsheet className="w-5 h-5 text-cyan-500" />
               <span>سجل حركات الشركاء والمسحوبات</span>
             </h3>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-slate-500 dark:text-slate-400">
               جميع الحركات المسجلة على حساب الشريك أو عبدالله مرتبة زمنياً
             </p>
           </div>
@@ -873,14 +884,14 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
           {/* Filter Pills */}
           <div className="flex flex-wrap items-center gap-2">
             {/* Person Filter */}
-            <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs font-bold">
+            <div className="flex items-center glass-subcard p-1 rounded-xl text-xs font-bold">
               <button
                 type="button"
                 onClick={() => setPersonFilter('all')}
                 className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
                   personFilter === 'all'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-500'
+                    ? 'btn-neon-primary shadow-xs'
+                    : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 الكل
@@ -891,7 +902,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                 className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
                   personFilter === 'partner'
                     ? 'bg-purple-600 text-white shadow-xs'
-                    : 'text-slate-500'
+                    : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 {settings.partnerName || 'الشريك'}
@@ -902,7 +913,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                 className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
                   personFilter === 'abdallah'
                     ? 'bg-amber-600 text-white shadow-xs'
-                    : 'text-slate-500'
+                    : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 عبدالله
@@ -910,14 +921,14 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
             </div>
 
             {/* Type Filter */}
-            <div className="flex flex-wrap items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs font-bold">
+            <div className="flex flex-wrap items-center glass-subcard p-1 rounded-xl text-xs font-bold">
               <button
                 type="button"
                 onClick={() => setTypeFilter('all')}
                 className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
                   typeFilter === 'all'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-500'
+                    ? 'btn-neon-primary shadow-xs'
+                    : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 جميع الأنواع
@@ -927,8 +938,8 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                 onClick={() => setTypeFilter('cash')}
                 className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
                   typeFilter === 'cash'
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : 'text-slate-500'
+                    ? 'bg-cyan-600 text-white shadow-xs'
+                    : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 نقد كاش
@@ -939,7 +950,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                 className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
                   typeFilter === 'opening'
                     ? 'bg-indigo-600 text-white shadow-xs'
-                    : 'text-slate-500'
+                    : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 افتتاحي (بدون صندوق)
@@ -950,7 +961,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                 className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
                   typeFilter === 'goods'
                     ? 'bg-amber-600 text-white shadow-xs'
-                    : 'text-slate-500'
+                    : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 بضاعة بالتكلفة
@@ -979,7 +990,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
               return (
                 <div
                   key={item.id}
-                  className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-slate-50/50 dark:bg-slate-900/50 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="glass-subcard p-3.5 rounded-2xl hover:border-cyan-500/40 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
                   <div className="flex items-start gap-3">
                     <div
@@ -1101,8 +1112,8 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                 onClick={() => setIsOpeningNonCashWithdrawal(false)}
                 className={`p-2.5 rounded-xl border text-right text-xs font-bold transition cursor-pointer ${
                   !isOpeningNonCashWithdrawal
-                    ? 'border-purple-600 bg-purple-50 dark:bg-purple-950/60 text-purple-800 dark:text-purple-200 shadow-xs'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                    ? 'bg-cyan-500/15 border-cyan-500 text-sky-900 dark:text-cyan-200 shadow-xs'
+                    : 'glass-subcard text-slate-600 dark:text-slate-400'
                 }`}
               >
                 <span className="block font-black">سحب نقدي حالي من الصندوق</span>
@@ -1113,8 +1124,8 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                 onClick={() => setIsOpeningNonCashWithdrawal(true)}
                 className={`p-2.5 rounded-xl border text-right text-xs font-bold transition cursor-pointer ${
                   isOpeningNonCashWithdrawal
-                    ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-200 shadow-xs'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                    ? 'bg-cyan-500/15 border-cyan-500 text-sky-900 dark:text-cyan-200 shadow-xs'
+                    : 'glass-subcard text-slate-600 dark:text-slate-400'
                 }`}
               >
                 <span className="block font-black">مسحوبات افتتاحية سابقة</span>
@@ -1133,8 +1144,8 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                 onClick={() => setWithdrawer('partner')}
                 className={`p-3 rounded-2xl border font-bold text-xs transition cursor-pointer flex items-center justify-center gap-2 ${
                   withdrawer === 'partner'
-                    ? 'border-purple-600 bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 shadow-xs'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-600 hover:bg-slate-50'
+                    ? 'bg-cyan-500/15 border-cyan-500 text-sky-900 dark:text-cyan-200 shadow-xs'
+                    : 'glass-subcard text-slate-600 dark:text-slate-300'
                 }`}
               >
                 <Users className="w-4 h-4" />
@@ -1146,8 +1157,8 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                 onClick={() => setWithdrawer('abdallah')}
                 className={`p-3 rounded-2xl border font-bold text-xs transition cursor-pointer flex items-center justify-center gap-2 ${
                   withdrawer === 'abdallah'
-                    ? 'border-amber-600 bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 shadow-xs'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-600 hover:bg-slate-50'
+                    ? 'bg-cyan-500/15 border-cyan-500 text-sky-900 dark:text-cyan-200 shadow-xs'
+                    : 'glass-subcard text-slate-600 dark:text-slate-300'
                 }`}
               >
                 <ShieldCheck className="w-4 h-4" />
@@ -1161,13 +1172,13 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
               <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
                 المبلغ المسحوب:
               </label>
-              <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg text-xs font-bold">
+              <div className="flex items-center glass-subcard p-0.5 rounded-lg text-xs font-bold">
                 <button
                   type="button"
                   onClick={() => setCashCurrency('SYP')}
                   className={`px-3 py-1 rounded-md transition cursor-pointer ${
                     cashCurrency === 'SYP'
-                      ? 'bg-blue-600 text-white shadow-xs'
+                      ? 'btn-neon-primary shadow-xs'
                       : 'text-slate-600 dark:text-slate-400'
                   }`}
                 >
@@ -1204,7 +1215,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
               type="date"
               value={cashDate}
               onChange={(e) => setCashDate(e.target.value)}
-              className="w-full h-11 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-sm font-semibold"
+              className="glass-input w-full h-11 px-3 rounded-xl text-sm font-semibold font-mono"
             />
           </div>
 
@@ -1221,7 +1232,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                   ? 'مثال: مسحوبات خلال 9 أشهر قبل بدء التطبيق...'
                   : 'مثال: سحب مصاريف شخصية، دفعة على الحساب...'
               }
-              className="w-full h-11 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-sm"
+              className="glass-input w-full h-11 px-3 rounded-xl text-sm"
             />
           </div>
 
@@ -1269,8 +1280,8 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                 onClick={() => setCapitalTxType('deposit')}
                 className={`py-2.5 px-3 rounded-xl border text-xs font-black transition cursor-pointer flex items-center justify-center gap-1.5 ${
                   capitalTxType === 'deposit'
-                    ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 shadow-xs'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-600 hover:bg-slate-50'
+                    ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 shadow-xs'
+                    : 'glass-subcard text-slate-600 dark:text-slate-300'
                 }`}
               >
                 <PlusCircle className="w-4 h-4" />
@@ -1282,8 +1293,8 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                 onClick={() => setCapitalTxType('refund')}
                 className={`py-2.5 px-3 rounded-xl border text-xs font-black transition cursor-pointer flex items-center justify-center gap-1.5 ${
                   capitalTxType === 'refund'
-                    ? 'border-amber-600 bg-amber-50 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 shadow-xs'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-600 hover:bg-slate-50'
+                    ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300 shadow-xs'
+                    : 'glass-subcard text-slate-600 dark:text-slate-300'
                 }`}
               >
                 <MinusCircle className="w-4 h-4" />
@@ -1301,8 +1312,8 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                     onClick={() => setCapitalKind('original')}
                     className={`py-2 px-3 rounded-xl border text-xs font-bold transition cursor-pointer ${
                       capitalKind === 'original'
-                        ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
-                        : 'border-slate-200 dark:border-slate-700 text-slate-600'
+                        ? 'border-cyan-500 bg-cyan-500/15 text-sky-800 dark:text-cyan-200'
+                        : 'glass-subcard text-slate-600 dark:text-slate-300'
                     }`}
                   >
                     رأس مال أصلي
@@ -1312,8 +1323,8 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                     onClick={() => setCapitalKind('additional')}
                     className={`py-2 px-3 rounded-xl border text-xs font-bold transition cursor-pointer ${
                       capitalKind === 'additional'
-                        ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
-                        : 'border-slate-200 dark:border-slate-700 text-slate-600'
+                        ? 'border-cyan-500 bg-cyan-500/15 text-sky-800 dark:text-cyan-200'
+                        : 'glass-subcard text-slate-600 dark:text-slate-300'
                     }`}
                   >
                     مساهمة رأسمالية إضافية
@@ -1334,14 +1345,14 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
               <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
                 المبلغ {capitalTxType === 'deposit' ? 'المضاف' : 'المسترد'}:
               </label>
-              <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg text-xs font-bold">
+              <div className="flex items-center glass-subcard p-0.5 rounded-lg text-xs font-bold">
                 <button
                   type="button"
                   onClick={() => setCapitalCurrency('USD')}
                   className={`px-3 py-1 rounded-md transition cursor-pointer ${
                     capitalCurrency === 'USD'
-                      ? 'bg-blue-600 text-white shadow-xs font-black'
-                      : 'text-slate-500'
+                      ? 'btn-neon-primary shadow-xs font-black'
+                      : 'text-slate-500 dark:text-slate-400'
                   }`}
                 >
                   $ دولار
@@ -1351,8 +1362,8 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                   onClick={() => setCapitalCurrency('SYP')}
                   className={`px-3 py-1 rounded-md transition cursor-pointer ${
                     capitalCurrency === 'SYP'
-                      ? 'bg-blue-600 text-white shadow-xs font-black'
-                      : 'text-slate-500'
+                      ? 'btn-neon-primary shadow-xs font-black'
+                      : 'text-slate-500 dark:text-slate-400'
                   }`}
                 >
                   ل.س سوري
@@ -1371,7 +1382,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
 
           {/* If SYP: Exchange rate and live USD calculation */}
           {capitalCurrency === 'SYP' && (
-            <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-2xl space-y-2">
+            <div className="glass-subcard p-3.5 rounded-2xl space-y-2">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
                   سعر الصرف وقت العملية (ل.س لكل 1 $):
@@ -1379,7 +1390,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setCapitalExchangeRate(settings.exchangeRate || 15000)}
-                  className="text-[10px] text-blue-600 dark:text-blue-400 font-bold hover:underline"
+                  className="text-[10px] text-sky-600 dark:text-cyan-400 font-bold hover:underline"
                 >
                   استخدام السعر الحالي ({settings.exchangeRate || 15000})
                 </button>
@@ -1391,7 +1402,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                 step={100}
                 className="text-sm font-bold"
               />
-              <div className="flex items-center justify-between pt-1 border-t border-slate-200 dark:border-slate-700 text-xs font-black">
+              <div className="flex items-center justify-between pt-1 border-t border-slate-200/70 dark:border-slate-700 text-xs font-black">
                 <span className="text-slate-500 dark:text-slate-400">
                   القيمة المحاسبية بالدولار (ثابتة تاريخياً):
                 </span>
@@ -1404,7 +1415,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
 
           {/* Deposit Destination (PART 12) */}
           {capitalTxType === 'deposit' && (
-            <div className="p-3 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl space-y-2">
+            <div className="glass-subcard p-3 rounded-xl space-y-2">
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
                 وجهة إيداع رأس المال (التصنيف المحاسبي):
               </label>
@@ -1414,48 +1425,48 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                   onClick={() => setDepositDestination('cashbox')}
                   className={`p-2 rounded-lg border text-right transition cursor-pointer ${
                     depositDestination === 'cashbox'
-                      ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 shadow-xs'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 bg-white dark:bg-slate-900'
+                      ? 'border-cyan-500 bg-cyan-500/15 text-sky-900 dark:text-cyan-200 shadow-xs'
+                      : 'glass-subcard text-slate-600 dark:text-slate-400'
                   }`}
                 >
                   <span className="block font-black">1. في صندوق العمل</span>
-                  <span className="text-[10px] text-slate-500 font-normal">يزيد النقدية الجاهزة</span>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 font-normal">يزيد النقدية الجاهزة</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setDepositDestination('direct_supplier_payment')}
                   className={`p-2 rounded-lg border text-right transition cursor-pointer ${
                     depositDestination === 'direct_supplier_payment'
-                      ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 shadow-xs'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 bg-white dark:bg-slate-900'
+                      ? 'border-cyan-500 bg-cyan-500/15 text-sky-900 dark:text-cyan-200 shadow-xs'
+                      : 'glass-subcard text-slate-600 dark:text-slate-400'
                   }`}
                 >
                   <span className="block font-black">2. سداد مباشر لمورد</span>
-                  <span className="text-[10px] text-slate-500 font-normal">يخفض دين المورد مباشرة</span>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 font-normal">يخفض دين المورد مباشرة</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setDepositDestination('direct_expense')}
                   className={`p-2 rounded-lg border text-right transition cursor-pointer ${
                     depositDestination === 'direct_expense'
-                      ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 shadow-xs'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 bg-white dark:bg-slate-900'
+                      ? 'border-cyan-500 bg-cyan-500/15 text-sky-900 dark:text-cyan-200 shadow-xs'
+                      : 'glass-subcard text-slate-600 dark:text-slate-400'
                   }`}
                 >
                   <span className="block font-black">3. تمويل مباشر لمصروف</span>
-                  <span className="text-[10px] text-slate-500 font-normal">لا يمس الصندوق</span>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 font-normal">لا يمس الصندوق</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setDepositDestination('initial_stock')}
                   className={`p-2 rounded-lg border text-right transition cursor-pointer ${
                     depositDestination === 'initial_stock'
-                      ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 shadow-xs'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 bg-white dark:bg-slate-900'
+                      ? 'border-cyan-500 bg-cyan-500/15 text-sky-900 dark:text-cyan-200 shadow-xs'
+                      : 'glass-subcard text-slate-600 dark:text-slate-400'
                   }`}
                 >
                   <span className="block font-black">4. بضاعة أول المدة</span>
-                  <span className="text-[10px] text-slate-500 font-normal">بضاعة عينية بالمستودع</span>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 font-normal">بضاعة عينية بالمستودع</span>
                 </button>
               </div>
 
@@ -1467,7 +1478,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                   <select
                     value={selectedSupplierId}
                     onChange={(e) => setSelectedSupplierId(e.target.value)}
-                    className="w-full h-10 px-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-semibold"
+                    className="glass-input w-full h-10 px-3 rounded-xl text-xs font-semibold"
                   >
                     <option value="">-- اختر المورد المسدد له --</option>
                     {LocalDatabase.getSuppliers().map((sup) => (
@@ -1490,7 +1501,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
               type="date"
               value={capitalDate}
               onChange={(e) => setCapitalDate(e.target.value)}
-              className="w-full h-11 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-sm font-semibold"
+              className="glass-input w-full h-11 px-3 rounded-xl text-sm font-semibold font-mono"
             />
           </div>
 
@@ -1504,7 +1515,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
               value={capitalNotes}
               onChange={(e) => setCapitalNotes(e.target.value)}
               placeholder="مثال: دفعة رأس مال تأسيسية، سداد نقدي جزئي..."
-              className="w-full h-11 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-sm"
+              className="glass-input w-full h-11 px-3 rounded-xl text-sm"
             />
           </div>
 
@@ -1513,8 +1524,8 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
             disabled={capitalAmount <= 0}
             className={`w-full py-3.5 text-white font-black rounded-2xl shadow-md transition cursor-pointer text-sm disabled:opacity-50 active:scale-95 ${
               capitalTxType === 'deposit'
-                ? 'bg-emerald-600 hover:bg-emerald-700'
-                : 'bg-amber-600 hover:bg-amber-700'
+                ? 'bg-emerald-600 hover:bg-emerald-500'
+                : 'bg-amber-600 hover:bg-amber-500'
             }`}
           >
             {editingCapitalTx
@@ -1543,7 +1554,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                 <p className="font-bold text-slate-900 dark:text-white text-sm">
                   هل أنت متأكد من حذف هذه الحركة نهائياً؟
                 </p>
-                <div className="p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-red-200/60 dark:border-red-900/40 font-mono text-slate-800 dark:text-slate-200">
+                <div className="glass-subcard p-2.5 rounded-xl font-mono text-slate-800 dark:text-slate-200">
                   {deleteTarget.title}
                 </div>
                 <div className="text-red-700 dark:text-red-400 font-semibold space-y-1 pt-1">
@@ -1564,11 +1575,11 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => setDeleteTarget(null)}
-                className="px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                className="btn-glass-secondary px-4 py-2.5 rounded-xl text-xs cursor-pointer"
               >
                 إلغاء التراجع
               </button>

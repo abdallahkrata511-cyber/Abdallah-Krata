@@ -74,6 +74,7 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
   // Delete Confirmation State
   const [deleteTargetDebt, setDeleteTargetDebt] = useState<OtherDebt | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const reload = () => {
     setDebts(LocalDatabase.getOtherDebts());
@@ -124,6 +125,7 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     if (!personName.trim()) {
       setFormError('يرجى إدخال اسم الشخص أو الجهة');
       return;
@@ -133,6 +135,7 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
       return;
     }
     setFormError(null);
+    setIsSubmitting(true);
 
     const primaryCurrency: Currency = amountUSD > 0 ? 'USD' : 'SYP';
     const compatAmount = primaryCurrency === 'USD' ? amountUSD : amountSYP;
@@ -197,6 +200,8 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
       reload();
     } catch (err: any) {
       setFormError(err?.message || 'حدث خطأ أثناء حفظ السجل');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -232,8 +237,9 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
 
   const handleSaveRepayment = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!repayTargetDebt) return;
+    if (isSubmitting || !repayTargetDebt) return;
     setRepayError(null);
+    setIsSubmitting(true);
 
     try {
       if (useCrossCurrency) {
@@ -269,6 +275,8 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
       reload();
     } catch (err: any) {
       setRepayError(err?.message || 'حدث خطأ أثناء تسجيل السداد');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -315,27 +323,25 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
   return (
     <div className="space-y-6 font-display pb-20">
       {/* Top Banner */}
-      <div className="bg-gradient-to-l from-[#153243] via-[#1b3f54] to-[#284b63] text-white p-5 sm:p-6 rounded-2xl shadow-md border border-[#284b63]/60 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-[#FFAA47]/20 text-[#FFAA47] border border-[#FFAA47]/30">
-              <Users className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-xl sm:text-2xl font-black">
-                الديون الشخصية والالتزامات الأخرى
-              </h2>
-              <p className="text-xs text-slate-300 mt-0.5">
-                قسم مستقل عن ديون الموردين والزبائن ورأس مال الشركاء والأرباح (يدعم الدولار والليرة معاً بشكل منفصل)
-              </p>
-            </div>
+      <div className="glass-card p-5 sm:p-6 rounded-[28px] border border-slate-200/80 dark:border-cyan-500/20 shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 rounded-2xl bg-sky-50 dark:bg-cyan-500/10 text-sky-600 dark:text-cyan-400 flex items-center justify-center shrink-0 border border-sky-200/60 dark:border-cyan-400/25 shadow-xs">
+            <Users className="w-5 h-5 stroke-[2.5]" />
+          </div>
+          <div>
+            <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white">
+              الديون الشخصية والالتزامات الأخرى
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              قسم مستقل عن ديون الموردين والزبائن ورأس مال الشركاء والأرباح (يدعم الدولار والليرة معاً بشكل منفصل)
+            </p>
           </div>
         </div>
 
         <button
           type="button"
           onClick={handleOpenAdd}
-          className="px-4 py-2.5 bg-[#FFAA47] hover:bg-[#ff9f2c] text-slate-950 font-black rounded-xl text-xs sm:text-sm flex items-center gap-2 shadow-md transition active:scale-95 cursor-pointer shrink-0"
+          className="btn-neon-primary px-4 py-2.5 rounded-xl text-xs sm:text-sm flex items-center gap-2 cursor-pointer shrink-0"
         >
           <Plus className="w-4 h-4 stroke-[3]" />
           <span>
@@ -347,8 +353,8 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
       </div>
 
       {/* Accounting Integration Notice */}
-      <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
-        <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+      <div className="glass-subcard p-3.5 rounded-xl flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200 border-amber-500/25">
+        <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
         <span>
           <strong>الربط المحاسبي بالمشروع:</strong> الديون والالتزامات المسجلة هنا تخص <strong>مركز العطايا</strong>؛ فتدخل في الميزانية العامة وصافي قيمة المشروع، ولا تغيّر رصيد الصندوق عند التسجيل كرصيد افتتاحي أو التزام بدون صندوق، ولا تُحسب كمصاريف أو أرباح أو رأس مال أو ديون موردين/عملاء.
         </span>
@@ -356,7 +362,7 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
 
       {/* Overall Independent Balances Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="p-3.5 rounded-2xl bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/50">
+        <div className="glass-card p-3.5 rounded-2xl border border-rose-500/25">
           <span className="text-[11px] font-bold text-rose-700 dark:text-rose-300 block">
             إجمالي الالتزامات (نحن مدينون) USD
           </span>
@@ -364,7 +370,7 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
             ${allPayableUSD.toLocaleString('en-US')}
           </div>
         </div>
-        <div className="p-3.5 rounded-2xl bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/50">
+        <div className="glass-card p-3.5 rounded-2xl border border-rose-500/25">
           <span className="text-[11px] font-bold text-rose-700 dark:text-rose-300 block">
             إجمالي الالتزامات (نحن مدينون) ل.س
           </span>
@@ -372,7 +378,7 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
             {allPayableSYP.toLocaleString('en-US')} <span className="text-[10px]">ل.س</span>
           </div>
         </div>
-        <div className="p-3.5 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/50">
+        <div className="glass-card p-3.5 rounded-2xl border border-emerald-500/25">
           <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 block">
             إجمالي الذمم (مدينون لنا) USD
           </span>
@@ -380,7 +386,7 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
             ${allReceivableUSD.toLocaleString('en-US')}
           </div>
         </div>
-        <div className="p-3.5 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/50">
+        <div className="glass-card p-3.5 rounded-2xl border border-emerald-500/25">
           <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 block">
             إجمالي الذمم (مدينون لنا) ل.س
           </span>
@@ -391,7 +397,7 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
       </div>
 
       {/* Tabs Switcher */}
-      <div className="flex p-1.5 bg-slate-200 dark:bg-slate-800 rounded-2xl gap-1">
+      <div className="flex p-1.5 glass-subcard rounded-2xl gap-1">
         <button
           type="button"
           onClick={() => setActiveTab('payable')}
@@ -421,7 +427,7 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
 
       {/* Summary Cards for Active Tab */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs flex items-center justify-between">
+        <div className="glass-card p-4 rounded-2xl border border-slate-200/80 dark:border-cyan-500/20 shadow-xs flex items-center justify-between">
           <div>
             <span className="text-xs font-bold text-slate-500 dark:text-slate-400 block mb-1">
               {activeTab === 'payable'
@@ -433,12 +439,12 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
               <span className="text-xs font-normal text-slate-500">ل.س</span>
             </div>
           </div>
-          <div className="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 border border-amber-200 dark:border-amber-800">
+          <div className="p-3 rounded-2xl bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/25">
             <Coins className="w-6 h-6" />
           </div>
         </div>
 
-        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs flex items-center justify-between">
+        <div className="glass-card p-4 rounded-2xl border border-slate-200/80 dark:border-cyan-500/20 shadow-xs flex items-center justify-between">
           <div>
             <span className="text-xs font-bold text-slate-500 dark:text-slate-400 block mb-1">
               {activeTab === 'payable'
@@ -450,17 +456,17 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
               <span className="text-xs font-normal text-slate-500">USD</span>
             </div>
           </div>
-          <div className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 border border-emerald-200 dark:border-emerald-800">
+          <div className="p-3 rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25">
             <DollarSign className="w-6 h-6" />
           </div>
         </div>
       </div>
 
       {/* List */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
-        <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+      <div className="glass-card rounded-2xl border border-slate-200/80 dark:border-cyan-500/20 shadow-xs overflow-hidden">
+        <div className="p-4 border-b border-slate-200/70 dark:border-slate-800 flex items-center justify-between">
           <h3 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
-            <HandCoins className="w-4 h-4 text-[#FFAA47]" />
+            <HandCoins className="w-4 h-4 text-cyan-500" />
             <span>
               {activeTab === 'payable'
                 ? 'سجل الالتزامات (أشخاص نحن مدينون لهم)'
@@ -476,7 +482,7 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
             <p className="text-sm font-bold">لا توجد سجلات في هذا القسم حالياً</p>
           </div>
         ) : (
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+          <div className="divide-y divide-slate-200/70 dark:divide-slate-800">
             {filteredDebts.map((d) => {
               const resolved = resolveOtherDebtAmounts(d);
               const isSettled = resolved.remainingSYP <= 0 && resolved.remainingUSD <= 0;
@@ -517,8 +523,8 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
                         </span>
                       ) : d.entryMode === 'business_cash' ||
                         (d.type === 'receivable' ? d.source === 'business_cash' : d.destination === 'business_cash') ? (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center gap-1">
-                          <Building2 className="w-3 h-3 text-[#FFAA47]" />
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold glass-subcard text-slate-600 dark:text-slate-300 flex items-center gap-1">
+                          <Building2 className="w-3 h-3 text-cyan-500" />
                           <span>
                             {d.type === 'payable' ? 'دخل لصندوق المركز' : 'صرف من صندوق المركز'}
                           </span>
@@ -690,7 +696,7 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
                 className={`py-2.5 px-3 rounded-xl text-xs font-black border transition cursor-pointer flex items-center justify-center gap-1.5 ${
                   debtType === 'payable'
                     ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
-                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                    : 'glass-subcard text-slate-700 dark:text-slate-300'
                 }`}
               >
                 <ArrowUpRight className="w-4 h-4" />
@@ -703,7 +709,7 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
                 className={`py-2.5 px-3 rounded-xl text-xs font-black border transition cursor-pointer flex items-center justify-center gap-1.5 ${
                   debtType === 'receivable'
                     ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
-                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                    : 'glass-subcard text-slate-700 dark:text-slate-300'
                 }`}
               >
                 <ArrowDownLeft className="w-4 h-4" />
@@ -722,12 +728,12 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
               value={personName}
               onChange={(e) => setPersonName(e.target.value)}
               placeholder="مثال: صديقي فادي، أبو سمير، جهة أخرى..."
-              className="w-full h-11 px-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-sm font-semibold text-slate-900 dark:text-white"
+              className="glass-input w-full h-11 px-3 rounded-xl text-sm font-semibold"
             />
           </div>
 
           {/* Dual Currency Inputs (USD & SYP simultaneously or single) */}
-          <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl space-y-3">
+          <div className="glass-subcard p-3.5 rounded-xl space-y-3">
             <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
               المبلغ (يمكنك إدخال الدولار فقط أو الليرة فقط أو كليهما معاً بدون تحويل):
             </div>
@@ -774,17 +780,17 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
                 onClick={() => setEntryMode('opening_balance')}
                 className={`p-3 rounded-xl border text-right transition cursor-pointer ${
                   entryMode === 'opening_balance'
-                    ? 'bg-[#153243] text-white border-[#153243] shadow-sm'
-                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                    ? 'bg-cyan-500/15 border-cyan-500 text-sky-900 dark:text-cyan-100 shadow-sm'
+                    : 'glass-subcard text-slate-700 dark:text-slate-300'
                 }`}
               >
                 <div className="font-bold text-xs flex items-center gap-1.5">
-                  <Calendar className="w-3.5 h-3.5 text-[#FFAA47]" />
+                  <Calendar className="w-3.5 h-3.5 text-cyan-500" />
                   <span>رصيد افتتاحي بدون حركة صندوق</span>
                 </div>
                 <p
                   className={`text-[10px] mt-1 ${
-                    entryMode === 'opening_balance' ? 'text-slate-200' : 'text-slate-500'
+                    entryMode === 'opening_balance' ? 'text-sky-700 dark:text-cyan-200/80' : 'text-slate-500 dark:text-slate-400'
                   }`}
                 >
                   يدخل في الميزانية العامة وتقرير الأرصدة الافتتاحية وصافي القيمة دون تعديل رصيد الصندوق
@@ -796,12 +802,12 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
                 onClick={() => setEntryMode('business_cash')}
                 className={`p-3 rounded-xl border text-right transition cursor-pointer ${
                   entryMode === 'business_cash'
-                    ? 'bg-[#153243] text-white border-[#153243] shadow-sm'
-                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                    ? 'bg-cyan-500/15 border-cyan-500 text-sky-900 dark:text-cyan-100 shadow-sm'
+                    : 'glass-subcard text-slate-700 dark:text-slate-300'
                 }`}
               >
                 <div className="font-bold text-xs flex items-center gap-1.5">
-                  <Building2 className="w-3.5 h-3.5 text-[#FFAA47]" />
+                  <Building2 className="w-3.5 h-3.5 text-cyan-500" />
                   <span>
                     {debtType === 'receivable'
                       ? 'حركة نقدية عبر صندوق المركز (إقراض من الصندوق)'
@@ -810,7 +816,7 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
                 </div>
                 <p
                   className={`text-[10px] mt-1 ${
-                    entryMode === 'business_cash' ? 'text-slate-200' : 'text-slate-500'
+                    entryMode === 'business_cash' ? 'text-sky-700 dark:text-cyan-200/80' : 'text-slate-500 dark:text-slate-400'
                   }`}
                 >
                   {debtType === 'receivable'
@@ -824,17 +830,17 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
                 onClick={() => setEntryMode('non_cash_project')}
                 className={`p-3 rounded-xl border text-right transition cursor-pointer ${
                   entryMode === 'non_cash_project'
-                    ? 'bg-[#153243] text-white border-[#153243] shadow-sm'
-                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                    ? 'bg-cyan-500/15 border-cyan-500 text-sky-900 dark:text-cyan-100 shadow-sm'
+                    : 'glass-subcard text-slate-700 dark:text-slate-300'
                 }`}
               >
                 <div className="font-bold text-xs flex items-center gap-1.5">
-                  <User className="w-3.5 h-3.5 text-amber-400" />
+                  <User className="w-3.5 h-3.5 text-cyan-500" />
                   <span>التزام / ذمة بدون حركة صندوق (حساب آخر)</span>
                 </div>
                 <p
                   className={`text-[10px] mt-1 ${
-                    entryMode === 'non_cash_project' ? 'text-slate-200' : 'text-slate-500'
+                    entryMode === 'non_cash_project' ? 'text-sky-700 dark:text-cyan-200/80' : 'text-slate-500 dark:text-slate-400'
                   }`}
                 >
                   يمكن تصنيفه كدين يخص المشروع أو دين شخصي خاص مستبعد من التقييم
@@ -843,7 +849,7 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
             </div>
 
             {entryMode === 'non_cash_project' && (
-              <div className="mt-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2">
+              <div className="mt-2 p-2.5 rounded-xl glass-subcard space-y-2">
                 <div className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
                   علاقة الدين بميزانية المشروع:
                 </div>
@@ -854,7 +860,7 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
                     className={`py-2 px-2 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
                       isBusiness
                         ? 'bg-emerald-600 text-white border-emerald-600'
-                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                        : 'glass-subcard text-slate-700 dark:text-slate-300'
                     }`}
                   >
                     يخص المشروع ويدخل في الميزانية
@@ -864,8 +870,8 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
                     onClick={() => setIsBusiness(false)}
                     className={`py-2 px-2 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
                       !isBusiness
-                        ? 'bg-slate-800 text-white border-slate-800'
-                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                        ? 'bg-cyan-500/20 border-cyan-500 text-sky-900 dark:text-cyan-200'
+                        : 'glass-subcard text-slate-700 dark:text-slate-300'
                     }`}
                   >
                     دين خاص خارج المشروع (مستبعد)
@@ -876,7 +882,7 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
           </div>
 
           {debtType === 'payable' && (entryMode !== 'non_cash_project' || isBusiness) && (
-            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
+            <div className="p-3 rounded-xl glass-subcard space-y-2">
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
                 طبيعة مقابل الالتزام في التقييم المالي:
               </label>
@@ -886,8 +892,8 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
                   onClick={() => setAssetNature('none')}
                   className={`py-2 px-3 rounded-lg text-right text-[11px] font-bold border transition cursor-pointer ${
                     assetNature === 'none'
-                      ? 'bg-[#153243] text-white border-[#153243]'
-                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                      ? 'bg-cyan-500/15 border-cyan-500 text-sky-900 dark:text-cyan-200'
+                      : 'glass-subcard text-slate-700 dark:text-slate-300'
                   }`}
                 >
                   التزام مالي / دين عادي للمشروع
@@ -897,8 +903,8 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
                   onClick={() => setAssetNature('owned_asset')}
                   className={`py-2 px-3 rounded-lg text-right text-[11px] font-bold border transition cursor-pointer ${
                     assetNature === 'owned_asset'
-                      ? 'bg-cyan-700 text-white border-cyan-700'
-                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                      ? 'bg-cyan-600 text-white border-cyan-500'
+                      : 'glass-subcard text-slate-700 dark:text-slate-300'
                   }`}
                 >
                   مقابل أصل أو تجهيز مملوك للمشروع (مثل دواليب أو معدات)
@@ -908,8 +914,8 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
                   onClick={() => setAssetNature('expense_or_rental')}
                   className={`py-2 px-3 rounded-lg text-right text-[11px] font-bold border transition cursor-pointer ${
                     assetNature === 'expense_or_rental'
-                      ? 'bg-orange-700 text-white border-orange-700'
-                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                      ? 'bg-orange-600 text-white border-orange-500'
+                      : 'glass-subcard text-slate-700 dark:text-slate-300'
                   }`}
                 >
                   تكلفة مركبة مستأجرة / مصروف تشغيلي بالدين (ليس أصلاً مملوكاً)
@@ -940,7 +946,7 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
               type="date"
               value={date}
               onChange={(e) => setDate(e.target.value)}
-              className="w-full h-11 px-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-white"
+              className="glass-input w-full h-11 px-3 rounded-xl text-sm font-mono"
             />
           </div>
 
@@ -953,16 +959,17 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="تفاصيل إضافية..."
-              className="w-full h-11 px-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-white"
+              className="glass-input w-full h-11 px-3 rounded-xl text-sm"
             />
           </div>
 
           <div className="pt-2">
             <button
               type="submit"
-              className="w-full py-3 bg-[#FFAA47] hover:bg-[#ff9f2c] text-slate-950 font-black rounded-xl shadow-md transition active:scale-95 text-base cursor-pointer"
+              disabled={isSubmitting}
+              className="w-full py-3 bg-gradient-to-l from-sky-500 to-cyan-400 hover:from-sky-400 hover:to-cyan-300 text-slate-950 font-black rounded-xl shadow-md transition active:scale-95 text-base disabled:opacity-50 cursor-pointer"
             >
-              {editingDebt ? 'حفظ التعديلات' : 'تسجيل الحركة'}
+              {isSubmitting ? 'جاري الحفظ...' : editingDebt ? 'حفظ التعديلات' : 'تسجيل الحركة'}
             </button>
           </div>
         </form>
@@ -1147,11 +1154,11 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
                   className={`p-3 rounded-xl border text-right transition cursor-pointer ${
                     repayDestination === 'business_cash'
                       ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
-                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                      : 'glass-subcard text-slate-700 dark:text-slate-300'
                   }`}
                 >
                   <div className="font-bold text-xs flex items-center gap-1.5">
-                    <Building2 className="w-3.5 h-3.5 text-[#FFAA47]" />
+                    <Building2 className="w-3.5 h-3.5 text-cyan-400" />
                     <span>إلى صندوق العمل</span>
                   </div>
                   <p className="text-[10px] opacity-80 mt-1">
@@ -1165,7 +1172,7 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
                   className={`p-3 rounded-xl border text-right transition cursor-pointer ${
                     repayDestination === 'other_project_account' || repayDestination === 'personal_cash'
                       ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
-                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                      : 'glass-subcard text-slate-700 dark:text-slate-300'
                   }`}
                 >
                   <div className="font-bold text-xs flex items-center gap-1.5">
@@ -1190,7 +1197,7 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
                   className={`p-3 rounded-xl border text-right transition cursor-pointer ${
                     repaySource === 'business_cash'
                       ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
-                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                      : 'glass-subcard text-slate-700 dark:text-slate-300'
                   }`}
                 >
                   <div className="font-bold text-xs flex items-center gap-1.5">
@@ -1208,7 +1215,7 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
                   className={`p-3 rounded-xl border text-right transition cursor-pointer ${
                     repaySource === 'other_project_account' || repaySource === 'personal_cash'
                       ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
-                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                      : 'glass-subcard text-slate-700 dark:text-slate-300'
                   }`}
                 >
                   <div className="font-bold text-xs flex items-center gap-1.5">
@@ -1231,7 +1238,7 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
               type="date"
               value={repayDate}
               onChange={(e) => setRepayDate(e.target.value)}
-              className="w-full h-11 px-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-white"
+              className="glass-input w-full h-11 px-3 rounded-xl text-sm font-mono"
             />
           </div>
 
@@ -1244,16 +1251,17 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
               value={repayNotes}
               onChange={(e) => setRepayNotes(e.target.value)}
               placeholder="دفعة نقدية، تحويل..."
-              className="w-full h-11 px-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-sm text-slate-900 dark:text-white"
+              className="glass-input w-full h-11 px-3 rounded-xl text-sm"
             />
           </div>
 
           <div className="pt-2">
             <button
               type="submit"
-              className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl shadow-md transition active:scale-95 text-base cursor-pointer"
+              disabled={isSubmitting}
+              className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl shadow-md transition active:scale-95 text-base disabled:opacity-50 cursor-pointer"
             >
-              تأكيد سداد الدفعة
+              {isSubmitting ? 'جاري التثبيت...' : 'تأكيد سداد الدفعة'}
             </button>
           </div>
         </form>

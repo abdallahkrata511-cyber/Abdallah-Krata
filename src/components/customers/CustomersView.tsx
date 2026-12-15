@@ -22,6 +22,7 @@ import {
   DollarSign,
   Scale,
   AlertCircle,
+  Copy,
 } from 'lucide-react';
 import {
   Customer,
@@ -31,7 +32,11 @@ import {
   AppSettings,
   Currency,
 } from '../../types';
-import { LocalDatabase, calculateCustomerPaymentAllocation } from '../../services/db';
+import {
+  LocalDatabase,
+  calculateCustomerPaymentAllocation,
+  formatCustomerStatementWhatsAppText,
+} from '../../services/db';
 import {
   exportCustomerAuditPdf,
   exportCustomerStatementPdf,
@@ -405,10 +410,10 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
             <button
               type="button"
               onClick={() => setIsCustomerAuditOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-2xl text-xs sm:text-sm shadow-sm transition active:scale-95 cursor-pointer font-display"
+              className="btn-glass-secondary flex items-center gap-1.5 px-3 py-2.5 text-xs sm:text-sm cursor-pointer font-display"
               title="جرد ديون العملاء بضغطة زر واحدة (Customer Audit)"
             >
-              <FileSpreadsheet className="w-4 h-4" />
+              <FileSpreadsheet className="w-4 h-4 text-cyan-500 dark:text-cyan-400" />
               <span className="hidden sm:inline">جرد ديون العملاء</span>
               <span className="sm:hidden">جرد العملاء</span>
             </button>
@@ -416,7 +421,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
             <button
               type="button"
               onClick={() => handleOpenPayment()}
-              className="flex items-center gap-1.5 px-3 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-2xl text-xs sm:text-sm shadow-sm transition active:scale-95 cursor-pointer font-display"
+              className="flex items-center gap-1.5 px-3 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-2xl text-xs sm:text-sm shadow-sm transition active:scale-95 cursor-pointer font-display"
             >
               <ArrowDownLeft className="w-4 h-4" />
               <span>تسجيل دفعة</span>
@@ -426,20 +431,20 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
       />
 
       {/* Total Debts Card - Multi-Currency & Real-Time Valuation (Requirements 3 & 15) */}
-      <div className="bg-red-50/70 dark:bg-red-950/20 border border-red-200 dark:border-red-900/40 p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs font-display">
+      <div className="glass-card border-rose-500/25 dark:border-rose-500/25 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 font-display">
         <div>
-          <span className="text-xs font-bold text-red-800 dark:text-red-300 block">
+          <span className="text-xs font-bold text-rose-700 dark:text-rose-300 block">
             إجمالي ديون العملاء المستحقة (لصالح المركز بالليرة والدولار):
           </span>
           <div className="flex flex-wrap items-baseline gap-2 mt-1">
-            <span className="text-2xl font-black font-mono text-red-600 dark:text-red-400">
+            <span className="text-2xl font-black font-mono tabular-nums text-rose-600 dark:text-rose-400">
               ${totalCustValuationUSD.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} USD
             </span>
-            <span className="text-xs text-slate-500 font-normal">
+            <span className="text-xs text-slate-500 dark:text-slate-400 font-normal">
               (التقييم الحالي بسعر اليوم 1$ = {rate.toLocaleString('en-US')} ل.س)
             </span>
           </div>
-          <div className="text-xs text-slate-600 dark:text-slate-400 mt-1 font-mono">
+          <div className="text-xs text-slate-600 dark:text-slate-400 mt-1 font-mono tabular-nums">
             أصل الديون المسجلة: {totalCustSYP.toLocaleString('en-US')} ل.س {totalCustUSD > 0 ? `+ $${totalCustUSD.toLocaleString('en-US')} دولار` : ''}
           </div>
         </div>
@@ -447,13 +452,13 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
           <button
             type="button"
             onClick={() => setIsCustomerAuditOpen(true)}
-            className="flex items-center gap-1.5 px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs transition active:scale-95 cursor-pointer"
+            className="btn-neon-primary flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs cursor-pointer"
             title="فتح تقرير جرد ديون العملاء الشامل"
           >
             <FileSpreadsheet className="w-4 h-4" />
             <span>تقرير جرد العملاء (Audit PDF)</span>
           </button>
-          <div className="text-xs text-red-700 dark:text-red-400 font-bold bg-white/80 dark:bg-slate-900/80 px-3 py-2 rounded-xl border border-red-200/50 dark:border-red-900/30">
+          <div className="glass-subcard text-xs text-rose-700 dark:text-rose-300 font-bold px-3 py-2 border border-rose-500/25">
             {customers.length} عميل
           </div>
         </div>
@@ -461,7 +466,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
 
       {/* Search Bar */}
       <div className="relative">
-        <div className="absolute inset-y-0 right-0 pr-3.5 flex items-center pointer-events-none text-slate-400">
+        <div className="absolute inset-y-0 right-0 pr-3.5 flex items-center pointer-events-none text-slate-400 dark:text-cyan-400/70">
           <Search className="w-5 h-5 stroke-[2.2]" />
         </div>
         <input
@@ -469,7 +474,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder="البحث باسم العميل، المحل، أو رقم الهاتف..."
-          className="w-full h-12 pr-11 pl-4 rounded-2xl bg-white dark:bg-[#153243]/50 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-[#FFAA47] focus:border-[#FFAA47] shadow-xs font-display transition"
+          className="glass-input w-full h-12 pr-11 pl-4 text-sm font-display"
         />
       </div>
 
@@ -482,7 +487,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
           return (
             <div
               key={cust.id}
-              className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 hover:shadow-md transition flex flex-col justify-between"
+              className="glass-card p-4 transition flex flex-col justify-between hover:border-cyan-500/35"
             >
               <div>
                 <div className="flex items-start justify-between gap-2">
@@ -586,9 +591,9 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                       setSelectedPaymentDetail(null);
                       setStatementCustomer(cust);
                     }}
-                    className="px-2.5 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 font-bold rounded-lg text-xs transition flex items-center gap-1 cursor-pointer"
+                    className="btn-glass-secondary px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-1 cursor-pointer"
                   >
-                    <History className="w-3.5 h-3.5" />
+                    <History className="w-3.5 h-3.5 text-cyan-500 dark:text-cyan-400" />
                     <span>كشف حساب</span>
                   </button>
                 </div>
@@ -610,7 +615,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
       >
         <form onSubmit={handleSaveCustomer} className="space-y-4">
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
               اسم العميل *
             </label>
             <input
@@ -619,12 +624,12 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="مثال: أبو بشير، عمر القاسم..."
-              className="w-full h-11 px-3 bg-white border border-slate-300 rounded-lg text-sm font-semibold text-slate-900"
+              className="glass-input w-full h-11 px-3 text-sm font-semibold"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
               اسم المحل / البقالية
             </label>
             <input
@@ -632,13 +637,13 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               value={shopName}
               onChange={(e) => setShopName(e.target.value)}
               placeholder="مثال: سوبرماركت البركة، ميني ماركت النور..."
-              className="w-full h-11 px-3 bg-white border border-slate-300 rounded-lg text-sm font-semibold text-slate-900"
+              className="glass-input w-full h-11 px-3 text-sm font-semibold"
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 رقم الهاتف
               </label>
               <input
@@ -646,13 +651,13 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="09..."
-                className="w-full h-11 px-3 bg-white border border-slate-300 rounded-lg text-sm"
+                className="glass-input w-full h-11 px-3 text-sm"
                 dir="ltr"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 المنطقة / العنوان
               </label>
               <input
@@ -660,12 +665,12 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
                 placeholder="شارع، حي، سوق..."
-                className="w-full h-11 px-3 bg-white border border-slate-300 rounded-lg text-sm"
+                className="glass-input w-full h-11 px-3 text-sm"
               />
             </div>
           </div>
 
-          <div className="p-3 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl space-y-3">
+          <div className="glass-subcard p-3 space-y-3">
             <span className="text-xs font-black text-slate-800 dark:text-slate-200 block">
               الأرصدة الافتتاحية السابقة للعميل (يمكن إدخال العملتين معاً):
             </span>
@@ -694,7 +699,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                 />
               </div>
             </div>
-            <p className="text-[10px] text-slate-400">
+            <p className="text-[10px] text-slate-500 dark:text-slate-400">
               يحفظ كلا الرصيدين بشكل مستقل تماماً في حساب العميل دون إجبار على اختيار عملة واحدة.
             </p>
           </div>
@@ -702,7 +707,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
           <div className="pt-2">
             <button
               type="submit"
-              className="w-full py-3 bg-purple-600 hover:bg-purple-700 text-white font-black rounded-xl shadow-md transition active:scale-95 text-base"
+              className="btn-neon-primary w-full py-3 rounded-xl text-base cursor-pointer"
             >
               {editingCustomer ? 'حفظ التعديلات' : 'إضافة العميل'}
             </button>
@@ -748,7 +753,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
 
           {/* Current Customer Balance Overview */}
           {paymentCustomerId && (
-            <div className="p-3 bg-slate-50 dark:bg-slate-800/80 rounded-xl border border-slate-200 dark:border-slate-700 space-y-1.5">
+            <div className="glass-subcard p-3 space-y-1.5">
               <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 block">
                 ذمة العميل الحالية (رصيد كل عملة مستقل):
               </span>
@@ -756,12 +761,12 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                 <span className="text-slate-800 dark:text-slate-200 font-mono">
                   {Math.round(selectedCustDual.syp).toLocaleString('en-US')} ل.س
                 </span>
-                <span className="text-blue-600 dark:text-blue-400 font-mono">
+                <span className="text-cyan-600 dark:text-cyan-400 font-mono">
                   ${Number(selectedCustDual.usd.toFixed(4)).toLocaleString('en-US')} USD
                 </span>
               </div>
               {(selectedCustDual.creditSYP > 0 || selectedCustDual.creditUSD > 0) && (
-                <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 font-mono pt-1 border-t border-slate-200 dark:border-slate-700">
+                <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 font-mono pt-1 border-t border-slate-200 dark:border-slate-700/60">
                   رصيد دائن متاح للعميل:{' '}
                   {selectedCustDual.creditSYP > 0 ? `${Math.round(selectedCustDual.creditSYP).toLocaleString('en-US')} ل.س ` : ''}
                   {selectedCustDual.creditUSD > 0 ? `$${Number(selectedCustDual.creditUSD.toFixed(4))} USD` : ''}
@@ -787,12 +792,12 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 عملة الدفعة المقبوضة
               </label>
-              <div className="flex h-11 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700">
+              <div className="flex h-11 bg-slate-100 dark:bg-slate-900/90 p-1 rounded-xl border border-slate-200 dark:border-cyan-500/20">
                 <button
                   type="button"
                   onClick={() => setPaymentCurrency('SYP')}
                   className={`flex-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    paymentCurrency === 'SYP' ? 'bg-blue-600 text-white font-black' : 'text-slate-600 dark:text-slate-400'
+                    paymentCurrency === 'SYP' ? 'bg-cyan-500 text-slate-950 font-black shadow-xs' : 'text-slate-600 dark:text-slate-400'
                   }`}
                 >
                   ل.س سوري
@@ -801,7 +806,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                   type="button"
                   onClick={() => setPaymentCurrency('USD')}
                   className={`flex-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    paymentCurrency === 'USD' ? 'bg-emerald-600 text-white font-black' : 'text-slate-600 dark:text-slate-400'
+                    paymentCurrency === 'USD' ? 'bg-emerald-500 text-slate-950 font-black shadow-xs' : 'text-slate-600 dark:text-slate-400'
                   }`}
                 >
                   $ دولار
@@ -812,9 +817,9 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
 
           {/* Cross-currency settlement settings (PART 11) */}
           {(selectedCustDual.usd > 0 || selectedCustDual.syp > 0) && (
-            <div className="p-3 bg-indigo-50/50 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-900/40 rounded-xl space-y-2">
+            <div className="glass-subcard p-3 border-cyan-500/20 space-y-2">
               <div className="flex items-center justify-between">
-                <label className="text-[11px] font-bold text-indigo-950 dark:text-indigo-200">
+                <label className="text-[11px] font-bold text-cyan-800 dark:text-cyan-200">
                   سعر صرف تسوية الدفعة (ل.س / 1 $):
                 </label>
                 <div className="w-28">
@@ -838,8 +843,8 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                     onClick={() => setPaymentTargetDebtCurrency('auto')}
                     className={`py-1.5 px-2 rounded-lg border transition cursor-pointer ${
                       paymentTargetDebtCurrency === 'auto'
-                        ? 'border-indigo-600 bg-indigo-600 text-white font-black'
-                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                        ? 'border-cyan-500 bg-cyan-500 text-slate-950 font-black'
+                        : 'border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900/80 text-slate-700 dark:text-slate-300'
                     }`}
                   >
                     تلقائي (الأقرب)
@@ -849,8 +854,8 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                     onClick={() => setPaymentTargetDebtCurrency('USD')}
                     className={`py-1.5 px-2 rounded-lg border transition cursor-pointer ${
                       paymentTargetDebtCurrency === 'USD'
-                        ? 'border-indigo-600 bg-indigo-600 text-white font-black'
-                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                        ? 'border-cyan-500 bg-cyan-500 text-slate-950 font-black'
+                        : 'border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900/80 text-slate-700 dark:text-slate-300'
                     }`}
                   >
                     خصم دين الدولار ($)
@@ -860,8 +865,8 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                     onClick={() => setPaymentTargetDebtCurrency('SYP')}
                     className={`py-1.5 px-2 rounded-lg border transition cursor-pointer ${
                       paymentTargetDebtCurrency === 'SYP'
-                        ? 'border-indigo-600 bg-indigo-600 text-white font-black'
-                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                        ? 'border-cyan-500 bg-cyan-500 text-slate-950 font-black'
+                        : 'border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900/80 text-slate-700 dark:text-slate-300'
                     }`}
                   >
                     خصم دين الليرة (ل.س)
@@ -873,7 +878,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
 
           {/* Live Allocation Preview Box (PART 11) */}
           {previewAllocation && (
-            <div className="p-3 bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-xl space-y-1.5 text-xs">
+            <div className="p-3 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-500/30 rounded-xl space-y-1.5 text-xs">
               <div className="flex items-center justify-between font-bold text-emerald-950 dark:text-emerald-200 border-b border-emerald-200 dark:border-emerald-800/60 pb-1">
                 <span>أثر الدفعة على الصندوق والديون:</span>
                 <span className="font-mono text-[11px] text-emerald-700 dark:text-emerald-300">
@@ -882,26 +887,26 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               </div>
               <div className="grid grid-cols-2 gap-2 text-[11px]">
                 <div>
-                  <span className="text-slate-500 block">المخصوم من دين الليرة:</span>
+                  <span className="text-slate-500 dark:text-slate-400 block">المخصوم من دين الليرة:</span>
                   <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
                     -{Math.round(previewAllocation.sypDebtCovered).toLocaleString('en-US')} ل.س
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-500 block">المخصوم من دين الدولار:</span>
-                  <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
+                  <span className="text-slate-500 dark:text-slate-400 block">المخصوم من دين الدولار:</span>
+                  <span className="font-mono font-bold text-cyan-600 dark:text-cyan-400">
                     -${Number(previewAllocation.usdDebtCovered.toFixed(4)).toLocaleString('en-US')} USD
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-500 block">المتبقي على العميل (ليرة):</span>
+                  <span className="text-slate-500 dark:text-slate-400 block">المتبقي على العميل (ليرة):</span>
                   <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
                     {Math.round(previewAllocation.remainingSYP).toLocaleString('en-US')} ل.س
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-500 block">المتبقي على العميل (دولار):</span>
-                  <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
+                  <span className="text-slate-500 dark:text-slate-400 block">المتبقي على العميل (دولار):</span>
+                  <span className="font-mono font-bold text-cyan-600 dark:text-cyan-400">
                     ${Number(previewAllocation.remainingUSD.toFixed(4)).toLocaleString('en-US')} USD
                   </span>
                 </div>
@@ -933,7 +938,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               value={paymentNotes}
               onChange={(e) => setPaymentNotes(e.target.value)}
               placeholder="مثال: دفعة نقدية مع السائق عبدالله..."
-              className="w-full h-11 px-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl text-xs"
+              className="glass-input w-full h-11 px-3 text-xs"
             />
           </div>
 
@@ -941,7 +946,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
             <button
               type="submit"
               disabled={isSubmittingPayment || paymentAmount <= 0}
-              className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl shadow-md transition active:scale-95 text-base disabled:opacity-50"
+              className="btn-neon-primary w-full py-3 rounded-xl text-base disabled:opacity-50 cursor-pointer"
             >
               {isSubmittingPayment ? 'جاري التثبيت...' : 'تثبيت الدفعة وخصم الدين'}
             </button>
@@ -994,6 +999,36 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
           }
         };
 
+        const handleCopyStatementWhatsAppText = async () => {
+          try {
+            const text = formatCustomerStatementWhatsAppText(
+              statementData,
+              settings,
+              rate,
+              statementStartDate || undefined,
+              statementEndDate || undefined
+            );
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+              await navigator.clipboard.writeText(text);
+            } else {
+              const ta = document.createElement('textarea');
+              ta.value = text;
+              ta.style.position = 'fixed';
+              ta.style.opacity = '0';
+              document.body.appendChild(ta);
+              ta.select();
+              document.execCommand('copy');
+              document.body.removeChild(ta);
+            }
+            setCustPdfExportMsg('تم نسخ كشف الحساب نصياً بنجاح — جاهز للصق في واتساب ✓');
+            setTimeout(() => setCustPdfExportMsg(null), 4000);
+          } catch (err) {
+            console.error(err);
+            setCustPdfExportMsg('تعذر نسخ نص كشف الحساب إلى الحافظة');
+            setTimeout(() => setCustPdfExportMsg(null), 4000);
+          }
+        };
+
         return (
           <Modal
             isOpen={!!statementCustomer}
@@ -1017,8 +1052,8 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               )}
 
               {/* Dual-Currency Balance Breakdown Card */}
-              <div className="p-4 bg-slate-50 dark:bg-slate-800/80 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-3">
-                <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-2">
+              <div className="glass-subcard p-4 space-y-3">
+                <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700/70 pb-2">
                   <span className="text-xs font-black text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
                     <span>📊</span>
                     <span>ملخص رصيد العميل التراكمي (ثنائي العملة):</span>
@@ -1030,7 +1065,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
                   {/* Opening Balance */}
-                  <div className="p-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl">
+                  <div className="glass-subcard p-2.5">
                     <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 block mb-0.5">
                       1. الرصيد الافتتاحي
                     </span>
@@ -1155,24 +1190,24 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               })()}
 
               {/* Date Range Filter */}
-              <div className="p-2.5 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="glass-subcard p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-bold text-slate-600 dark:text-slate-300 flex items-center gap-1">
-                    <Calendar className="w-3.5 h-3.5" />
+                    <Calendar className="w-3.5 h-3.5 text-cyan-500" />
                     <span>تصفية بالفترة:</span>
                   </span>
                   <input
                     type="date"
                     value={statementStartDate}
                     onChange={(e) => setStatementStartDate(e.target.value)}
-                    className="h-8 px-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-[11px] font-mono"
+                    className="glass-input h-8 px-2 text-[11px] font-mono"
                   />
                   <span className="text-slate-400">إلى</span>
                   <input
                     type="date"
                     value={statementEndDate}
                     onChange={(e) => setStatementEndDate(e.target.value)}
-                    className="h-8 px-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-[11px] font-mono"
+                    className="glass-input h-8 px-2 text-[11px] font-mono"
                   />
                   {(statementStartDate || statementEndDate) && (
                     <button
@@ -1181,7 +1216,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                         setStatementStartDate('');
                         setStatementEndDate('');
                       }}
-                      className="px-2 py-1 text-[11px] font-bold text-blue-600 hover:underline cursor-pointer"
+                      className="px-2 py-1 text-[11px] font-bold text-cyan-600 dark:text-cyan-400 hover:underline cursor-pointer"
                     >
                       عرض الكل
                     </button>
@@ -1193,18 +1228,18 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               </div>
 
               {/* Unified Chronological Ledger */}
-              <div className="border border-slate-200 dark:border-slate-700 rounded-2xl overflow-hidden">
-                <div className="bg-slate-100 dark:bg-slate-800 px-3 py-2 text-xs font-black text-slate-800 dark:text-slate-200 flex items-center justify-between">
+              <div className="border border-slate-200 dark:border-cyan-500/20 rounded-2xl overflow-hidden">
+                <div className="bg-slate-100 dark:bg-[#081121] px-3 py-2 text-xs font-black text-slate-800 dark:text-cyan-200 flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
                   <span>السجل المحاسبي الموحد للحركات</span>
-                  <span className="text-[10px] font-normal text-slate-500">اضغط على أي دفعة لعرض تفاصيل توزيعها</span>
+                  <span className="text-[10px] font-normal text-slate-500 dark:text-slate-400">اضغط على أي دفعة لعرض تفاصيل توزيعها</span>
                 </div>
 
                 {statementData.rows.length === 0 ? (
-                  <p className="text-xs text-slate-400 dark:text-slate-500 text-center py-6 bg-white dark:bg-slate-900">
+                  <p className="text-xs text-slate-400 dark:text-slate-500 text-center py-6 bg-white dark:bg-[#0A1120]">
                     لا توجد حركات مسجلة لهذا العميل في الفترة المحددة
                   </p>
                 ) : (
-                  <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-80 overflow-y-auto bg-white dark:bg-slate-900">
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800/80 max-h-80 overflow-y-auto bg-white dark:bg-[#0A1120]/90">
                     {statementData.rows.map((row) => {
                       const badgeMap: Record<string, { label: string; cls: string }> = {
                         opening: { label: 'افتتاحي', cls: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300' },
@@ -1212,6 +1247,8 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                         invoice_split_payment: { label: 'دفعة فاتورة', cls: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' },
                         credit_applied: { label: 'رصيد دائن', cls: 'bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300' },
                         payment: { label: 'دفعة حساب', cls: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' },
+                        sales_return: { label: 'مرتجع مبيعات', cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300' },
+                        item_exchange: { label: 'استبدال صنف', cls: 'bg-cyan-100 text-cyan-800 dark:bg-cyan-950/60 dark:text-cyan-300' },
                       };
                       const badge = badgeMap[row.movementType] || badgeMap.payment;
                       const linkedPayObj = row.paymentId
@@ -1243,6 +1280,18 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                                   {new Date(row.date).toLocaleString('ar-SY')}
                                 </span>
                               </div>
+                              {row.movementType === 'invoice' && row.hasDiscount && (row.discount || 0) > 0 && (
+                                <p className="text-[11px] font-bold text-amber-700 dark:text-amber-300 font-mono tabular-nums">
+                                  المجموع قبل الخصم:{' '}
+                                  {row.currency === 'USD'
+                                    ? `$${fmtUsdVal(row.subtotal || 0)}`
+                                    : `${Math.round(row.subtotal || 0).toLocaleString('en-US')} ل.س`}{' '}
+                                  • − الخصم:{' '}
+                                  {row.currency === 'USD'
+                                    ? `$${fmtUsdVal(row.discount || 0)}`
+                                    : `${Math.round(row.discount || 0).toLocaleString('en-US')} ل.س`}
+                                </p>
+                              )}
                               {row.allocationSummary && (
                                 <p className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
                                   {row.allocationSummary}
@@ -1345,6 +1394,15 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
 
                 <button
                   type="button"
+                  onClick={handleCopyStatementWhatsAppText}
+                  className="py-3 px-4 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black rounded-xl transition text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-95 cursor-pointer"
+                >
+                  <Copy className="w-4 h-4" />
+                  <span>نسخ نصي للواتساب</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => handleExportCustomerPdf('save')}
                   disabled={isExportingCustPdf}
                   className="py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-95 disabled:opacity-50 cursor-pointer"
@@ -1357,7 +1415,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                   type="button"
                   onClick={() => handleExportCustomerPdf('share')}
                   disabled={isExportingCustPdf}
-                  className="py-3 px-4 bg-[#FFAA47] hover:bg-[#ff9f2c] text-slate-950 font-black rounded-xl transition text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-95 disabled:opacity-50 cursor-pointer"
+                  className="btn-neon-primary py-3 px-4 rounded-xl text-xs flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
                 >
                   <Share2 className="w-4 h-4" />
                   <span>مشاركة PDF</span>
@@ -1366,7 +1424,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setStatementCustomer(null)}
-                  className="px-5 py-3 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold rounded-xl transition text-xs cursor-pointer"
+                  className="btn-glass-secondary px-5 py-3 rounded-xl text-xs cursor-pointer"
                 >
                   إغلاق
                 </button>
@@ -1390,7 +1448,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
           maxWidth="md"
         >
           <div className="space-y-3 text-xs">
-            <div className="p-3 bg-slate-50 dark:bg-slate-800/80 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2">
+            <div className="glass-subcard p-3 space-y-2">
               <div className="flex justify-between">
                 <span className="text-slate-500">المبلغ المستلم فعلياً:</span>
                 <span className="font-mono font-black text-emerald-700 dark:text-emerald-400">
@@ -1414,7 +1472,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               )}
             </div>
 
-            <div className="p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2">
+            <div className="glass-subcard p-3 space-y-2">
               <div className="font-black text-slate-800 dark:text-slate-200 border-b border-slate-100 dark:border-slate-800 pb-1">
                 توزيع المبلغ على الحسابات:
               </div>
@@ -1555,7 +1613,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                   <p className="font-bold text-amber-800 dark:text-amber-300">
                     العميل: {deleteCustomerTarget.name}
                   </p>
-                  <div className="p-2 bg-white dark:bg-slate-900 rounded-xl border border-amber-200/60 dark:border-amber-900/40 font-mono text-amber-700 dark:text-amber-400 font-bold">
+                  <div className="glass-subcard p-2 font-mono text-amber-700 dark:text-amber-400 font-bold">
                     الرصيد المتبقي:{' '}
                     {deleteTargetDebt.syp !== 0 && `${Math.round(deleteTargetDebt.syp).toLocaleString('en-US')} ل.س`}
                     {deleteTargetDebt.syp !== 0 && deleteTargetDebt.usd !== 0 && ' + '}
@@ -1674,10 +1732,10 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
             )}
 
             {/* Action Bar & Rate Header */}
-            <div className="p-3.5 bg-slate-50 dark:bg-slate-800/80 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="glass-subcard p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
               <div className="flex items-center gap-2">
                 <span className="font-bold text-slate-600 dark:text-slate-400">سعر الصرف المعتمد للجرد:</span>
-                <span className="font-mono font-black text-indigo-600 dark:text-indigo-400 bg-white dark:bg-slate-900 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700">
+                <span className="glass-input font-mono font-black text-cyan-700 dark:text-cyan-400 px-2.5 py-1 rounded-lg">
                   1$ = {rate.toLocaleString('en-US')} ل.س
                 </span>
                 <span className="text-[11px] text-slate-400">({auditTotals.customersWithDebtCount} عملاء بذمتهم أرصدة)</span>
@@ -1688,7 +1746,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                   type="button"
                   onClick={handleExportCustomerAudit}
                   disabled={isExportingAuditPdf}
-                  className="flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-xs transition active:scale-95 disabled:opacity-50 cursor-pointer"
+                  className="btn-neon-primary flex items-center gap-1.5 px-3.5 py-2 rounded-xl disabled:opacity-50 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>{isExportingAuditPdf ? 'جاري إنشاء PDF...' : 'تصدير PDF'}</span>
@@ -1696,7 +1754,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="flex items-center gap-1.5 px-3 py-2 bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 text-slate-800 dark:text-slate-200 font-bold rounded-xl transition cursor-pointer"
+                  className="btn-glass-secondary flex items-center gap-1.5 px-3 py-2 rounded-xl cursor-pointer"
                   title="طباعة تقرير جرد العملاء"
                 >
                   <Printer className="w-3.5 h-3.5" />
@@ -1707,7 +1765,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
 
             {/* KPI Summary Cards */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center text-xs">
-              <div className="p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
+              <div className="glass-subcard p-3">
                 <span className="text-[10px] text-slate-400 block mb-0.5 font-bold">إجمالي ديون الليرة (SYP):</span>
                 <span className="text-sm font-black font-mono text-slate-900 dark:text-slate-100 block">
                   {auditTotals.totalSYP.toLocaleString('en-US')}
@@ -1715,15 +1773,15 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                 <span className="text-[9px] text-slate-400">ليرة سورية</span>
               </div>
 
-              <div className="p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
-                <span className="text-[10px] text-blue-600 dark:text-blue-400 block mb-0.5 font-bold">إجمالي ديون الدولار (USD):</span>
-                <span className="text-sm font-black font-mono text-blue-600 dark:text-blue-400 block">
+              <div className="glass-subcard p-3">
+                <span className="text-[10px] text-cyan-600 dark:text-cyan-400 block mb-0.5 font-bold">إجمالي ديون الدولار (USD):</span>
+                <span className="text-sm font-black font-mono text-cyan-600 dark:text-cyan-400 block">
                   ${auditTotals.totalUSD.toLocaleString('en-US')}
                 </span>
                 <span className="text-[9px] text-slate-400">دولار أمريكي</span>
               </div>
 
-              <div className="p-3 bg-emerald-50/70 dark:bg-emerald-950/30 rounded-xl border border-emerald-200 dark:border-emerald-900/40">
+              <div className="p-3 bg-emerald-50/70 dark:bg-emerald-950/30 rounded-xl border border-emerald-200 dark:border-emerald-500/25">
                 <span className="text-[10px] text-emerald-800 dark:text-emerald-300 block mb-0.5 font-bold">التقييم الحالي بالدولار:</span>
                 <span className="text-base font-black font-mono text-emerald-700 dark:text-emerald-300 block">
                   ${auditTotals.totalCurrentValuationUSD.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
@@ -1731,9 +1789,9 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                 <span className="text-[9px] text-emerald-600 dark:text-emerald-400">قيمة الديون الفعلية</span>
               </div>
 
-              <div className="p-3 bg-indigo-50/70 dark:bg-indigo-950/30 rounded-xl border border-indigo-200 dark:border-indigo-900/40">
-                <span className="text-[10px] text-indigo-800 dark:text-indigo-300 block mb-0.5 font-bold">أثر تغير سعر الصرف:</span>
-                <span className={`text-base font-black font-mono block ${auditTotals.totalValuationEffectUSD < 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+              <div className="glass-subcard p-3 border-cyan-500/20">
+                <span className="text-[10px] text-cyan-800 dark:text-cyan-300 block mb-0.5 font-bold">أثر تغير سعر الصرف:</span>
+                <span className={`text-base font-black font-mono block ${auditTotals.totalValuationEffectUSD < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
                   {auditTotals.totalValuationEffectUSD > 0 ? '+' : ''}${auditTotals.totalValuationEffectUSD.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
                 </span>
                 <span className="text-[9px] text-slate-400">فارق الصرف التراكمي</span>
@@ -1741,8 +1799,8 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
             </div>
 
             {/* Detailed Table */}
-            <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
-              <div className="bg-slate-900 text-white px-3 py-2 text-xs font-bold flex justify-between items-center">
+            <div className="border border-slate-200 dark:border-cyan-500/20 rounded-xl overflow-hidden">
+              <div className="bg-slate-900 dark:bg-[#081121] text-white px-3 py-2 text-xs font-bold flex justify-between items-center border-b border-slate-800">
                 <span>جدول جرد ديون كافة العملاء ({auditItems.length})</span>
                 <span className="text-[11px] text-slate-400">الأرصدة الأصلية والقيمة الحالية بالدولار</span>
               </div>
@@ -1750,7 +1808,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               <div className="overflow-x-auto max-h-80 overflow-y-auto">
                 <table className="w-full text-right text-xs border-collapse">
                   <thead>
-                    <tr className="bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700">
+                    <tr className="bg-slate-100 dark:bg-[#0B1528] text-[11px] font-bold text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
                       <th className="p-2 text-center">#</th>
                       <th className="p-2">اسم العميل والمحل</th>
                       <th className="p-2 text-center">رصيد ل.س</th>
@@ -1761,7 +1819,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                       <th className="p-2 text-center">إجراء</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 font-mono">
                     {auditItems.length === 0 ? (
                       <tr>
                         <td colSpan={8} className="p-6 text-center text-slate-400">
@@ -1772,12 +1830,12 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                       auditItems.map((c, idx) => {
                         const hasDebt = c.balanceSYP !== 0 || c.balanceUSD !== 0;
                         const effectSign = c.valuationEffectUSD > 0 ? '+' : '';
-                        const effectColor = c.valuationEffectUSD < 0 ? 'text-red-600 dark:text-red-400' : c.valuationEffectUSD > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400';
+                        const effectColor = c.valuationEffectUSD < 0 ? 'text-rose-600 dark:text-rose-400' : c.valuationEffectUSD > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400';
 
                         return (
                           <tr
                             key={c.id}
-                            className={`hover:bg-slate-50 dark:hover:bg-slate-800/50 ${hasDebt ? 'bg-white dark:bg-slate-900' : 'bg-slate-50/50 dark:bg-slate-900/30 text-slate-400'}`}
+                            className={`hover:bg-slate-50 dark:hover:bg-slate-800/40 ${hasDebt ? 'bg-white dark:bg-[#0A1120]' : 'bg-slate-50/50 dark:bg-[#0A1120]/40 text-slate-400'}`}
                           >
                             <td className="p-2 text-center text-slate-400">{idx + 1}</td>
                             <td className="p-2 font-bold font-sans text-slate-900 dark:text-slate-100">

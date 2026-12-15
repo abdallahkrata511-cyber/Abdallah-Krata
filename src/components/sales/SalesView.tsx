@@ -16,6 +16,8 @@ import {
   X,
   Eye,
   Info,
+  RotateCcw,
+  ArrowLeftRight,
 } from 'lucide-react';
 import {
   Invoice,
@@ -38,6 +40,8 @@ import { formatInvoiceItemPrice } from '../../utils/pricing';
 import { shareInvoicePdf } from '../../services/pdfExport';
 import { LocalDatabase } from '../../services/db';
 import { computeSalesInvoicePaymentSplit } from '../../services/salesPaymentHelpers';
+import { SalesReturnModal } from '../returns/SalesReturnModal';
+import { ItemExchangeModal } from '../returns/ItemExchangeModal';
 
 interface SalesViewProps {
   invoices: Invoice[];
@@ -47,6 +51,7 @@ interface SalesViewProps {
   onCreateInvoice: (invoice: Omit<Invoice, 'id' | 'createdAt' | 'updatedAt'>) => Promise<Invoice> | Invoice;
   onUpdateInvoice: (invoice: Invoice) => Promise<void> | void;
   onDeleteInvoice: (invoiceId: string) => Promise<void> | void;
+  onDataReload?: () => void;
   isCreateModalOpenInitially?: boolean;
   onCloseInitialModal?: () => void;
   initialSelectedInvoice?: Invoice | null;
@@ -60,6 +65,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
   onCreateInvoice,
   onUpdateInvoice,
   onDeleteInvoice,
+  onDataReload,
   isCreateModalOpenInitially = false,
   onCloseInitialModal,
   initialSelectedInvoice = null,
@@ -72,6 +78,8 @@ export const SalesView: React.FC<SalesViewProps> = ({
   );
   const [receiptPostSaveMode, setReceiptPostSaveMode] = useState<'created' | 'updated' | null>(null);
   const [deleteInvoiceTarget, setDeleteInvoiceTarget] = useState<Invoice | null>(null);
+  const [salesReturnTarget, setSalesReturnTarget] = useState<Invoice | null>(null);
+  const [exchangeTarget, setExchangeTarget] = useState<Invoice | null>(null);
   const [listError, setListError] = useState<string | null>(null);
 
   // Form State for creating/editing invoice
@@ -586,7 +594,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder="البحث برقم الفاتورة أو اسم العميل / المحل..."
-          className="w-full h-12 pr-11 pl-4 rounded-2xl bg-white dark:bg-[#153243]/50 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-[#FFAA47] focus:border-[#FFAA47] shadow-xs font-display transition"
+          className="w-full h-12 pr-11 pl-4 rounded-2xl glass-input text-sm font-display transition"
         />
         {searchQuery && (
           <button
@@ -600,9 +608,9 @@ export const SalesView: React.FC<SalesViewProps> = ({
 
       {/* Invoices List */}
       {filteredInvoices.length === 0 ? (
-        <div className="p-8 text-center bg-white rounded-xl border border-slate-200 shadow-sm text-slate-500">
-          <Receipt className="w-10 h-10 mx-auto text-slate-300 mb-2" />
-          <p className="font-bold text-sm">لا توجد فواتير مسجلة</p>
+        <div className="p-8 text-center glass-card rounded-2xl border border-slate-200 dark:border-cyan-500/20 shadow-sm text-slate-500 dark:text-slate-400">
+          <Receipt className="w-10 h-10 mx-auto text-slate-300 dark:text-slate-600 mb-2" />
+          <p className="font-bold text-sm text-slate-700 dark:text-slate-200">لا توجد فواتير مسجلة</p>
           <p className="text-xs text-slate-400 mt-1">اضغط على "إنشاء فاتورة بيع" لبدء البيع</p>
         </div>
       ) : (
@@ -610,25 +618,25 @@ export const SalesView: React.FC<SalesViewProps> = ({
           {filteredInvoices.map((inv) => (
             <div
               key={inv.id}
-              className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 hover:shadow-md transition flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              className="glass-card rounded-2xl border border-slate-200 dark:border-cyan-500/20 shadow-sm p-4 hover:border-cyan-400/50 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3"
             >
               {/* Invoice Info */}
               <div className="min-w-0 space-y-1">
-                <div className="flex items-center gap-2.5">
-                  <span className="font-mono text-sm font-black px-2 py-0.5 bg-slate-100 rounded text-slate-800">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <span className="font-mono text-xs font-black px-2.5 py-0.5 bg-cyan-500/10 text-sky-700 dark:text-cyan-300 border border-cyan-500/25 rounded-lg">
                     {inv.invoiceNumber}
                   </span>
-                  <h3 className="font-black text-base text-slate-900 truncate">
+                  <h3 className="font-black text-base text-slate-900 dark:text-white truncate">
                     {inv.customerName}
                   </h3>
                   {inv.customerShop && (
-                    <span className="text-xs text-slate-500 hidden sm:inline">
+                    <span className="text-xs text-slate-500 dark:text-slate-400 hidden sm:inline">
                       ({inv.customerShop})
                     </span>
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                   <span className="flex items-center gap-1">
                     <Calendar className="w-3.5 h-3.5" />
                     <span>{new Date(inv.date).toLocaleDateString('ar-SY')}</span>
@@ -646,24 +654,24 @@ export const SalesView: React.FC<SalesViewProps> = ({
                 </div>
 
                 {/* Items preview */}
-                <div className="text-[11px] text-slate-600 line-clamp-1 pt-1 font-sans">
+                <div className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-1 pt-1 font-sans">
                   {inv.items.map((it) => `${it.productName} (${it.cartons} ك)`).join(' ، ')}
                 </div>
               </div>
 
               {/* Financials & Actions */}
-              <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100">
+              <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/70 dark:border-slate-800">
                 <div className="text-right">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-xs text-slate-500 font-bold">المجموع:</span>
+                    <span className="text-xs text-slate-500 dark:text-slate-400 font-bold">المجموع:</span>
                     <CurrencyBadge amount={inv.finalTotal} currency={inv.currency} size="sm" />
                   </div>
-                  <div className="text-[11px] mt-0.5 space-x-2 space-x-reverse">
-                    <span className="text-emerald-700 font-bold">
+                  <div className="text-[11px] mt-0.5 space-x-2 space-x-reverse font-mono tabular-nums">
+                    <span className="text-emerald-600 dark:text-emerald-400 font-bold">
                       مدفوع: {inv.paidAmount.toLocaleString('en-US')}
                     </span>
                     {inv.remainingDebt > 0 && (
-                      <span className="text-red-600 font-black">
+                      <span className="text-rose-600 dark:text-rose-400 font-black">
                         • باقي: {inv.remainingDebt.toLocaleString('en-US')}
                       </span>
                     )}
@@ -671,13 +679,31 @@ export const SalesView: React.FC<SalesViewProps> = ({
                 </div>
 
                 {/* Buttons */}
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-1 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setSalesReturnTarget(inv)}
+                    className="flex items-center gap-1 px-2 py-1.5 bg-cyan-500/10 hover:bg-cyan-500/20 text-sky-700 dark:text-cyan-300 border border-cyan-500/25 font-bold text-[11px] rounded-lg transition cursor-pointer"
+                    title="مرتجع مبيعات من هذه الفاتورة"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">إرجاع</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExchangeTarget(inv)}
+                    className="flex items-center gap-1 px-2 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 font-bold text-[11px] rounded-lg transition cursor-pointer"
+                    title="استبدال صنف من هذه الفاتورة"
+                  >
+                    <ArrowLeftRight className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">استبدال</span>
+                  </button>
                   <button
                     type="button"
                     onClick={async () => {
                       await shareInvoicePdf(inv, settings, '80mm');
                     }}
-                    className="flex items-center gap-1 px-2.5 py-1.5 bg-[#FFAA47]/15 hover:bg-[#FFAA47]/30 text-amber-900 dark:text-amber-300 font-bold text-xs rounded-lg transition"
+                    className="flex items-center gap-1 px-2.5 py-1.5 bg-cyan-500/10 hover:bg-cyan-500/20 text-sky-700 dark:text-cyan-300 border border-cyan-500/25 font-bold text-xs rounded-lg transition cursor-pointer"
                     title="مشاركة الفاتورة PDF عبر واتساب والتطبيقات"
                   >
                     <Share2 className="w-3.5 h-3.5" />
@@ -689,7 +715,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
                       setReceiptPostSaveMode(null);
                       setViewingReceiptInvoice(inv);
                     }}
-                    className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition"
+                    className="p-2 text-sky-600 dark:text-cyan-400 hover:bg-sky-50 dark:hover:bg-cyan-500/15 rounded-lg transition cursor-pointer"
                     title="معاينة وطباعة الفاتورة"
                   >
                     <Printer className="w-4 h-4" />
@@ -697,7 +723,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
                   <button
                     type="button"
                     onClick={() => handleOpenEdit(inv)}
-                    className="p-2 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition"
+                    className="p-2 text-slate-500 dark:text-slate-400 hover:text-sky-600 dark:hover:text-cyan-300 hover:bg-sky-50 dark:hover:bg-cyan-500/15 rounded-lg transition cursor-pointer"
                     title="تعديل الفاتورة والمخزون"
                   >
                     <Edit2 className="w-4 h-4" />
@@ -705,7 +731,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setDeleteInvoiceTarget(inv)}
-                    className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition"
+                    className="p-2 text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition cursor-pointer"
                     title="حذف وإلغاء الفاتورة"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -943,7 +969,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
                       <div className="p-3.5 bg-amber-50/60 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 rounded-xl space-y-2.5 text-xs">
                         <div className="flex items-center justify-between border-b border-amber-200/70 dark:border-amber-900/60 pb-2">
                           <div className="flex items-center gap-2">
-                            <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+                            <span className="w-2 h-2 rounded-full bg-amber-500" />
                             <span className="font-black text-slate-900 dark:text-white text-sm">
                               {prod.name}
                             </span>
@@ -1077,7 +1103,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
               type="button"
               onClick={handleAddItem}
               disabled={!selectedProductId || (itemCartons === 0 && itemPieces === 0)}
-              className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed text-xs flex items-center justify-center gap-1"
+              className="w-full py-2.5 btn-neon-primary rounded-xl transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed text-xs flex items-center justify-center gap-1 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>إدراج الصنف في الفاتورة</span>
@@ -1807,7 +1833,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
           })()}
 
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
               ملاحظات الفاتورة (اختياري)
             </label>
             <input
@@ -1815,7 +1841,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="مثال: تسليم سيارة رقم 2، دفعة مع السائق..."
-              className="w-full h-10 px-3 bg-white border border-slate-300 rounded-lg text-xs"
+              className="w-full h-10 px-3 glass-input rounded-xl text-xs"
             />
           </div>
 
@@ -1823,7 +1849,7 @@ export const SalesView: React.FC<SalesViewProps> = ({
             <button
               type="submit"
               disabled={isSubmitting}
-              className="w-full py-3 bg-[#FFAA47] hover:bg-[#ff9f2c] disabled:opacity-60 disabled:cursor-not-allowed text-slate-950 font-black rounded-2xl shadow-md transition active:scale-95 text-base font-display cursor-pointer"
+              className="w-full py-3 btn-neon-primary disabled:opacity-60 disabled:cursor-not-allowed rounded-2xl transition active:scale-95 text-base font-display cursor-pointer"
             >
               {isSubmitting
                 ? 'جاري الحفظ والتوثيق...'
@@ -1952,6 +1978,29 @@ export const SalesView: React.FC<SalesViewProps> = ({
         title="حذف وإلغاء فاتورة البيع"
         description={`هل أنت متأكد من إلغاء وحذف الفاتورة رقم (${deleteInvoiceTarget?.invoiceNumber}) للعميل (${deleteInvoiceTarget?.customerName})؟ سيتم تلقائياً إرجاع جميع المواد المباعة إلى المخزون وتصحيح رصيد العميل والصندوق.`}
         confirmText="نعم، احذف الفاتورة واسترجع المخزون"
+      />
+
+      {/* Sales Return Modal */}
+      <SalesReturnModal
+        isOpen={!!salesReturnTarget}
+        onClose={() => setSalesReturnTarget(null)}
+        invoice={salesReturnTarget}
+        settings={settings}
+        onSuccess={() => {
+          onDataReload?.();
+        }}
+      />
+
+      {/* Item Exchange Modal */}
+      <ItemExchangeModal
+        isOpen={!!exchangeTarget}
+        onClose={() => setExchangeTarget(null)}
+        invoice={exchangeTarget}
+        products={products}
+        settings={settings}
+        onSuccess={() => {
+          onDataReload?.();
+        }}
       />
     </div>
   );

@@ -37,16 +37,16 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
       maxWidth="sm"
     >
       <div className="space-y-4 pt-1">
-        <div className="flex items-start gap-3 p-3 bg-red-50 dark:bg-red-950/40 rounded-xl border border-red-200 dark:border-red-900/60">
-          <div className="p-2 bg-red-100 dark:bg-red-900/60 text-red-600 dark:text-red-400 rounded-lg shrink-0">
+        <div className="flex items-start gap-3 p-3.5 bg-rose-50 dark:bg-rose-950/40 rounded-2xl border border-rose-200 dark:border-rose-500/30">
+          <div className="p-2 bg-rose-100 dark:bg-rose-500/20 text-rose-600 dark:text-rose-400 rounded-xl shrink-0">
             <Trash2 className="w-5 h-5" />
           </div>
           <div className="space-y-1 text-right">
-            <h4 className="font-black text-sm text-slate-900 dark:text-slate-100">
+            <h4 className="font-black text-sm text-slate-900 dark:text-white">
               هل تريد حذف هذا العنصر؟
             </h4>
             {itemName && (
-              <p className="text-xs font-bold text-red-700 dark:text-red-400">
+              <p className="text-xs font-bold text-rose-700 dark:text-rose-300">
                 {itemName}
               </p>
             )}
@@ -56,11 +56,11 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 pt-2">
+        <div className="flex items-center gap-2.5 pt-2">
           <button
             type="button"
             onClick={onClose}
-            className="flex-1 py-2.5 px-4 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold rounded-xl text-sm transition"
+            className="flex-1 py-2.5 px-4 btn-glass-secondary rounded-xl text-sm cursor-pointer"
           >
             {cancelButtonText}
           </button>
@@ -70,7 +70,7 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
               onConfirm();
               onClose();
             }}
-            className="flex-1 py-2.5 px-4 bg-red-600 hover:bg-red-700 active:bg-red-800 text-white font-black rounded-xl text-sm transition shadow-sm flex items-center justify-center gap-1.5"
+            className="flex-1 py-2.5 px-4 bg-rose-600 hover:bg-rose-500 active:scale-97 text-white font-black rounded-xl text-sm transition shadow-lg shadow-rose-950/30 flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <Trash2 className="w-4 h-4" />
             <span>{displayConfirmText}</span>

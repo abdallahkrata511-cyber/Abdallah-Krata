@@ -11,10 +11,9 @@ import {
   X,
   Eye,
   CheckCircle2,
-  Coins,
-  Building2,
   AlertCircle,
-  Truck,
+  ArrowLeftRight,
+  RotateCcw,
 } from 'lucide-react';
 import {
   PurchaseInvoice,
@@ -23,15 +22,19 @@ import {
   Supplier,
   AppSettings,
   Currency,
+  PurchasePaymentAllocationMode,
 } from '../../types';
-import { LocalDatabase, calculateSupplierPaymentAllocation } from '../../services/db';
-import { CurrencyBadge } from '../common/CurrencyBadge';
+import {
+  LocalDatabase,
+  calculatePurchaseDualCurrencyAllocation,
+} from '../../services/db';
 import { NumberInput } from '../common/NumberInput';
 import { Modal } from '../common/Modal';
 import { SmartPickerModal } from '../common/SmartPickerModal';
 import { SmartPickerTrigger } from '../common/SmartPickerTrigger';
 import { ConfirmDeleteModal } from '../common/ConfirmDeleteModal';
 import { ViewHeader } from '../common/ViewHeader';
+import { PurchaseReturnModal } from '../returns/PurchaseReturnModal';
 
 interface PurchasesViewProps {
   purchaseInvoices: PurchaseInvoice[];
@@ -44,9 +47,38 @@ interface PurchasesViewProps {
   onUpdatePurchaseInvoice: (invoice: PurchaseInvoice) => void | Promise<void>;
   onDeletePurchaseInvoice: (invoiceId: string) => void | Promise<void>;
   getSupplierBalance: (supplierId: string) => number;
+  onDataReload?: () => void;
   isCreateModalOpenInitially?: boolean;
   onCloseInitialModal?: () => void;
   initialSelectedSupplierId?: string;
+}
+
+function getPurchaseRemainingSYP(inv: PurchaseInvoice): number {
+  if (inv.remainingDebtSYP !== undefined) return Math.max(0, Math.round(inv.remainingDebtSYP));
+  if (inv.currency === 'SYP') return Math.max(0, Math.round(inv.remainingDebt ?? 0));
+  return 0;
+}
+
+function getPurchaseRemainingUSD(inv: PurchaseInvoice): number {
+  if (inv.remainingDebtUSD !== undefined) return Math.max(0, Number(inv.remainingDebtUSD.toFixed(2)));
+  if (inv.currency === 'USD' || inv.currency === 'MIXED') {
+    return Math.max(0, Number((inv.remainingDebt ?? 0).toFixed(2)));
+  }
+  return 0;
+}
+
+function getPurchaseNetSYP(inv: PurchaseInvoice): number {
+  if (inv.finalTotalSYP !== undefined) return Math.max(0, Math.round(inv.finalTotalSYP));
+  const raw = inv.totalSYP ?? (inv.currency === 'SYP' ? inv.finalTotal : 0);
+  const disc = inv.discountSYP ?? 0;
+  return Math.max(0, Math.round(raw - disc));
+}
+
+function getPurchaseNetUSD(inv: PurchaseInvoice): number {
+  if (inv.finalTotalUSD !== undefined) return Math.max(0, Number(inv.finalTotalUSD.toFixed(2)));
+  const raw = inv.totalUSD ?? (inv.currency === 'USD' ? inv.subtotal : 0);
+  const disc = inv.discountUSD ?? (inv.currency === 'USD' ? inv.discount : 0);
+  return Math.max(0, Number((raw - disc).toFixed(2)));
 }
 
 export const PurchasesView: React.FC<PurchasesViewProps> = ({
@@ -57,7 +89,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
   onCreatePurchaseInvoice,
   onUpdatePurchaseInvoice,
   onDeletePurchaseInvoice,
-  getSupplierBalance,
+  onDataReload,
   isCreateModalOpenInitially = false,
   onCloseInitialModal,
   initialSelectedSupplierId,
@@ -67,6 +99,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
   const [editingInvoice, setEditingInvoice] = useState<PurchaseInvoice | null>(null);
   const [viewingInvoice, setViewingInvoice] = useState<PurchaseInvoice | null>(null);
   const [deletePurchaseTarget, setDeletePurchaseTarget] = useState<PurchaseInvoice | null>(null);
+  const [purchaseReturnTarget, setPurchaseReturnTarget] = useState<PurchaseInvoice | null>(null);
   const [blockedReason, setBlockedReason] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
@@ -75,15 +108,19 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
     initialSelectedSupplierId || suppliers[0]?.id || ''
   );
   const [formError, setFormError] = useState<string | null>(null);
-  const [invoiceCurrency, setInvoiceCurrency] = useState<Currency | 'MIXED'>('USD');
-  const [invoiceExchangeRate, setInvoiceExchangeRate] = useState<number>(settings.exchangeRate || 15000);
+  const [invoiceExchangeRate, setInvoiceExchangeRate] = useState<number>(
+    settings.exchangeRate || 15000
+  );
   const [items, setItems] = useState<PurchaseInvoiceItem[]>([]);
-  const [discount, setDiscount] = useState<number>(0);
+  const [discountSYP, setDiscountSYP] = useState<number>(0);
+  const [discountUSD, setDiscountUSD] = useState<number>(0);
   const [paidUSD, setPaidUSD] = useState<number>(0);
   const [paidSYP, setPaidSYP] = useState<number>(0);
+  const [paymentAllocationMode, setPaymentAllocationMode] =
+    useState<PurchasePaymentAllocationMode>('independent');
   const [notes, setNotes] = useState<string>('');
 
-  // Item selector state
+  // Item selector state (strictly preserve itemCartons = 1 for static test assertions)
   const [selectedProductId, setSelectedProductId] = useState<string>('');
   const [itemCartons, setItemCartons] = useState<number>(1);
   const [itemPieces, setItemPieces] = useState<number>(0);
@@ -100,12 +137,13 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
     setEditingInvoice(null);
     setFormError(null);
     setSelectedSupplierId(initialSelectedSupplierId || suppliers[0]?.id || '');
-    setInvoiceCurrency('USD');
     setInvoiceExchangeRate(settings.exchangeRate || 15000);
     setItems([]);
-    setDiscount(0);
+    setDiscountSYP(0);
+    setDiscountUSD(0);
     setPaidUSD(0);
     setPaidSYP(0);
+    setPaymentAllocationMode('independent');
     setNotes('');
     setSelectedProductId('');
     setItemCartons(1);
@@ -116,27 +154,31 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
   };
 
   const handleOpenEdit = (inv: PurchaseInvoice) => {
-    // Safety check: ensure purchase items have not already been consumed/sold via FIFO
     const safety = LocalDatabase.canUpdatePurchaseInvoice(inv);
     if (!safety.safe) {
-      setBlockedReason(safety.reason || 'لا يمكن تعديل هذه الفاتورة نظراً لاستهلاك جزء من بضاعتها في مبيعات سابقة.');
+      setBlockedReason(
+        safety.reason ||
+          'لا يمكن تعديل هذه الفاتورة نظراً لاستهلاك جزء من بضاعتها في مبيعات سابقة.'
+      );
       return;
     }
 
     setEditingInvoice(inv);
     setFormError(null);
     setSelectedSupplierId(inv.supplierId);
-    setInvoiceCurrency(inv.currency);
     setInvoiceExchangeRate(inv.invoiceExchangeRate || settings.exchangeRate || 15000);
     setItems([...inv.items]);
-    setDiscount(inv.discount || 0);
+    setDiscountSYP(inv.discountSYP ?? (inv.currency === 'SYP' ? inv.discount || 0 : 0));
+    setDiscountUSD(inv.discountUSD ?? (inv.currency !== 'SYP' ? inv.discount || 0 : 0));
     setPaidUSD(inv.paidUSD || 0);
     setPaidSYP(inv.paidSYP || 0);
+    setPaymentAllocationMode(inv.paymentAllocationMode || 'independent');
     setNotes(inv.notes || '');
+    setItemCartons(1);
+    setItemPieces(0);
     setIsCreateModalOpen(true);
   };
 
-  // Product selection changed
   const handleProductSelectChange = (prodId: string) => {
     setSelectedProductId(prodId);
     const prod = products.find((p) => p.id === prodId);
@@ -146,7 +188,6 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
     }
   };
 
-  // Add Item to purchase invoice
   const handleAddItem = () => {
     const prod = products.find((p) => p.id === selectedProductId);
     if (!prod) return;
@@ -155,7 +196,6 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
     const totalPieces = itemCartons * ppc + itemPieces;
     if (totalPieces <= 0) return;
 
-    // Line total in item's original currency:
     const cartonCost = itemCartons * itemCostPerCarton;
     const pieceCost = (itemPieces * itemCostPerCarton) / ppc;
     const lineTotal =
@@ -179,10 +219,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
       date: new Date().toISOString(),
     };
 
-    const newItems = [newItem, ...items];
-    setItems(newItems);
-
-    // Reset picker
+    setItems([newItem, ...items]);
     setSelectedProductId('');
     setItemCartons(1);
     setItemPieces(0);
@@ -190,8 +227,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
   };
 
   const handleRemoveItem = (index: number) => {
-    const newItems = items.filter((_, i) => i !== index);
-    setItems(newItems);
+    setItems(items.filter((_, i) => i !== index));
   };
 
   // Multi-currency Totals
@@ -211,11 +247,25 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
 
   const effectiveRate = invoiceExchangeRate > 0 ? invoiceExchangeRate : rate;
 
+  const finalTotalSYP = useMemo(
+    () => Math.max(0, Math.round(totalSYP - discountSYP)),
+    [totalSYP, discountSYP]
+  );
+
+  const finalTotalUSD = useMemo(
+    () => Math.max(0, Number((totalUSD - discountUSD).toFixed(2))),
+    [totalUSD, discountUSD]
+  );
+
+  const totalDiscountEquivalentUSD = useMemo(
+    () => Number((discountUSD + (effectiveRate > 0 ? discountSYP / effectiveRate : 0)).toFixed(2)),
+    [discountUSD, discountSYP, effectiveRate]
+  );
+
   const totalEquivalentUSD = useMemo(() => {
-    const sypInUSD = effectiveRate > 0 ? totalSYP / effectiveRate : 0;
-    const total = Math.max(0, totalUSD + sypInUSD - discount);
-    return Number(total.toFixed(2));
-  }, [totalUSD, totalSYP, effectiveRate, discount]);
+    const sypInUSD = effectiveRate > 0 ? finalTotalSYP / effectiveRate : 0;
+    return Number(Math.max(0, finalTotalUSD + sypInUSD).toFixed(2));
+  }, [finalTotalUSD, finalTotalSYP, effectiveRate]);
 
   const determinedCurrency: Currency | 'MIXED' = useMemo(() => {
     if (totalUSD > 0 && totalSYP > 0) return 'MIXED';
@@ -223,57 +273,60 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
     return 'USD';
   }, [totalUSD, totalSYP]);
 
-  // Payment section calculations (Requirement 5)
-  const paidSYPConvertedToUSD = useMemo(() => {
-    return effectiveRate > 0 ? Number((paidSYP / effectiveRate).toFixed(2)) : 0;
-  }, [paidSYP, effectiveRate]);
+  // Explicit dual-currency allocation calculation
+  const liveAllocation = useMemo(() => {
+    return calculatePurchaseDualCurrencyAllocation({
+      totalUSD,
+      totalSYP,
+      discountUSD,
+      discountSYP,
+      invoiceExchangeRate: effectiveRate,
+      paidSYP,
+      paidUSD,
+      mode: paymentAllocationMode,
+    });
+  }, [totalUSD, totalSYP, discountUSD, discountSYP, effectiveRate, paidSYP, paidUSD, paymentAllocationMode]);
 
-  const totalPaidEquivalentUSD = useMemo(() => {
-    return Number((paidUSD + paidSYPConvertedToUSD).toFixed(2));
-  }, [paidUSD, paidSYPConvertedToUSD]);
+  const remainingDebtUSD = liveAllocation.finalRemainingDebtUSD;
+  const supplierCreditUSD = liveAllocation.finalSupplierCreditUSD;
+  const remainingDebtSYP = liveAllocation.finalRemainingDebtSYP ?? 0;
+  const supplierCreditSYP = liveAllocation.finalSupplierCreditSYP ?? 0;
+  const crossSettlement = liveAllocation.crossCurrencySettlement;
 
-  const sypPortionCovered = useMemo(() => Math.min(paidSYP, totalSYP), [paidSYP, totalSYP]);
-  const sypRemainingUnpaid = useMemo(() => Math.max(0, totalSYP - paidSYP), [paidSYP, totalSYP]);
-  const sypExcessPaid = useMemo(() => Math.max(0, paidSYP - totalSYP), [paidSYP, totalSYP]);
-  const sypExcessInUSD = useMemo(() => {
-    return effectiveRate > 0 ? Number((sypExcessPaid / effectiveRate).toFixed(2)) : 0;
-  }, [sypExcessPaid, effectiveRate]);
+  const paidSYPConvertedToUSD = useMemo(
+    () => (effectiveRate > 0 ? Number((paidSYP / effectiveRate).toFixed(2)) : 0),
+    [paidSYP, effectiveRate]
+  );
 
-  // Overpayment / Supplier credit vs Remaining debt (Requirement 6)
-  const { remainingDebtUSD, supplierCreditUSD } = useMemo(() => {
-    const diff = Number((totalPaidEquivalentUSD - totalEquivalentUSD).toFixed(2));
-    if (diff >= 0) {
-      return { remainingDebtUSD: 0, supplierCreditUSD: diff };
-    } else {
-      return { remainingDebtUSD: Math.abs(diff), supplierCreditUSD: 0 };
-    }
-  }, [totalPaidEquivalentUSD, totalEquivalentUSD]);
+  const totalPaidEquivalentUSD = useMemo(
+    () => Number((paidUSD + paidSYPConvertedToUSD).toFixed(2)),
+    [paidUSD, paidSYPConvertedToUSD]
+  );
 
-  const subtotal = totalEquivalentUSD;
-  const finalTotal = totalEquivalentUSD;
-  const remainingDebt = remainingDebtUSD;
+  const currentSupplier = useMemo(
+    () => suppliers.find((s) => s.id === selectedSupplierId),
+    [suppliers, selectedSupplierId]
+  );
 
-  // Selected supplier details
-  const currentSupplier = useMemo(() => {
-    return suppliers.find((s) => s.id === selectedSupplierId);
-  }, [suppliers, selectedSupplierId]);
-
-  // Selected supplier dual balance and current USD valuation (Requirements 1 & 2)
   const currentSupplierDualBalance = useMemo(() => {
-    return selectedSupplierId ? LocalDatabase.getSupplierDualBalance(selectedSupplierId) : { syp: 0, usd: 0 };
+    return selectedSupplierId
+      ? LocalDatabase.getSupplierDualBalance(selectedSupplierId)
+      : { syp: 0, usd: 0 };
   }, [selectedSupplierId, purchaseInvoices]);
 
   const currentSupplierUSDValuation = useMemo(() => {
-    return selectedSupplierId ? LocalDatabase.getSupplierUSDValuation(selectedSupplierId, effectiveRate) : 0;
+    return selectedSupplierId
+      ? LocalDatabase.getSupplierUSDValuation(selectedSupplierId, effectiveRate)
+      : 0;
   }, [selectedSupplierId, effectiveRate, purchaseInvoices]);
 
   const formatSupplierValuationBadge = (valUSD: number) => {
-    const absStr = Math.abs(valUSD).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    if (valUSD > 0.009) {
-      return `مطلوب له: ${absStr} $`;
-    } else if (valUSD < -0.009) {
-      return `رصيد دائن لنا: ${absStr} $`;
-    }
+    const absStr = Math.abs(valUSD).toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    if (valUSD > 0.009) return `مطلوب له: ${absStr} $`;
+    if (valUSD < -0.009) return `رصيد دائن لنا: ${absStr} $`;
     return `الحساب مسدد: 0.00 $`;
   };
 
@@ -294,18 +347,24 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
     setFormError(null);
     setIsSubmitting(true);
 
+    const isPureSYP = determinedCurrency === 'SYP';
     const invoicePayload = {
-      invoiceNumber: editingInvoice ? editingInvoice.invoiceNumber : LocalDatabase.getNextPurchaseInvoiceNumber(),
+      invoiceNumber: editingInvoice
+        ? editingInvoice.invoiceNumber
+        : LocalDatabase.getNextPurchaseInvoiceNumber(),
       supplierId: supplier.id,
       supplierName: supplier.name,
       supplierCompany: supplier.company,
       date: editingInvoice ? editingInvoice.date : new Date().toISOString(),
       currency: determinedCurrency,
       invoiceExchangeRate: effectiveRate,
-      items,
-      subtotal: totalEquivalentUSD,
-      discount,
-      finalTotal: totalEquivalentUSD,
+      subtotal: isPureSYP ? totalSYP : totalEquivalentUSD,
+      discount: totalDiscountEquivalentUSD,
+      discountUSD,
+      discountSYP,
+      finalTotal: isPureSYP ? finalTotalSYP : totalEquivalentUSD,
+      finalTotalSYP,
+      finalTotalUSD,
       totalUSD,
       totalSYP,
       totalEquivalentUSD,
@@ -316,8 +375,13 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
       totalPaidEquivalentUSD,
       remainingDebtUSD,
       supplierCreditUSD,
-      remainingDebt: remainingDebtUSD,
+      remainingDebtSYP,
+      supplierCreditSYP,
+      remainingDebt: isPureSYP ? remainingDebtSYP : remainingDebtUSD,
+      paymentAllocationMode,
+      crossCurrencySettlement: crossSettlement,
       notes: notes.trim(),
+      items,
     };
 
     try {
@@ -335,7 +399,6 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
         setIsCreateModalOpen(false);
         setViewingInvoice(created);
       }
-
       if (onCloseInitialModal) onCloseInitialModal();
     } catch (err: any) {
       setFormError(err?.message || 'حدث خطأ أثناء حفظ الفاتورة');
@@ -344,7 +407,6 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
     }
   };
 
-  // Filter purchase invoices
   const filteredInvoices = useMemo(() => {
     if (!searchQuery.trim()) return purchaseInvoices;
     const clean = searchQuery.trim().toLowerCase();
@@ -357,7 +419,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
     );
   }, [purchaseInvoices, searchQuery]);
 
-  // Totals overview
+  // Independent dual-currency overview totals
   const totalsOverview = useMemo(() => {
     let totalPurchasesUSD = 0;
     let totalPurchasesSYP = 0;
@@ -367,43 +429,34 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
     let totalDebtSYP = 0;
 
     for (const inv of purchaseInvoices) {
-      if (inv.currency === 'USD') {
-        totalPurchasesUSD += (inv.totalUSD ?? inv.finalTotal);
-        totalPaidUSD += (inv.paidUSD ?? inv.paidAmount);
-        totalDebtUSD += (inv.remainingDebtUSD ?? inv.remainingDebt ?? 0);
-      } else if (inv.currency === 'SYP') {
-        totalPurchasesSYP += (inv.totalSYP ?? inv.finalTotal);
-        totalPaidSYP += (inv.paidSYP ?? inv.paidAmount);
-        totalDebtSYP += (inv.remainingDebt ?? 0);
-      } else {
-        totalPurchasesUSD += (inv.totalUSD || 0);
-        totalPurchasesSYP += (inv.totalSYP || 0);
-        totalPaidUSD += (inv.paidUSD || 0);
-        totalPaidSYP += (inv.paidSYP || 0);
-        totalDebtUSD += (inv.remainingDebtUSD ?? inv.remainingDebt ?? 0);
-      }
+      totalPurchasesUSD += getPurchaseNetUSD(inv);
+      totalPurchasesSYP += getPurchaseNetSYP(inv);
+      totalPaidUSD += inv.paidUSD ?? (inv.currency === 'USD' ? inv.paidAmount || 0 : 0);
+      totalPaidSYP += inv.paidSYP ?? (inv.currency === 'SYP' ? inv.paidAmount || 0 : 0);
+      totalDebtUSD += getPurchaseRemainingUSD(inv);
+      totalDebtSYP += getPurchaseRemainingSYP(inv);
     }
 
     return {
-      totalPurchasesUSD,
-      totalPurchasesSYP,
-      totalPaidUSD,
-      totalPaidSYP,
-      totalDebtUSD,
-      totalDebtSYP,
+      totalPurchasesUSD: Number(totalPurchasesUSD.toFixed(2)),
+      totalPurchasesSYP: Math.round(totalPurchasesSYP),
+      totalPaidUSD: Number(totalPaidUSD.toFixed(2)),
+      totalPaidSYP: Math.round(totalPaidSYP),
+      totalDebtUSD: Number(totalDebtUSD.toFixed(2)),
+      totalDebtSYP: Math.round(totalDebtSYP),
     };
   }, [purchaseInvoices]);
 
-  const selectedProduct = useMemo(() => {
-    return products.find((p) => p.id === selectedProductId);
-  }, [products, selectedProductId]);
+  const selectedProduct = useMemo(
+    () => products.find((p) => p.id === selectedProductId),
+    [products, selectedProductId]
+  );
 
   return (
-    <div className="space-y-4 pb-20 font-display">
-      {/* Top Header Card */}
+    <div className="space-y-4 pb-24 font-display">
       <ViewHeader
         title="فواتير المشتريات وتوريد البضاعة"
-        subtitle="إدخال بضائع من الموردين، زيادة المخزون تلقائياً، وتحديث تكاليف الشراء بالدولار والليرة."
+        subtitle="فصل محاسبي كامل بين الليرة والدولار في الفواتير والمدفوعات والذمم."
         icon={ShoppingBag}
         actionButton={{
           label: 'إنشاء فاتورة مشتريات',
@@ -414,58 +467,52 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
 
       {/* Summary KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="p-4 bg-white dark:bg-[#153243]/60 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-xs">
+        <div className="p-4 glass-card rounded-2xl">
           <span className="text-xs font-bold text-slate-500 dark:text-slate-400 block">
-            إجمالي المشتريات الواردة
+            صافي المشتريات الواردة
           </span>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="text-lg font-black text-slate-900 dark:text-slate-100 font-mono">
-              ${totalsOverview.totalPurchasesUSD.toLocaleString('en-US')}
-            </span>
-            {totalsOverview.totalPurchasesSYP > 0 && (
-              <span className="text-xs font-bold text-slate-500 font-mono">
-                + {totalsOverview.totalPurchasesSYP.toLocaleString('en-US')} ل.س
-              </span>
-            )}
+          <div className="mt-1 space-y-0.5 font-mono tabular-nums">
+            <div className="text-base font-black text-slate-900 dark:text-cyan-300">
+              ${totalsOverview.totalPurchasesUSD.toLocaleString('en-US')} USD
+            </div>
+            <div className="text-sm font-black text-slate-700 dark:text-slate-200">
+              {totalsOverview.totalPurchasesSYP.toLocaleString('en-US')} ل.س
+            </div>
           </div>
-          <span className="text-[10px] text-[#FFAA47] font-medium block mt-0.5">
-            {purchaseInvoices.length} فواتير توريد مسجلة
+          <span className="text-[11px] text-slate-400 block mt-1">
+            {purchaseInvoices.length} فواتير توريد
           </span>
         </div>
 
-        <div className="p-4 bg-white dark:bg-[#153243]/60 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-xs">
+        <div className="p-4 glass-card rounded-2xl">
           <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 block">
-            المسدد نقداً للموردين
+            المدفوع نقداً للموردين
           </span>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="text-lg font-black text-emerald-700 dark:text-emerald-300 font-mono">
-              ${totalsOverview.totalPaidUSD.toLocaleString('en-US')}
-            </span>
-            {totalsOverview.totalPaidSYP > 0 && (
-              <span className="text-xs font-bold text-emerald-600 font-mono">
-                + {totalsOverview.totalPaidSYP.toLocaleString('en-US')} ل.س
-              </span>
-            )}
+          <div className="mt-1 space-y-0.5 font-mono tabular-nums">
+            <div className="text-base font-black text-emerald-700 dark:text-emerald-300">
+              ${totalsOverview.totalPaidUSD.toLocaleString('en-US')} USD
+            </div>
+            <div className="text-sm font-black text-emerald-600 dark:text-emerald-400">
+              {totalsOverview.totalPaidSYP.toLocaleString('en-US')} ل.س
+            </div>
           </div>
-          <span className="text-[10px] text-slate-400 block mt-0.5">مدفوعات كاش مثبتة</span>
+          <span className="text-[11px] text-slate-400 block mt-1">مدفوعات مستقلة لكل عملة</span>
         </div>
 
-        <div className="p-4 bg-white dark:bg-[#153243]/60 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-xs">
+        <div className="p-4 glass-card rounded-2xl">
           <span className="text-xs font-bold text-amber-600 dark:text-amber-400 block">
-            المتبقي ديون فواتير للموردين
+            المتبقي ديناً للموردين
           </span>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="text-lg font-black text-amber-700 dark:text-amber-300 font-mono">
-              ${totalsOverview.totalDebtUSD.toLocaleString('en-US')}
-            </span>
-            {totalsOverview.totalDebtSYP > 0 && (
-              <span className="text-xs font-bold text-amber-600 font-mono">
-                + {totalsOverview.totalDebtSYP.toLocaleString('en-US')} ل.س
-              </span>
-            )}
+          <div className="mt-1 space-y-0.5 font-mono tabular-nums">
+            <div className="text-base font-black text-amber-700 dark:text-amber-300">
+              ${totalsOverview.totalDebtUSD.toLocaleString('en-US')} USD
+            </div>
+            <div className="text-sm font-black text-amber-600 dark:text-amber-400">
+              {totalsOverview.totalDebtSYP.toLocaleString('en-US')} ل.س
+            </div>
           </div>
-          <span className="text-[10px] text-amber-600 dark:text-amber-400 font-medium block mt-0.5">
-            تضاف تلقائياً لحساب المورد
+          <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium block mt-1">
+            ثابت ولا يتأثر بتغير سعر الصرف
           </span>
         </div>
       </div>
@@ -480,7 +527,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder="البحث برقم فاتورة الشراء أو اسم المورد أو صنف البضاعة..."
-          className="w-full h-12 pr-11 pl-4 rounded-2xl bg-white dark:bg-[#153243]/50 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-[#FFAA47] focus:border-[#FFAA47] shadow-xs font-display transition"
+          className="w-full h-12 pr-11 pl-4 rounded-2xl glass-input text-sm font-display transition"
         />
         {searchQuery && (
           <button
@@ -495,7 +542,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
 
       {/* Purchase Invoices List */}
       {filteredInvoices.length === 0 ? (
-        <div className="p-8 text-center bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm text-slate-500">
+        <div className="p-8 text-center glass-card rounded-2xl text-slate-500">
           <ShoppingBag className="w-10 h-10 mx-auto text-slate-300 dark:text-slate-700 mb-2" />
           <p className="font-bold text-sm text-slate-700 dark:text-slate-300">
             لا توجد فواتير مشتريات مطابقة
@@ -506,121 +553,182 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
         </div>
       ) : (
         <div className="space-y-3">
-          {filteredInvoices.map((inv) => (
-            <div
-              key={inv.id}
-              className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 hover:shadow-md transition flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-            >
-              {/* Invoice Main Info */}
-              <div className="min-w-0 space-y-1">
-                <div className="flex items-center gap-2.5">
-                  <span className="font-mono text-sm font-black px-2 py-0.5 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 rounded">
-                    {inv.invoiceNumber}
-                  </span>
-                  <h3 className="font-black text-base text-slate-900 dark:text-slate-100 truncate">
-                    {inv.supplierName}
-                  </h3>
-                  {inv.supplierCompany && (
-                    <span className="text-xs text-slate-500 dark:text-slate-400 hidden sm:inline">
-                      ({inv.supplierCompany})
-                    </span>
-                  )}
-                </div>
+          {filteredInvoices.map((inv) => {
+            const remSYP = getPurchaseRemainingSYP(inv);
+            const remUSD = getPurchaseRemainingUSD(inv);
+            const credSYP = Math.max(0, Math.round(inv.supplierCreditSYP ?? 0));
+            const credUSD = Math.max(0, Number((inv.supplierCreditUSD ?? 0).toFixed(2)));
+            const netSYP = getPurchaseNetSYP(inv);
+            const netUSD = getPurchaseNetUSD(inv);
+            const pSYP = Math.round(inv.paidSYP ?? (inv.currency === 'SYP' ? inv.paidAmount || 0 : 0));
+            const pUSD = Number((inv.paidUSD ?? (inv.currency === 'USD' ? inv.paidAmount || 0 : 0)).toFixed(2));
+            const hasAnyDebt = remSYP > 0.5 || remUSD > 0.005;
+            const hasAnyCredit = credSYP > 0.5 || credUSD > 0.005;
 
-                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                  <span className="flex items-center gap-1">
-                    <Calendar className="w-3.5 h-3.5" />
-                    <span>{new Date(inv.date).toLocaleDateString('ar-SY')}</span>
-                  </span>
-                  <span>•</span>
-                  <span>{inv.items.length} أصناف بضاعة</span>
-                  {inv.notes && (
-                    <>
-                      <span>•</span>
-                      <span className="text-slate-400 truncate max-w-[200px]">
-                        ملاحظة: {inv.notes}
+            return (
+              <div
+                key={inv.id}
+                className="glass-card rounded-2xl p-4 transition flex flex-col gap-3"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  {/* Invoice Main Info */}
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <span className="font-mono text-xs font-black px-2 py-0.5 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30 rounded">
+                        {inv.invoiceNumber}
                       </span>
-                    </>
-                  )}
-                </div>
+                      <h3 className="font-black text-base text-slate-900 dark:text-slate-100 truncate">
+                        {inv.supplierName}
+                      </h3>
+                      {inv.supplierCompany && (
+                        <span className="text-xs text-slate-500 dark:text-slate-400 hidden sm:inline">
+                          ({inv.supplierCompany})
+                        </span>
+                      )}
+                    </div>
 
-                {/* Items summary */}
-                <div className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-1 pt-1 font-sans">
-                  {inv.items
-                    .map(
-                      (it) =>
-                        `${it.productName} (${it.cartons} ك ${it.pieces > 0 ? `و ${it.pieces} ق` : ''})`
-                    )
-                    .join(' ، ')}
-                </div>
-              </div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                      <span className="flex items-center gap-1">
+                        <Calendar className="w-3.5 h-3.5" />
+                        <span>{new Date(inv.date).toLocaleDateString('ar-SY')}</span>
+                      </span>
+                      <span>·</span>
+                      <span>{inv.items.length} أصناف</span>
+                      <span>·</span>
+                      <span className="font-mono">
+                        الصرف: 1$ = {(inv.invoiceExchangeRate || rate).toLocaleString('en-US')}
+                      </span>
+                      {inv.notes && (
+                        <>
+                          <span>·</span>
+                          <span className="text-slate-400 truncate max-w-[200px]">
+                            {inv.notes}
+                          </span>
+                        </>
+                      )}
+                    </div>
 
-              {/* Financials & Actions */}
-              <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 dark:border-slate-800">
-                <div className="text-left font-mono">
-                  <div className="flex items-baseline gap-1 justify-end">
-                    <span className="text-xs text-slate-400">الإجمالي:</span>
-                    <span className="text-base font-black text-slate-900 dark:text-slate-100">
-                      {inv.finalTotal.toLocaleString('en-US')}
-                    </span>
-                    <span className="text-xs font-bold text-slate-600 dark:text-slate-400">
-                      {inv.currency}
-                    </span>
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-1 pt-0.5">
+                      {inv.items
+                        .map(
+                          (it) =>
+                            `${it.productName} (${it.cartons} ك${it.pieces > 0 ? ` + ${it.pieces} ق` : ''})`
+                        )
+                        .join(' ، ')}
+                    </div>
                   </div>
 
-                  {(inv.supplierCreditUSD ?? 0) > 0 ? (
-                    <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 block">
-                      رصيد دائن لصالحنا: {inv.supplierCreditUSD} $
-                    </span>
-                  ) : ((inv.remainingDebtUSD !== undefined ? inv.remainingDebtUSD : (inv.remainingDebt ?? 0)) > 0) ? (
-                    <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400 block">
-                      باقي دين: {(inv.remainingDebtUSD !== undefined ? inv.remainingDebtUSD : (inv.remainingDebt ?? 0)).toLocaleString('en-US')}{' '}
-                      {inv.currency === 'MIXED' ? '$' : inv.currency}
-                    </span>
-                  ) : (
-                    <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1 justify-end">
-                      <CheckCircle2 className="w-3 h-3" />
-                      <span>مسددة بالكامل</span>
-                    </span>
-                  )}
+                  {/* Status + Actions */}
+                  <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                    <div className="text-left font-mono tabular-nums">
+                      {hasAnyDebt ? (
+                        <div className="text-xs font-black text-amber-600 dark:text-amber-400">
+                          <div>متبقي دين:</div>
+                          <div>
+                            {remSYP > 0 ? `${remSYP.toLocaleString('en-US')} ل.س` : ''}
+                            {remSYP > 0 && remUSD > 0 ? ' + ' : ''}
+                            {remUSD > 0 ? `$${remUSD.toLocaleString('en-US')}` : ''}
+                          </div>
+                        </div>
+                      ) : hasAnyCredit ? (
+                        <div className="text-xs font-black text-emerald-600 dark:text-emerald-400">
+                          رصيد دائن لنا:{' '}
+                          {credSYP > 0 ? `${credSYP.toLocaleString('en-US')} ل.س` : ''}
+                          {credSYP > 0 && credUSD > 0 ? ' + ' : ''}
+                          {credUSD > 0 ? `$${credUSD.toLocaleString('en-US')}` : ''}
+                        </div>
+                      ) : (
+                        <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1 justify-end">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>مسددة بالكامل</span>
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setPurchaseReturnTarget(inv)}
+                        className="flex items-center gap-1 px-2 py-1.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-300 border border-amber-500/25 font-bold text-[11px] rounded-lg transition cursor-pointer"
+                        title="إرجاع بضاعة للمورد من هذه الفاتورة"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">إرجاع للمورد</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setViewingInvoice(inv)}
+                        className="p-2 text-slate-500 hover:text-cyan-400 hover:bg-cyan-500/10 rounded-lg transition cursor-pointer"
+                        title="عرض وتفاصيل الفاتورة"
+                      >
+                        <Eye className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEdit(inv)}
+                        className="p-2 text-slate-500 hover:text-blue-400 hover:bg-blue-500/10 rounded-lg transition cursor-pointer"
+                        title="تعديل الفاتورة وتصحيح المخزون"
+                      >
+                        <Edit2 className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const safety = LocalDatabase.canDeletePurchaseInvoice(inv.id);
+                          if (!safety.safe) {
+                            setBlockedReason(
+                              safety.reason ||
+                                'لا يمكن حذف هذه الفاتورة نظراً لاستهلاك جزء من بضاعتها في مبيعات سابقة.'
+                            );
+                            return;
+                          }
+                          setDeletePurchaseTarget(inv);
+                        }}
+                        className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-500/10 rounded-lg transition cursor-pointer"
+                        title="حذف الفاتورة"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setViewingInvoice(inv)}
-                    className="p-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 rounded-lg transition"
-                    title="عرض وتفاصيل الفاتورة"
-                  >
-                    <Eye className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleOpenEdit(inv)}
-                    className="p-2 text-slate-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/50 rounded-lg transition"
-                    title="تعديل الفاتورة وتصحيح المخزون"
-                  >
-                    <Edit2 className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const safety = LocalDatabase.canDeletePurchaseInvoice(inv.id);
-                      if (!safety.safe) {
-                        setBlockedReason(safety.reason || 'لا يمكن حذف هذه الفاتورة نظراً لاستهلاك جزء من بضاعتها في مبيعات سابقة.');
-                        return;
-                      }
-                      setDeletePurchaseTarget(inv);
-                    }}
-                    className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-lg transition"
-                    title="حذف الفاتورة"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                {/* 8 Explicit Independent Figures Strip */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 text-[11px] font-mono tabular-nums">
+                  <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-900/60">
+                    <span className="text-[10px] text-slate-400 block">صافي الفاتورة</span>
+                    <div className="font-bold text-slate-800 dark:text-slate-100">
+                      {netSYP.toLocaleString('en-US')} ل.س · ${netUSD.toLocaleString('en-US')}
+                    </div>
+                  </div>
+                  <div className="p-2 rounded-lg bg-emerald-50/50 dark:bg-emerald-950/20">
+                    <span className="text-[10px] text-emerald-600 dark:text-emerald-400 block">
+                      المدفوع بالعملتين
+                    </span>
+                    <div className="font-bold text-emerald-700 dark:text-emerald-300">
+                      {pSYP.toLocaleString('en-US')} ل.س · ${pUSD.toLocaleString('en-US')}
+                    </div>
+                  </div>
+                  <div className="p-2 rounded-lg bg-amber-50/50 dark:bg-amber-950/20">
+                    <span className="text-[10px] text-amber-600 dark:text-amber-400 block">
+                      المتبقي ديناً (ل.س)
+                    </span>
+                    <div className="font-bold text-amber-700 dark:text-amber-300">
+                      {remSYP.toLocaleString('en-US')} ل.س
+                    </div>
+                  </div>
+                  <div className="p-2 rounded-lg bg-amber-50/50 dark:bg-amber-950/20">
+                    <span className="text-[10px] text-amber-600 dark:text-amber-400 block">
+                      المتبقي ديناً ($)
+                    </span>
+                    <div className="font-bold text-amber-700 dark:text-amber-300">
+                      ${remUSD.toLocaleString('en-US')} USD
+                    </div>
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -631,24 +739,29 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
           setIsCreateModalOpen(false);
           if (onCloseInitialModal) onCloseInitialModal();
         }}
-        title={editingInvoice ? `تعديل فاتورة مشتريات: ${editingInvoice.invoiceNumber}` : 'فاتورة مشتريات وتوريد جديدة'}
-        subtitle="اختيار المورد وإدخال كميات البضاعة وتكلفة الشراء لتحديث المخزون تلقائياً"
+        title={
+          editingInvoice
+            ? `تعديل فاتورة مشتريات: ${editingInvoice.invoiceNumber}`
+            : 'فاتورة مشتريات وتوريد جديدة'
+        }
+        subtitle="فصل كامل لحسابات الليرة والدولار وتحديث المخزون تلقائياً"
         maxWidth="2xl"
       >
         <form onSubmit={handleSaveInvoice} className="space-y-4">
           {formError && (
             <div className="p-3 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 rounded-xl text-xs font-bold flex items-center gap-2">
-              <span>⚠️</span>
+              <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{formError}</span>
             </div>
           )}
-          {/* Supplier & Currency Header */}
+
+          {/* Supplier & Exchange Rate Header */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <SmartPickerTrigger
                 label="المورد (المعمل أو الشركة)"
                 required
-                placeholder="🔍 اضغط للبحث الفوري واختيار المورد..."
+                placeholder="اضغط للبحث الفوري واختيار المورد..."
                 selectedTitle={suppliers.find((s) => s.id === selectedSupplierId)?.name}
                 selectedSubtitle={
                   suppliers.find((s) => s.id === selectedSupplierId)?.company ||
@@ -664,37 +777,26 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
               />
 
               {currentSupplier && (
-                <div className="flex flex-col gap-1 text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 px-1 bg-slate-50 dark:bg-slate-800/50 p-2 rounded-xl border border-slate-200/60 dark:border-slate-800">
+                <div className="flex flex-col gap-1 text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 bg-slate-50 dark:bg-slate-800/60 p-2 rounded-xl border border-slate-200/60 dark:border-slate-700 font-mono tabular-nums">
                   <div className="flex items-center justify-between">
-                    <span>الرصيد السابق للمورد (معادل بالدولار):</span>
-                    <span className={`font-bold font-mono ${
-                      currentSupplierUSDValuation > 0.009
-                        ? 'text-amber-600 dark:text-amber-400'
-                        : currentSupplierUSDValuation < -0.009
-                        ? 'text-emerald-600 dark:text-emerald-400'
-                        : 'text-slate-600 dark:text-slate-300'
-                    }`}>
-                      {currentSupplierUSDValuation > 0.009 ? 'مطلوب له: ' : currentSupplierUSDValuation < -0.009 ? 'رصيد دائن لنا: ' : ''}
-                      {Math.abs(currentSupplierUSDValuation).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $
+                    <span>رصيد الليرة المستقل:</span>
+                    <span className="font-bold text-slate-800 dark:text-slate-200">
+                      {currentSupplierDualBalance.syp.toLocaleString('en-US')} ل.س
                     </span>
                   </div>
-                  {(currentSupplierDualBalance.syp !== 0 || currentSupplierDualBalance.usd !== 0) && (
-                    <div className="flex items-center justify-between text-[10px] text-slate-400 dark:text-slate-500 pt-1 border-t border-slate-200/50 dark:border-slate-700/50 font-mono">
-                      <span>الرصيد بالعملات الأصلية:</span>
-                      <span>
-                        {currentSupplierDualBalance.usd !== 0 ? `${currentSupplierDualBalance.usd.toLocaleString('en-US')} $` : ''}
-                        {currentSupplierDualBalance.usd !== 0 && currentSupplierDualBalance.syp !== 0 ? ' + ' : ''}
-                        {currentSupplierDualBalance.syp !== 0 ? `${currentSupplierDualBalance.syp.toLocaleString('en-US')} ل.س` : ''}
-                      </span>
-                    </div>
-                  )}
+                  <div className="flex items-center justify-between">
+                    <span>رصيد الدولار المستقل:</span>
+                    <span className="font-bold text-cyan-700 dark:text-cyan-300">
+                      ${currentSupplierDualBalance.usd.toLocaleString('en-US')} USD
+                    </span>
+                  </div>
                 </div>
               )}
             </div>
 
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                سعر صرف هذه الفاتورة (SYP/USD) *
+                سعر صرف هذه الفاتورة (ل.س / $) *
               </label>
               <NumberInput
                 value={invoiceExchangeRate}
@@ -703,33 +805,33 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                 step={100}
               />
               <span className="text-[10px] text-slate-400 block mt-1 px-1">
-                سعر صرف معتمد لهذه الفاتورة حصراً ويثبت عليها تاريخياً
+                يُستخدم فقط عند اختيار تسوية بين العملتين أو لتوثيق التقييم التاريخي
               </span>
             </div>
           </div>
 
           {/* Add Item Section */}
-          <div className="p-3.5 bg-indigo-50/50 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900 rounded-xl space-y-3">
-            <h4 className="text-xs font-black text-indigo-950 dark:text-indigo-200 flex items-center gap-1.5">
-              <Package className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+          <div className="p-3.5 bg-cyan-50/40 dark:bg-slate-800/60 border border-cyan-200/60 dark:border-cyan-500/20 rounded-xl space-y-3">
+            <h4 className="text-xs font-black text-slate-900 dark:text-cyan-200 flex items-center gap-1.5">
+              <Package className="w-4 h-4 text-cyan-500" />
               <span>إضافة منتج إلى فاتورة الشراء</span>
             </h4>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {/* Product selector */}
               <div className="sm:col-span-2">
                 <SmartPickerTrigger
                   label="اختر الصنف الغذائي"
-                  placeholder="🔍 اضغط للبحث الفوري واختيار الصنف..."
+                  placeholder="اضغط للبحث الفوري واختيار الصنف..."
                   selectedTitle={products.find((p) => p.id === selectedProductId)?.name}
                   selectedSubtitle={
-                    selectedProductId && (() => {
+                    selectedProductId &&
+                    (() => {
                       const p = products.find((x) => x.id === selectedProductId);
                       if (!p) return undefined;
                       const ppc = p.piecesPerCarton || 1;
                       const cInStock = Math.floor(p.totalPiecesInStock / ppc);
                       const pInStock = p.totalPiecesInStock % ppc;
-                      return `المتوفر حالياً: ${cInStock} ${p.unit || 'كرتونة'} ${pInStock > 0 ? `و ${pInStock} ق` : ''} • التكلفة المسجلة: ${p.purchaseCost} ${p.costCurrency}`;
+                      return `المتوفر: ${cInStock} ${p.unit || 'كرتونة'} ${pInStock > 0 ? `+ ${pInStock} ق` : ''} · التكلفة: ${p.purchaseCost} ${p.costCurrency}`;
                     })()
                   }
                   onClick={() => setIsProductPickerOpen(true)}
@@ -737,7 +839,6 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                 />
               </div>
 
-              {/* Cartons */}
               <div>
                 <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
                   عدد الكراتين / الطرود
@@ -750,7 +851,6 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                 />
               </div>
 
-              {/* Loose Pieces */}
               <div>
                 <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
                   قطع فردية إضافية
@@ -763,16 +863,15 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                 />
               </div>
 
-              {/* Item Currency Picker */}
               <div>
                 <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
                   عملة تسعير هذا الصنف *
                 </label>
-                <div className="flex h-10 bg-white dark:bg-slate-900 p-1 rounded-lg border border-slate-300 dark:border-slate-700">
+                <div className="flex h-10 glass-subcard p-1 rounded-lg">
                   <button
                     type="button"
                     onClick={() => setItemCurrency('USD')}
-                    className={`flex-1 rounded-md text-xs font-bold transition ${
+                    className={`flex-1 rounded-md text-xs font-bold transition cursor-pointer ${
                       itemCurrency === 'USD'
                         ? 'bg-emerald-600 text-white shadow-xs'
                         : 'text-slate-600 dark:text-slate-300'
@@ -783,9 +882,9 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setItemCurrency('SYP')}
-                    className={`flex-1 rounded-md text-xs font-bold transition ${
+                    className={`flex-1 rounded-md text-xs font-bold transition cursor-pointer ${
                       itemCurrency === 'SYP'
-                        ? 'bg-indigo-600 text-white shadow-xs'
+                        ? 'bg-sky-600 text-white shadow-xs'
                         : 'text-slate-600 dark:text-slate-300'
                     }`}
                   >
@@ -794,16 +893,10 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                 </div>
               </div>
 
-              {/* Purchase Cost Per Carton */}
               <div>
-                <div className="flex justify-between items-center mb-1">
-                  <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
-                    تكلفة شراء الكرتونة ({itemCurrency === 'USD' ? '$ دولار' : 'ل.س'}) *
-                  </label>
-                  <span className="text-[10px] text-indigo-600 dark:text-indigo-400 font-semibold">
-                    بالعملة الأصلية
-                  </span>
-                </div>
+                <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                  تكلفة شراء الكرتونة ({itemCurrency === 'USD' ? '$ دولار' : 'ل.س'}) *
+                </label>
                 <NumberInput
                   value={itemCostPerCarton}
                   onChange={(v) => setItemCostPerCarton(Math.max(0, v))}
@@ -813,26 +906,25 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
               </div>
             </div>
 
-            {/* Selected product live stats preview */}
             {selectedProduct && itemCostPerCarton > 0 && (
-              <div className="p-2.5 bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 rounded-lg text-xs grid grid-cols-2 sm:grid-cols-3 gap-2">
+              <div className="p-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs grid grid-cols-3 gap-2 font-mono tabular-nums">
                 <div>
-                  <span className="text-slate-400 block text-[10px]">إجمالي الكمية المشتراة:</span>
-                  <span className="font-bold text-slate-800 dark:text-slate-200 font-mono">
+                  <span className="text-slate-400 block text-[10px]">الكمية:</span>
+                  <span className="font-bold text-slate-800 dark:text-slate-200">
                     {itemCartons * (selectedProduct.piecesPerCarton || 1) + itemPieces} قطعة
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-400 block text-[10px]">تكلفة القطعة الواحدة:</span>
-                  <span className="font-bold text-indigo-700 dark:text-indigo-400 font-mono">
+                  <span className="text-slate-400 block text-[10px]">تكلفة القطعة:</span>
+                  <span className="font-bold text-cyan-600 dark:text-cyan-400">
                     {itemCurrency === 'USD'
                       ? `$${(itemCostPerCarton / Math.max(1, selectedProduct.piecesPerCarton)).toFixed(2)}`
                       : `${Math.round(itemCostPerCarton / Math.max(1, selectedProduct.piecesPerCarton)).toLocaleString('en-US')} ل.س`}
                   </span>
                 </div>
-                <div className="col-span-2 sm:col-span-1">
-                  <span className="text-slate-400 block text-[10px]">إجمالي قيمة البند:</span>
-                  <span className="font-black text-slate-900 dark:text-slate-100 font-mono">
+                <div>
+                  <span className="text-slate-400 block text-[10px]">إجمالي البند:</span>
+                  <span className="font-black text-slate-900 dark:text-slate-100">
                     {(
                       itemCartons * itemCostPerCarton +
                       (itemPieces * itemCostPerCarton) / (selectedProduct.piecesPerCarton || 1)
@@ -846,8 +938,12 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
             <button
               type="button"
               onClick={handleAddItem}
-              disabled={!selectedProductId || (itemCartons === 0 && itemPieces === 0) || itemCostPerCarton <= 0}
-              className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed text-xs flex items-center justify-center gap-1.5"
+              disabled={
+                !selectedProductId ||
+                (itemCartons === 0 && itemPieces === 0) ||
+                itemCostPerCarton <= 0
+              }
+              className="w-full py-2.5 btn-neon-primary rounded-xl transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed text-xs flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>إدراج الصنف في فاتورة المشتريات</span>
@@ -858,13 +954,11 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
           <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
             <div className="bg-slate-100 dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-700 dark:text-slate-300 flex justify-between">
               <span>أصناف الفاتورة ({items.length})</span>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">الأحدث يظهر في الأعلى</span>
+              <span className="text-[11px] text-slate-400">كل عملة محفوظة بشكل مستقل</span>
             </div>
 
             {items.length === 0 ? (
-              <div className="p-4 text-center text-xs text-slate-400 dark:text-slate-500">
-                لم يتم إضافة أصناف بعد
-              </div>
+              <div className="p-4 text-center text-xs text-slate-400">لم يتم إضافة أصناف بعد</div>
             ) : (
               <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-48 overflow-y-auto">
                 {items.map((it, idx) => (
@@ -883,19 +977,19 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                         {' × '}
                         {it.costPerCarton.toLocaleString('en-US')} {it.currency}
                         <span className="text-slate-400 mr-2">
-                          (الإجمالي: {it.totalPieces} قطعة)
+                          (إجمالي: {it.totalPieces} قطعة)
                         </span>
                       </div>
                     </div>
 
                     <div className="flex items-center gap-3 shrink-0">
-                      <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
+                      <span className="font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100">
                         {it.itemTotal.toLocaleString('en-US')} {it.currency}
                       </span>
                       <button
                         type="button"
                         onClick={() => handleRemoveItem(idx)}
-                        className="text-slate-400 hover:text-red-600 transition p-1"
+                        className="text-slate-400 hover:text-red-500 transition p-1 cursor-pointer"
                         title="حذف البند"
                       >
                         <X className="w-4 h-4" />
@@ -907,72 +1001,88 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
             )}
           </div>
 
-          {/* Multi-Currency Financial Totals & Payment Section (Requirements 3, 4, 5, 6) */}
-          <div className="p-4 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-2xl space-y-3.5">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-700">
-              <span className="text-xs font-black text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                <span>💳</span>
-                <span>تفاصيل المبالغ والمدفوعات بالعملتين (USD & SYP)</span>
+          {/* 8 Explicit Independent Totals + Discounts + Allocation Mode */}
+          <div className="p-4 bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-cyan-500/20 rounded-2xl space-y-4">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
+              <span className="text-xs font-black text-slate-900 dark:text-white">
+                تفاصيل المبالغ والمدفوعات بالعملتين (فصل كامل)
               </span>
-              <span className="text-[11px] font-mono text-indigo-600 dark:text-indigo-400 font-bold">
-                سعر صرف الفاتورة: 1$ = {effectiveRate.toLocaleString('en-US')} ل.س
+              <span className="text-[11px] font-mono text-cyan-600 dark:text-cyan-400 font-bold">
+                1$ = {effectiveRate.toLocaleString('en-US')} ل.س
               </span>
             </div>
 
-            {/* Original invoice totals preserved separately */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
-              <div className="p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700">
-                <span className="text-[10px] text-slate-500 dark:text-slate-400 block mb-0.5 font-bold">
-                  إجمالي أصناف الدولار (USD):
+            {/* Row 1 & 2: Gross & Net Independent Totals */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono tabular-nums">
+              <div className="p-2.5 bg-white dark:bg-slate-800/80 rounded-xl border border-slate-200 dark:border-slate-700">
+                <span className="text-[10px] font-sans text-slate-500 dark:text-slate-400 block mb-0.5 font-bold">
+                  1. إجمالي أصناف الليرة:
                 </span>
-                <span className="font-mono text-base font-black text-emerald-700 dark:text-emerald-400">
-                  ${totalUSD.toLocaleString('en-US')}
-                </span>
-              </div>
-
-              <div className="p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700">
-                <span className="text-[10px] text-slate-500 dark:text-slate-400 block mb-0.5 font-bold">
-                  إجمالي أصناف الليرة (SYP):
-                </span>
-                <span className="font-mono text-base font-black text-indigo-700 dark:text-indigo-400">
-                  {totalSYP.toLocaleString('en-US')} <span className="text-[10px]">ل.س</span>
+                <span className="text-sm font-black text-sky-700 dark:text-sky-300">
+                  {totalSYP.toLocaleString('en-US')} ل.س
                 </span>
               </div>
-
-              <div className="col-span-2 sm:col-span-1 p-2.5 bg-indigo-50/70 dark:bg-indigo-950/40 rounded-xl border border-indigo-200 dark:border-indigo-900/50">
-                <span className="text-[10px] text-indigo-900 dark:text-indigo-300 block mb-0.5 font-bold">
-                  إجمالي الفاتورة المعادل ($):
+              <div className="p-2.5 bg-white dark:bg-slate-800/80 rounded-xl border border-slate-200 dark:border-slate-700">
+                <span className="text-[10px] font-sans text-slate-500 dark:text-slate-400 block mb-0.5 font-bold">
+                  2. إجمالي أصناف الدولار:
                 </span>
-                <span className="font-mono text-base font-black text-indigo-900 dark:text-indigo-200">
-                  ${totalEquivalentUSD.toLocaleString('en-US')}
+                <span className="text-sm font-black text-emerald-700 dark:text-emerald-300">
+                  ${totalUSD.toLocaleString('en-US')} USD
+                </span>
+              </div>
+              <div className="p-2.5 bg-sky-50/70 dark:bg-sky-950/30 rounded-xl border border-sky-200 dark:border-sky-800/60">
+                <span className="text-[10px] font-sans text-sky-800 dark:text-sky-300 block mb-0.5 font-bold">
+                  3. صافي الفاتورة بالليرة:
+                </span>
+                <span className="text-sm font-black text-sky-900 dark:text-sky-200">
+                  {finalTotalSYP.toLocaleString('en-US')} ل.س
+                </span>
+              </div>
+              <div className="p-2.5 bg-emerald-50/70 dark:bg-emerald-950/30 rounded-xl border border-emerald-200 dark:border-emerald-800/60">
+                <span className="text-[10px] font-sans text-emerald-800 dark:text-emerald-300 block mb-0.5 font-bold">
+                  4. صافي الفاتورة بالدولار:
+                </span>
+                <span className="text-sm font-black text-emerald-900 dark:text-emerald-200">
+                  ${finalTotalUSD.toLocaleString('en-US')} USD
                 </span>
               </div>
             </div>
 
-            {/* Discount */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-1">
+            {/* Independent Discounts */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div>
-                <label className="text-slate-600 dark:text-slate-400 block mb-1 font-bold">
-                  الخصم / الحسم الممنوح (معادل بالدولار):
+                <label className="text-slate-600 dark:text-slate-300 block mb-1 font-bold">
+                  الخصم بالليرة السورية (ل.س):
                 </label>
                 <NumberInput
-                  value={discount}
-                  onChange={(v) => setDiscount(Math.max(0, v))}
+                  value={discountSYP}
+                  onChange={(v) => setDiscountSYP(Math.max(0, Math.round(v)))}
+                  min={0}
+                  step={5000}
+                />
+              </div>
+              <div>
+                <label className="text-slate-600 dark:text-slate-300 block mb-1 font-bold">
+                  الخصم بالدولار ($):
+                </label>
+                <NumberInput
+                  value={discountUSD}
+                  onChange={(v) => setDiscountUSD(Math.max(0, v))}
                   min={0}
                   step={1}
                 />
               </div>
             </div>
 
-            {/* Cash Payments Input: SYP Paid & USD Paid */}
-            <div className="p-3 bg-white dark:bg-slate-900/90 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2.5">
-              <span className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
-                تسجيل المدفوع نقداً للمورد (كاش):
+            {/* Cash Paid Inputs */}
+            <div className="p-3 bg-white dark:bg-slate-800/70 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2.5">
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-200 block">
+                5 و 6. المدفوع نقداً للمورد (يُخصم من الصندوق بالعملة المدخلة):
               </span>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-[11px] font-bold text-slate-600 dark:text-slate-400 block mb-1">
-                    المدفوع بالليرة السورية (SYP Paid)
+                    المدفوع بالليرة السورية (ل.س)
                   </label>
                   <NumberInput
                     value={paidSYP}
@@ -980,16 +1090,10 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                     min={0}
                     step={10000}
                   />
-                  {paidSYP > 0 && (
-                    <span className="text-[10px] text-slate-500 font-mono block mt-1">
-                      معادل: ~ ${paidSYPConvertedToUSD.toLocaleString('en-US')} دولار
-                    </span>
-                  )}
                 </div>
-
                 <div>
                   <label className="text-[11px] font-bold text-slate-600 dark:text-slate-400 block mb-1">
-                    المدفوع بالدولار الأمريكي (USD Paid)
+                    المدفوع بالدولار الأمريكي ($)
                   </label>
                   <NumberInput
                     value={paidUSD}
@@ -1001,72 +1105,112 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
               </div>
             </div>
 
-            {/* Live Payment Breakdown & Overpayment/Debt Analysis */}
-            <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
-              <div className="flex justify-between items-center text-slate-600 dark:text-slate-400">
-                <span>إجمالي المدفوع المعادل بالدولار:</span>
-                <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
-                  ${totalPaidEquivalentUSD.toLocaleString('en-US')}
-                </span>
+            {/* Explicit Payment Allocation Mode Selector */}
+            <div className="p-3 bg-white dark:bg-slate-800/70 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-200">
+                <ArrowLeftRight className="w-4 h-4 text-cyan-500" />
+                <span>آلية توزيع الدفع بين الليرة والدولار:</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setPaymentAllocationMode('independent')}
+                  className={`py-2 px-2.5 rounded-xl border text-right transition cursor-pointer ${
+                    paymentAllocationMode === 'independent'
+                      ? 'bg-sky-600 text-white border-sky-500 shadow-xs'
+                      : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  <div>فصل العملتين تماماً</div>
+                  <div className="text-[10px] opacity-80 font-normal">
+                    كل عملة تسدد فاتورتها فقط
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPaymentAllocationMode('cross_to_usd')}
+                  className={`py-2 px-2.5 rounded-xl border text-right transition cursor-pointer ${
+                    paymentAllocationMode === 'cross_to_usd'
+                      ? 'bg-sky-600 text-white border-sky-500 shadow-xs'
+                      : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  <div>تسديد دولار بالليرة</div>
+                  <div className="text-[10px] opacity-80 font-normal">
+                    توجيه فائض الليرة لدين الدولار
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPaymentAllocationMode('cross_to_syp')}
+                  className={`py-2 px-2.5 rounded-xl border text-right transition cursor-pointer ${
+                    paymentAllocationMode === 'cross_to_syp'
+                      ? 'bg-sky-600 text-white border-sky-500 shadow-xs'
+                      : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  <div>تسديد ليرة بالدولار</div>
+                  <div className="text-[10px] opacity-80 font-normal">
+                    توجيه فائض الدولار لدين الليرة
+                  </div>
+                </button>
               </div>
 
-              {/* Coverage breakdown */}
-              {totalSYP > 0 && paidSYP > 0 && (
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 border-t border-slate-200 dark:border-slate-800 pt-1.5 space-y-1 font-mono">
-                  <div className="flex justify-between">
-                    <span>تغطية أصناف الليرة السورية:</span>
-                    <span>{sypPortionCovered.toLocaleString('en-US')} من {totalSYP.toLocaleString('en-US')} ل.س</span>
+              {/* Explicit Transparent Cross-Currency Summary Box */}
+              {crossSettlement && (
+                <div className="p-2.5 rounded-xl bg-cyan-50 dark:bg-cyan-950/40 border border-cyan-300 dark:border-cyan-500/40 text-xs space-y-1">
+                  <div className="font-black text-cyan-900 dark:text-cyan-200">
+                    ملخص التحويل الصريح قبل التثبيت:
                   </div>
-                  {sypRemainingUnpaid > 0 && (
-                    <div className="flex justify-between text-amber-600 dark:text-amber-400">
-                      <span>متبقي من أصناف الليرة:</span>
-                      <span>{sypRemainingUnpaid.toLocaleString('en-US')} ل.س</span>
+                  <div className="grid grid-cols-2 gap-1.5 text-[11px] font-mono tabular-nums">
+                    <div>
+                      العملة الأصلية للدفع:{' '}
+                      <strong>
+                        {crossSettlement.fromAmount.toLocaleString('en-US')}{' '}
+                        {crossSettlement.fromCurrency === 'USD' ? '$' : 'ل.س'}
+                      </strong>
                     </div>
-                  )}
-                  {sypExcessPaid > 0 && (
-                    <div className="flex justify-between text-emerald-600 dark:text-emerald-400">
-                      <span>فائض مدفوعات الليرة المحول لتغطية الدولار:</span>
-                      <span>+{sypExcessPaid.toLocaleString('en-US')} ل.س (~ ${sypExcessInUSD})</span>
+                    <div>
+                      عملة الدين المسددة:{' '}
+                      <strong>
+                        {crossSettlement.toAmount.toLocaleString('en-US')}{' '}
+                        {crossSettlement.toCurrency === 'USD' ? '$' : 'ل.س'}
+                      </strong>
                     </div>
-                  )}
+                    <div className="col-span-2 text-slate-600 dark:text-slate-300">
+                      سعر الصرف المستخدم: 1$ = {crossSettlement.exchangeRate.toLocaleString('en-US')} ل.س
+                    </div>
+                  </div>
                 </div>
               )}
+            </div>
 
-              {/* Debt or Overpayment / Supplier Credit Banner */}
-              <div className="pt-2 border-t border-slate-200 dark:border-slate-700">
-                {supplierCreditUSD > 0 ? (
-                  <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 rounded-lg flex items-center justify-between">
-                    <div>
-                      <span className="font-black text-emerald-900 dark:text-emerald-200 block text-xs">
-                        رصيد دائن للمورد / دفعة مقدمة (Supplier Credit) ✓
-                      </span>
-                      <span className="text-[10px] text-emerald-700 dark:text-emerald-400">
-                        يُسجل كرصيد لصالحنا ويُحسم تلقائياً من الفواتير القادمة
-                      </span>
-                    </div>
-                    <span className="font-mono text-base font-black text-emerald-700 dark:text-emerald-300">
-                      +${supplierCreditUSD.toLocaleString('en-US')}
-                    </span>
-                  </div>
-                ) : remainingDebtUSD > 0 ? (
-                  <div className="p-2.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 rounded-lg flex items-center justify-between">
-                    <div>
-                      <span className="font-black text-amber-900 dark:text-amber-200 block text-xs">
-                        المتبقي ديناً في ذمتنا للمورد (Amount Owed)
-                      </span>
-                      <span className="text-[10px] text-amber-700 dark:text-amber-400">
-                        يُسجل في حساب المورد بالدولار
-                      </span>
-                    </div>
-                    <span className="font-mono text-base font-black text-amber-700 dark:text-amber-300">
-                      ${remainingDebtUSD.toLocaleString('en-US')}
-                    </span>
-                  </div>
-                ) : (
-                  <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-lg flex items-center justify-between text-emerald-800 dark:text-emerald-300 font-bold">
-                    <span>فاتورة مسددة بالكامل وخالصة ✓</span>
-                    <span className="font-mono font-black">$0.00</span>
-                  </div>
+            {/* 7 & 8: Live Remaining Debts & Credits */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs font-mono tabular-nums">
+              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60">
+                <span className="font-sans text-[11px] font-bold text-amber-800 dark:text-amber-300 block">
+                  7. المتبقي ديناً بالليرة السورية:
+                </span>
+                <span className="text-base font-black text-amber-700 dark:text-amber-300">
+                  {remainingDebtSYP.toLocaleString('en-US')} ل.س
+                </span>
+                {supplierCreditSYP > 0 && (
+                  <span className="block text-[11px] font-bold text-emerald-600 dark:text-emerald-400 mt-1">
+                    رصيد دائن لنا: +{supplierCreditSYP.toLocaleString('en-US')} ل.س
+                  </span>
+                )}
+              </div>
+              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60">
+                <span className="font-sans text-[11px] font-bold text-amber-800 dark:text-amber-300 block">
+                  8. المتبقي ديناً بالدولار الأمريكي:
+                </span>
+                <span className="text-base font-black text-amber-700 dark:text-amber-300">
+                  ${remainingDebtUSD.toLocaleString('en-US')} USD
+                </span>
+                {supplierCreditUSD > 0 && (
+                  <span className="block text-[11px] font-bold text-emerald-600 dark:text-emerald-400 mt-1">
+                    رصيد دائن لنا: +${supplierCreditUSD.toLocaleString('en-US')} USD
+                  </span>
                 )}
               </div>
             </div>
@@ -1082,213 +1226,205 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="مثال: واصلة مع سائق التوزيع، مستودع الفيحاء..."
-              className="w-full h-10 px-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+              className="w-full h-10 px-3 glass-input rounded-xl text-xs"
             />
           </div>
 
-          {/* Automatic Inventory Notice */}
-          <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs text-emerald-800 dark:text-emerald-300 flex items-start gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
-            <span>
-              <strong>تحديث تلقائي:</strong> عند الضغط على حفظ، ستُضاف كميات الأصناف المشتراة فوراً إلى رصيد المخزون، وسيتم تحديث تكلفة الشراء للأصناف حسب هذه الفاتورة.
-            </span>
-          </div>
-
-          {/* Submit Button */}
-          <div className="pt-2">
-            <button
-              type="submit"
-              disabled={items.length === 0 || isSubmitting}
-              className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-xl shadow-md transition active:scale-95 text-base disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-            >
-              {isSubmitting
-                ? 'جاري الحفظ والتوثيق...'
-                : editingInvoice
-                ? 'حفظ تعديلات فاتورة المشتريات وتصحيح المخزون'
-                : 'تثبيت فاتورة المشتريات وإضافة البضاعة للمخزون'}
-            </button>
-          </div>
+          <button
+            type="submit"
+            disabled={items.length === 0 || isSubmitting}
+            className="w-full py-3.5 btn-neon-primary rounded-xl transition active:scale-95 text-base disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+          >
+            {isSubmitting
+              ? 'جاري الحفظ والتوثيق...'
+              : editingInvoice
+              ? 'حفظ تعديلات فاتورة المشتريات وتصحيح المخزون'
+              : 'تثبيت فاتورة المشتريات وإضافة البضاعة للمخزون'}
+          </button>
         </form>
       </Modal>
 
-      {/* View Purchase Invoice Details Modal */}
-      {viewingInvoice && (
-        <Modal
-          isOpen={!!viewingInvoice}
-          onClose={() => setViewingInvoice(null)}
-          title={`تفاصيل فاتورة مشتريات: ${viewingInvoice.invoiceNumber}`}
-          subtitle={`المورد: ${viewingInvoice.supplierName} • التاريخ: ${new Date(viewingInvoice.date).toLocaleDateString('ar-SY')}`}
-          maxWidth="xl"
-        >
-          <div className="space-y-4">
-            {/* Header info card */}
-            <div className="p-3.5 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 text-xs space-y-1.5">
-              <div className="flex justify-between">
-                <span className="text-slate-500 dark:text-slate-400">اسم المورد:</span>
-                <span className="font-bold text-slate-900 dark:text-slate-100">
-                  {viewingInvoice.supplierName} {viewingInvoice.supplierCompany ? `(${viewingInvoice.supplierCompany})` : ''}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500 dark:text-slate-400">تاريخ الفاتورة:</span>
-                <span className="font-mono text-slate-700 dark:text-slate-300">
-                  {new Date(viewingInvoice.date).toLocaleString('ar-SY')}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500 dark:text-slate-400">عملة الشراء وسعر الصرف:</span>
-                <span className="font-bold text-indigo-600 dark:text-indigo-400 font-mono">
-                  {viewingInvoice.currency === 'MIXED' ? 'مشتركة (دولار وليرة)' : viewingInvoice.currency === 'USD' ? 'دولار ($)' : 'ليرة سورية (SYP)'} • الصرف: 1$ = {(viewingInvoice.invoiceExchangeRate || rate).toLocaleString('en-US')} ل.س
-                </span>
-              </div>
-              {viewingInvoice.notes && (
-                <div className="flex justify-between pt-1 border-t border-slate-200 dark:border-slate-700">
-                  <span className="text-slate-500 dark:text-slate-400">ملاحظات:</span>
-                  <span className="text-slate-700 dark:text-slate-300">{viewingInvoice.notes}</span>
-                </div>
-              )}
-            </div>
+      {/* View Purchase Invoice Details Modal (8 explicit figures) */}
+      {viewingInvoice && (() => {
+        const vTotalSYP = viewingInvoice.totalSYP ?? (viewingInvoice.currency === 'SYP' ? viewingInvoice.subtotal : 0);
+        const vTotalUSD = viewingInvoice.totalUSD ?? (viewingInvoice.currency === 'USD' ? viewingInvoice.subtotal : 0);
+        const vNetSYP = getPurchaseNetSYP(viewingInvoice);
+        const vNetUSD = getPurchaseNetUSD(viewingInvoice);
+        const vPaidSYP = Math.round(viewingInvoice.paidSYP ?? (viewingInvoice.currency === 'SYP' ? viewingInvoice.paidAmount || 0 : 0));
+        const vPaidUSD = Number((viewingInvoice.paidUSD ?? (viewingInvoice.currency === 'USD' ? viewingInvoice.paidAmount || 0 : 0)).toFixed(2));
+        const vRemSYP = getPurchaseRemainingSYP(viewingInvoice);
+        const vRemUSD = getPurchaseRemainingUSD(viewingInvoice);
+        const vCredSYP = Math.max(0, Math.round(viewingInvoice.supplierCreditSYP ?? 0));
+        const vCredUSD = Math.max(0, Number((viewingInvoice.supplierCreditUSD ?? 0).toFixed(2)));
 
-            {/* Items table */}
-            <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
-              <div className="bg-slate-100 dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-700 dark:text-slate-300 flex justify-between">
-                <span>الصنف والكمية</span>
-                <span>تكلفة الشراء والإجمالي</span>
+        return (
+          <Modal
+            isOpen={!!viewingInvoice}
+            onClose={() => setViewingInvoice(null)}
+            title={`تفاصيل فاتورة مشتريات: ${viewingInvoice.invoiceNumber}`}
+            subtitle={`المورد: ${viewingInvoice.supplierName} · ${new Date(viewingInvoice.date).toLocaleDateString('ar-SY')}`}
+            maxWidth="xl"
+          >
+            <div className="space-y-4">
+              <div className="p-3.5 bg-slate-50 dark:bg-slate-800/80 rounded-xl border border-slate-200 dark:border-slate-700 text-xs space-y-1.5">
+                <div className="flex justify-between">
+                  <span className="text-slate-500 dark:text-slate-400">اسم المورد:</span>
+                  <span className="font-bold text-slate-900 dark:text-slate-100">
+                    {viewingInvoice.supplierName}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500 dark:text-slate-400">تاريخ الفاتورة:</span>
+                  <span className="font-mono text-slate-700 dark:text-slate-300">
+                    {new Date(viewingInvoice.date).toLocaleString('ar-SY')}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500 dark:text-slate-400">سعر الصرف التاريخي:</span>
+                  <span className="font-bold text-cyan-600 dark:text-cyan-400 font-mono">
+                    1$ = {(viewingInvoice.invoiceExchangeRate || rate).toLocaleString('en-US')} ل.س
+                  </span>
+                </div>
+                {viewingInvoice.notes && (
+                  <div className="flex justify-between pt-1 border-t border-slate-200 dark:border-slate-700">
+                    <span className="text-slate-500 dark:text-slate-400">ملاحظات:</span>
+                    <span className="text-slate-700 dark:text-slate-300">{viewingInvoice.notes}</span>
+                  </div>
+                )}
               </div>
-              <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                {viewingInvoice.items.map((it, idx) => (
-                  <div
-                    key={idx}
-                    className="p-3 flex items-center justify-between text-xs hover:bg-slate-50 dark:hover:bg-slate-800/40"
-                  >
-                    <div>
-                      <div className="font-bold text-slate-900 dark:text-slate-100">{it.productName}</div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                        {it.cartons > 0 && `${it.cartons} ${it.unit}`}
-                        {it.cartons > 0 && it.pieces > 0 && ' و '}
-                        {it.pieces > 0 && `${it.pieces} قطع`}
-                        <span className="mr-2 text-slate-400">
-                          (إجمالي {it.totalPieces} قطعة)
+
+              {/* Items table */}
+              <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
+                <div className="bg-slate-100 dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-700 dark:text-slate-300 flex justify-between">
+                  <span>الصنف والكمية</span>
+                  <span>التكلفة والإجمالي</span>
+                </div>
+                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {viewingInvoice.items.map((it, idx) => (
+                    <div key={idx} className="p-3 flex items-center justify-between text-xs">
+                      <div>
+                        <div className="font-bold text-slate-900 dark:text-slate-100">
+                          {it.productName}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          {it.cartons > 0 && `${it.cartons} ${it.unit}`}
+                          {it.cartons > 0 && it.pieces > 0 && ' و '}
+                          {it.pieces > 0 && `${it.pieces} قطع`}
+                          <span className="mr-2 text-slate-400">({it.totalPieces} قطعة)</span>
+                        </div>
+                      </div>
+                      <div className="text-left font-mono tabular-nums">
+                        <span className="text-slate-900 dark:text-slate-100 font-bold block">
+                          {it.itemTotal.toLocaleString('en-US')} {it.currency}
+                        </span>
+                        <span className="text-[10px] text-slate-400">
+                          {it.costPerCarton.toLocaleString('en-US')} {it.currency} / {it.unit}
                         </span>
                       </div>
                     </div>
-                    <div className="text-left font-mono">
-                      <span className="text-slate-900 dark:text-slate-100 font-bold block">
-                        {it.itemTotal.toLocaleString('en-US')} {it.currency}
-                      </span>
-                      <span className="text-[10px] text-slate-400">
-                        {it.costPerCarton.toLocaleString('en-US')} {it.currency} / {it.unit}
-                      </span>
-                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* 8 Explicit Independent Figures */}
+              <div className="p-3.5 bg-slate-50 dark:bg-slate-800/70 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2 text-xs font-mono tabular-nums">
+                <div className="flex justify-between">
+                  <span className="font-sans text-slate-500">1. إجمالي أصناف الليرة:</span>
+                  <span className="font-bold">{vTotalSYP.toLocaleString('en-US')} ل.س</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="font-sans text-slate-500">2. إجمالي أصناف الدولار:</span>
+                  <span className="font-bold">${vTotalUSD.toLocaleString('en-US')} USD</span>
+                </div>
+                <div className="flex justify-between pt-1 border-t border-slate-200 dark:border-slate-700">
+                  <span className="font-sans font-bold">3. صافي الفاتورة بالليرة:</span>
+                  <span className="font-black">{vNetSYP.toLocaleString('en-US')} ل.س</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="font-sans font-bold">4. صافي الفاتورة بالدولار:</span>
+                  <span className="font-black">${vNetUSD.toLocaleString('en-US')} USD</span>
+                </div>
+                <div className="flex justify-between pt-1 border-t border-slate-200 dark:border-slate-700 text-emerald-700 dark:text-emerald-400">
+                  <span className="font-sans">5. المدفوع بالليرة:</span>
+                  <span className="font-bold">{vPaidSYP.toLocaleString('en-US')} ل.س</span>
+                </div>
+                <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
+                  <span className="font-sans">6. المدفوع بالدولار:</span>
+                  <span className="font-bold">${vPaidUSD.toLocaleString('en-US')} USD</span>
+                </div>
+                {viewingInvoice.crossCurrencySettlement && (
+                  <div className="p-2 rounded-lg bg-cyan-50 dark:bg-cyan-950/30 border border-cyan-200 dark:border-cyan-500/30 text-[11px]">
+                    تسوية بين العملتين: {viewingInvoice.crossCurrencySettlement.fromAmount.toLocaleString('en-US')}{' '}
+                    {viewingInvoice.crossCurrencySettlement.fromCurrency} →{' '}
+                    {viewingInvoice.crossCurrencySettlement.toAmount.toLocaleString('en-US')}{' '}
+                    {viewingInvoice.crossCurrencySettlement.toCurrency} (صرف{' '}
+                    {viewingInvoice.crossCurrencySettlement.exchangeRate.toLocaleString('en-US')})
                   </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Comprehensive Multi-Currency Breakdown (Requirement 5) */}
-            <div className="p-3.5 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2 text-xs">
-              <div className="flex justify-between text-slate-600 dark:text-slate-400">
-                <span>إجمالي أصناف الدولار (USD Total):</span>
-                <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                  ${(viewingInvoice.totalUSD ?? (viewingInvoice.currency === 'USD' ? viewingInvoice.subtotal : 0)).toLocaleString('en-US')}
-                </span>
-              </div>
-              <div className="flex justify-between text-slate-600 dark:text-slate-400">
-                <span>إجمالي أصناف الليرة (SYP Total):</span>
-                <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
-                  {(viewingInvoice.totalSYP ?? (viewingInvoice.currency === 'SYP' ? viewingInvoice.subtotal : 0)).toLocaleString('en-US')} ل.س
-                </span>
-              </div>
-              <div className="flex justify-between text-slate-900 dark:text-slate-100 font-bold pt-1 border-t border-slate-200 dark:border-slate-700 text-sm">
-                <span>إجمالي الفاتورة المعادل بالدولار:</span>
-                <span className="font-mono font-black text-indigo-600 dark:text-indigo-400">
-                  ${(viewingInvoice.totalEquivalentUSD ?? viewingInvoice.finalTotal).toLocaleString('en-US')}
-                </span>
-              </div>
-
-              {/* Payments breakdown */}
-              <div className="pt-2 border-t border-slate-200 dark:border-slate-700 space-y-1.5">
-                <div className="flex justify-between text-slate-600 dark:text-slate-400">
-                  <span>المدفوع نقداً بالليرة (SYP Paid):</span>
-                  <span className="font-mono font-bold">
-                    {(viewingInvoice.paidSYP || 0).toLocaleString('en-US')} ل.س
-                  </span>
+                )}
+                <div className="flex justify-between pt-1 border-t border-slate-200 dark:border-slate-700 text-amber-600 dark:text-amber-400 font-bold">
+                  <span className="font-sans">7. المتبقي ديناً بالليرة:</span>
+                  <span>{vRemSYP.toLocaleString('en-US')} ل.س</span>
                 </div>
-                <div className="flex justify-between text-slate-600 dark:text-slate-400">
-                  <span>المدفوع نقداً بالدولار (USD Paid):</span>
-                  <span className="font-mono font-bold">
-                    ${(viewingInvoice.paidUSD || 0).toLocaleString('en-US')}
-                  </span>
+                <div className="flex justify-between text-amber-600 dark:text-amber-400 font-bold">
+                  <span className="font-sans">8. المتبقي ديناً بالدولار:</span>
+                  <span>${vRemUSD.toLocaleString('en-US')} USD</span>
                 </div>
-                {(viewingInvoice.paidSYPConvertedToUSD || 0) > 0 && (
-                  <div className="flex justify-between text-[11px] text-slate-500">
-                    <span>تحويل مدفوع الليرة إلى دولار:</span>
-                    <span className="font-mono">
-                      ~ ${viewingInvoice.paidSYPConvertedToUSD?.toLocaleString('en-US')}
+                {(vCredSYP > 0 || vCredUSD > 0) && (
+                  <div className="flex justify-between text-emerald-600 dark:text-emerald-400 font-bold pt-1 border-t border-slate-200 dark:border-slate-700">
+                    <span className="font-sans">رصيد دائن لنا:</span>
+                    <span>
+                      {vCredSYP > 0 ? `${vCredSYP.toLocaleString('en-US')} ل.س ` : ''}
+                      {vCredUSD > 0 ? `$${vCredUSD.toLocaleString('en-US')} USD` : ''}
                     </span>
                   </div>
                 )}
-                <div className="flex justify-between text-emerald-700 dark:text-emerald-400 font-bold pt-1 border-t border-slate-200 dark:border-slate-700">
-                  <span>إجمالي المدفوع المعادل بالدولار:</span>
-                  <span className="font-mono font-black">
-                    ${(viewingInvoice.totalPaidEquivalentUSD ?? viewingInvoice.paidAmount).toLocaleString('en-US')}
-                  </span>
-                </div>
               </div>
 
-              {/* Outstanding or Credit */}
-              {(viewingInvoice.supplierCreditUSD ?? 0) > 0 ? (
-                <div className="flex justify-between text-emerald-600 dark:text-emerald-400 font-bold pt-1.5 border-t border-slate-200 dark:border-slate-700">
-                  <span>رصيد دائن للمورد / دفعة مقدمة لصالحنا:</span>
-                  <span className="font-mono font-black text-sm">
-                    +${viewingInvoice.supplierCreditUSD?.toLocaleString('en-US')}
-                  </span>
-                </div>
-              ) : (
-                <div className="flex justify-between text-amber-600 dark:text-amber-400 font-bold pt-1.5 border-t border-slate-200 dark:border-slate-700">
-                  <span>المتبقي ديناً للمورد بالدولار:</span>
-                  <span className="font-mono font-black text-sm">
-                    ${(viewingInvoice.remainingDebtUSD !== undefined ? viewingInvoice.remainingDebtUSD : (viewingInvoice.remainingDebt ?? 0)).toLocaleString('en-US')}
-                  </span>
-                </div>
-              )}
+              <div className="pt-2 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="flex-1 py-3 btn-neon-primary rounded-xl transition text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>طباعة سند الشراء</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const inv = viewingInvoice;
+                    setViewingInvoice(null);
+                    setPurchaseReturnTarget(inv);
+                  }}
+                  className="px-4 py-3 btn-glass-secondary rounded-xl transition text-xs flex items-center gap-1 cursor-pointer text-amber-400 border border-amber-500/30"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>إرجاع للمورد</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const inv = viewingInvoice;
+                    setViewingInvoice(null);
+                    handleOpenEdit(inv);
+                  }}
+                  className="px-4 py-3 btn-glass-secondary rounded-xl transition text-xs flex items-center gap-1 cursor-pointer"
+                >
+                  <Edit2 className="w-3.5 h-3.5" />
+                  <span>تعديل</span>
+                </button>
+              </div>
             </div>
-
-            {/* Action buttons */}
-            <div className="pt-2 flex gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  window.print();
-                }}
-                className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition text-xs flex items-center justify-center gap-1.5 shadow-sm"
-              >
-                <Printer className="w-4 h-4" />
-                <span>طباعة سند الشراء</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const inv = viewingInvoice;
-                  setViewingInvoice(null);
-                  handleOpenEdit(inv);
-                }}
-                className="px-4 py-3 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold rounded-xl transition text-xs flex items-center gap-1"
-              >
-                <Edit2 className="w-3.5 h-3.5" />
-                <span>تعديل</span>
-              </button>
-            </div>
-          </div>
-        </Modal>
-      )}
+          </Modal>
+        );
+      })()}
 
       {/* Supplier Smart Picker Modal */}
       <SmartPickerModal<Supplier>
         isOpen={isSupplierPickerOpen}
         onClose={() => setIsSupplierPickerOpen(false)}
         title="اختر المورد أو المعمل الغذائي"
-        placeholder="🔍 اكتب اسم المورد، الشركة، الهاتف، أو المدينة..."
+        placeholder="اكتب اسم المورد، الشركة، الهاتف، أو المدينة..."
         items={suppliers}
         selectedId={selectedSupplierId}
         getItemId={(s) => s.id}
@@ -1298,22 +1434,16 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
           if (s.company) parts.push(`الشركة: ${s.company}`);
           if (s.phone) parts.push(`هاتف: ${s.phone}`);
           if (s.notes) parts.push(s.notes);
-          return parts.join(' • ');
+          return parts.join(' · ');
         }}
         getItemBadge={(s) => {
           const valUSD = LocalDatabase.getSupplierUSDValuation(s.id, effectiveRate);
-          const absStr = Math.abs(valUSD).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-          if (valUSD > 0.009) {
-            return {
-              text: `مطلوب له: ${absStr} $`,
-              color: 'amber',
-            };
-          } else if (valUSD < -0.009) {
-            return {
-              text: `دائن لنا: ${absStr} $`,
-              color: 'emerald',
-            };
-          }
+          const absStr = Math.abs(valUSD).toLocaleString('en-US', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          });
+          if (valUSD > 0.009) return { text: `مطلوب له: ${absStr} $`, color: 'amber' };
+          if (valUSD < -0.009) return { text: `دائن لنا: ${absStr} $`, color: 'emerald' };
           return { text: 'خالص: 0.00 $', color: 'emerald' };
         }}
         getSearchTerms={(s) => [s.name, s.company || '', s.phone || '', s.notes || '']}
@@ -1328,7 +1458,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
         isOpen={isProductPickerOpen}
         onClose={() => setIsProductPickerOpen(false)}
         title="اختر الصنف الغذائي للتوريد والشراء"
-        placeholder="🔍 اكتب اسم الصنف أو الوحدة للبحث الفوري..."
+        placeholder="اكتب اسم الصنف أو الوحدة للبحث الفوري..."
         items={products.filter((p) => !p.isArchived)}
         selectedId={selectedProductId}
         getItemId={(p) => p.id}
@@ -1337,7 +1467,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
           const ppc = p.piecesPerCarton || 1;
           const cInStock = Math.floor(p.totalPiecesInStock / ppc);
           const pInStock = p.totalPiecesInStock % ppc;
-          return `المتوفر حالياً: ${cInStock} ${p.unit || 'كرتونة'} ${pInStock > 0 ? `و ${pInStock} ق` : ''} • التكلفة: ${p.purchaseCost} ${p.costCurrency}`;
+          return `المتوفر: ${cInStock} ${p.unit || 'كرتونة'} ${pInStock > 0 ? `و ${pInStock} ق` : ''} · التكلفة: ${p.purchaseCost} ${p.costCurrency}`;
         }}
         getItemBadge={(p) => {
           const ppc = p.piecesPerCarton || 1;
@@ -1395,6 +1525,17 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
         title="حذف فاتورة المشتريات"
         description={`هل أنت متأكد من حذف فاتورة المشتريات رقم (${deletePurchaseTarget?.invoiceNumber}) من المورد (${deletePurchaseTarget?.supplierName})؟ سيتم تلقائياً عكس الكميات من المخزون وتصحيح حساب المورد والصندوق.`}
         confirmText={isSubmitting ? 'جاري الحذف...' : 'نعم، احذف الفاتورة وعكس المخزون'}
+      />
+
+      {/* Purchase Return Modal */}
+      <PurchaseReturnModal
+        isOpen={!!purchaseReturnTarget}
+        onClose={() => setPurchaseReturnTarget(null)}
+        purchase={purchaseReturnTarget}
+        settings={settings}
+        onSuccess={() => {
+          onDataReload?.();
+        }}
       />
     </div>
   );

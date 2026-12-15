@@ -152,8 +152,22 @@ export interface PurchaseInvoiceItem {
   date?: string;
 }
 
+export type PurchasePaymentAllocationMode =
+  | 'independent'
+  | 'cross_to_usd'
+  | 'cross_to_syp';
+
+export interface PurchaseCrossCurrencySettlement {
+  fromCurrency: Currency;
+  toCurrency: Currency;
+  fromAmount: number;
+  toAmount: number;
+  exchangeRate: number;
+}
+
 // تفصيل المحاصصة المحاسبية الدقيقة لسداد فواتير الموردين متعددة العملات
 export interface SupplierPaymentAllocation {
+  mode?: PurchasePaymentAllocationMode;
   originalPaidSYP: number;
   originalPaidUSD: number;
   allocatedToSYPPortion: number; // المبلغ المخصص لسداد بند الليرة
@@ -163,8 +177,11 @@ export interface SupplierPaymentAllocation {
   allocatedToUSDPortionFromUSD: number; // المخصص لسداد بند الدولار من الدفعة الدولارية
   allocatedToUSDPortionFromExcessSYP: number; // المخصص لسداد بند الدولار من فائض الليرة
   remainingUSDPortionUnpaid: number; // المتبقي غير المسدد من بند الدولار
-  finalRemainingDebtUSD: number; // الدين النهائي المتبقي على المشروع للمورد
-  finalSupplierCreditUSD: number; // الرصيد الدائن النهائي للمورد لصالح المشروع
+  finalRemainingDebtUSD: number; // الدين النهائي المتبقي على المشروع للمورد بالدولار
+  finalSupplierCreditUSD: number; // الرصيد الدائن النهائي للمورد لصالح المشروع بالدولار
+  finalRemainingDebtSYP?: number; // الدين النهائي المتبقي للمورد بالليرة السورية (مستقل)
+  finalSupplierCreditSYP?: number; // الرصيد الدائن النهائي للمورد بالليرة السورية (مستقل)
+  crossCurrencySettlement?: PurchaseCrossCurrencySettlement;
 }
 
 export interface PurchaseInvoice {
@@ -179,7 +196,11 @@ export interface PurchaseInvoice {
   items: PurchaseInvoiceItem[];
   subtotal: number;
   discount: number;
+  discountSYP?: number; // خصم مستقل على أصناف الليرة
+  discountUSD?: number; // خصم مستقل على أصناف الدولار
   finalTotal: number;
+  finalTotalSYP?: number; // صافي الفاتورة بالليرة بعد خصم الليرة
+  finalTotalUSD?: number; // صافي الفاتورة بالدولار بعد خصم الدولار
   // Multi-currency item totals (حفظ مبالغ العملتين بشكل مستقل تماماً):
   totalUSD: number; // إجمالي المنتجات المسعرة بالدولار (e.g. 1500 USD)
   totalSYP: number; // إجمالي المنتجات المسعرة بالليرة (e.g. 10,000,000 SYP)
@@ -190,8 +211,12 @@ export interface PurchaseInvoice {
   paidUSD: number; // المدفوع نقداً بالدولار الأمريكي
   paidSYPConvertedToUSD: number; // paidSYP / invoiceExchangeRate
   totalPaidEquivalentUSD: number; // paidUSD + paidSYPConvertedToUSD
-  remainingDebtUSD: number; // المتبقي ديناً للمورد بالدولار (إذا كان المدفوع أقل من الإجمالي)
-  supplierCreditUSD: number; // رصيد دائن للمورد / دفعة مقدمة بالدولار (إذا كان المدفوع أكبر من الإجمالي)
+  remainingDebtUSD: number; // المتبقي ديناً للمورد بالدولار (مستقل في الوضع المستقل)
+  supplierCreditUSD: number; // رصيد دائن للمورد / دفعة مقدمة بالدولار
+  remainingDebtSYP?: number; // المتبقي ديناً للمورد بالليرة السورية (مستقل)
+  supplierCreditSYP?: number; // رصيد دائن للمورد / دفعة مقدمة بالليرة السورية (مستقل)
+  paymentAllocationMode?: PurchasePaymentAllocationMode;
+  crossCurrencySettlement?: PurchaseCrossCurrencySettlement;
   remainingDebt: number; // للتوافقية
   allocation?: SupplierPaymentAllocation; // تفصيل المحاصصة المحاسبية الدقيقة
   notes?: string;
@@ -275,7 +300,7 @@ export interface CustomerStatementPaymentDetails {
 export interface CustomerStatementRow {
   id: string;
   date: string;
-  movementType: 'opening' | 'invoice' | 'payment' | 'invoice_split_payment' | 'credit_applied';
+  movementType: 'opening' | 'invoice' | 'payment' | 'invoice_split_payment' | 'credit_applied' | 'sales_return' | 'item_exchange';
   title: string;
   referenceNumber: string;
   invoiceId?: string;
@@ -292,6 +317,9 @@ export interface CustomerStatementRow {
   balanceAfterUSD: number;
   creditAfterSYP: number;
   creditAfterUSD: number;
+  subtotal?: number;
+  discount?: number;
+  hasDiscount?: boolean;
   allocationSummary?: string;
   paymentDetails?: CustomerStatementPaymentDetails;
   notes?: string;
@@ -313,7 +341,7 @@ export interface CustomerStatementSummary {
   rows: CustomerStatementRow[];
 }
 
-// رصيد العميل الدائن (Customer Credit) الناتج عن دفعات زائدة أو تسويات محاسبية
+// رصيد العميل الدائن (Customer Credit) الناتج عن دفعات زائدة أو مرتجعات أو تسويات محاسبية
 export interface CustomerCredit {
   id: string;
   customerId: string;
@@ -321,8 +349,8 @@ export interface CustomerCredit {
   amount: number; // المبلغ الأصلي للرصيد الدائن
   remainingAmount: number; // المتبقي غير المستخدم
   currency: Currency; // SYP أو USD (محفوظة تاريخياً دون تحويل تلقائي)
-  sourceType: 'payment_excess' | 'manual_adjustment' | 'invoice_return';
-  sourceReferenceId?: string; // e.g. customer_payment_id
+  sourceType: 'payment_excess' | 'manual_adjustment' | 'invoice_return' | 'item_exchange';
+  sourceReferenceId?: string; // e.g. customer_payment_id or sales_return_id
   date: string;
   notes?: string;
   createdAt: string;
@@ -382,7 +410,7 @@ export interface SupplierStatementRow {
   id: string;
   txIds?: string[];
   date: string;
-  movementType: 'opening' | 'purchase_invoice' | 'purchase' | 'payment' | 'currency_settlement';
+  movementType: 'opening' | 'purchase_invoice' | 'purchase' | 'payment' | 'currency_settlement' | 'purchase_return';
   title: string;
   invoiceNumber: string;
   purchaseText: string;
@@ -524,6 +552,9 @@ export type CashTransactionCategory =
   | 'other_loan_repayment_in'    // تحصيل دين عمل إلى الصندوق
   | 'other_loan_repayment_out'   // سداد دين عمل من الصندوق
   | 'cash_audit_adjustment'      // تسوية جرد نقدي معتمد
+  | 'sales_return_refund'        // استرداد نقدي لمرتجع زبون
+  | 'purchase_return_refund'     // استلام نقدي لمرتجع مورد
+  | 'exchange_difference_cash'   // فرق استبدال أصناف نقداً
   | 'special_expense'            // مصروف خاص (غير تشغيلي)
   | 'other_withdrawal'           // سحب نقدي آخر
   | 'other_deposit';             // إيداع نقدي آخر
@@ -557,6 +588,8 @@ export type ActiveTab =
   | 'cashbox'
   | 'sales'
   | 'purchases'
+  | 'returns'             // سجل المرتجعات والاستبدالات الشامل
+  | 'reports'             // تقارير المبيعات حسب المنتجات والعملاء
   | 'customers'
   | 'products'
   | 'suppliers'
@@ -1444,4 +1477,263 @@ export interface TrueFinancialValuationReport {
   // تفاصيل تتبع الأرقام (Drill-Down Lists)
   drilldowns: Record<string, ValuationDrilldownGroup>;
 }
+
+// سجل حركة المنتج الزمني الدقيق
+export interface ProductMovementEntry {
+  id: string;
+  date: string;
+  movementType: 'opening' | 'purchase' | 'sale' | 'withdrawal' | 'sales_return' | 'purchase_return' | 'exchange_in' | 'exchange_out';
+  title: string;
+  referenceNumber?: string;
+  counterpartyName?: string;
+  invoiceId?: string;
+  purchaseInvoiceId?: string;
+  piecesIn: number;
+  piecesOut: number;
+  cartons: number;
+  loosePieces: number;
+  unitPriceOrCost?: number;
+  currency?: Currency;
+  runningPiecesBalance: number;
+  runningCartonsBalance: number;
+  runningLooseBalance: number;
+  notes?: string;
+}
+
+// تقارير المبيعات المتقدمة: منتج -> عملاء
+export interface ProductSalesReportRow {
+  key: string;
+  productId: string;
+  productName: string;
+  unit: string;
+  piecesPerCarton: number;
+  customerId: string;
+  customerName: string;
+  customerShop?: string;
+  totalCartons: number;
+  totalLoosePieces: number;
+  totalNormalizedPieces: number;
+  invoiceCount: number;
+  totalSalesSYP: number;
+  totalSalesUSD: number;
+  paidSYP: number;
+  paidUSD: number;
+  invoices: Invoice[];
+}
+
+export interface ProductSalesReportSummary {
+  rows: ProductSalesReportRow[];
+  totalCartons: number;
+  totalLoosePieces: number;
+  totalNormalizedPieces: number;
+  totalInvoicesCount: number;
+  uniqueCustomersCount: number;
+  totalSalesSYP: number;
+  totalSalesUSD: number;
+  totalPaidSYP: number;
+  totalPaidUSD: number;
+}
+
+// تقارير مشتريات العميل حسب المنتجات
+export interface CustomerPurchasesReportRow {
+  key: string;
+  customerId: string;
+  customerName: string;
+  productId: string;
+  productName: string;
+  unit: string;
+  piecesPerCarton: number;
+  totalCartons: number;
+  totalLoosePieces: number;
+  totalNormalizedPieces: number;
+  invoiceCount: number;
+  totalSalesSYP: number;
+  totalSalesUSD: number;
+  paidSYP: number;
+  paidUSD: number;
+  invoices: Invoice[];
+}
+
+export interface CustomerPurchasesReportSummary {
+  customerId: string;
+  customerName: string;
+  rows: CustomerPurchasesReportRow[];
+  totalCartons: number;
+  totalLoosePieces: number;
+  totalNormalizedPieces: number;
+  totalInvoicesCount: number;
+  totalSalesSYP: number;
+  totalSalesUSD: number;
+  totalPaidSYP: number;
+  totalPaidUSD: number;
+}
+
+// ----------------------------------------------------
+// القسم 15: نظام المرتجعات الحقيقي (مرتجع زبون + مرتجع مورد + استبدال أصناف)
+// ----------------------------------------------------
+export type ReturnSettlementMethod = 'reduce_debt' | 'cash_refund' | 'credit';
+export type ReturnStatus = 'completed' | 'cancelled';
+
+export interface SalesReturnItem {
+  originalItemIndex?: number;
+  productId: string;
+  productName: string;
+  unit: string;
+  piecesPerCarton: number;
+  cartonsReturned: number;
+  piecesReturned: number;
+  totalPiecesReturned: number;
+  unitPricePerCarton: number;
+  unitPricePerPiece: number;
+  itemReturnTotal: number;
+  isResalable: boolean; // true = يعود للمخزون الصالح، false = تالف/منتهي لا يعود للمخزون الصالح
+  costTotalInInvoiceCurrency: number; // التكلفة التاريخية المستردة بعملة الفاتورة
+  costTotalUSD: number; // التكلفة التاريخية المستردة بالدولار
+  restoredBatches?: Array<{ batchId: string; pieces: number }>;
+  createdBatchId?: string;
+}
+
+export interface SalesReturn {
+  id: string;
+  operationNumber: string; // e.g., RET-S-0001
+  invoiceId: string;
+  invoiceNumber: string;
+  customerId: string;
+  customerName: string;
+  customerShop?: string;
+  date: string;
+  currency: Currency;
+  exchangeRate: number;
+  isFixedUSD?: boolean;
+  fixedExchangeRate?: number;
+  totalReturnAmount: number; // إجمالي قيمة المرتجع بعملة الفاتورة
+  totalReturnUSD: number; // القيمة بالدولار (معتمدة لتسوية الدين الثابت بالدولار والتقييم)
+  totalRestoredCostUSD: number; // تكلفة البضاعة الصالحة العائدة للمخزون بالدولار
+  settlementMethod: ReturnSettlementMethod;
+  debtReductionAmount: number; // المبلغ المخفوض فعلياً من دين العميل (بعملة الدين المعتمدة)
+  debtReductionCurrency: Currency;
+  cashRefundAmount: number; // المبلغ المسترد نقداً من الصندوق
+  cashRefundCurrency: Currency;
+  creditCreatedAmount: number; // المبلغ المضاف كرصيد دائن للعميل
+  creditCreatedId?: string;
+  status: ReturnStatus;
+  reason?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+  items: SalesReturnItem[];
+}
+
+export interface PurchaseReturnItem {
+  originalItemIndex?: number;
+  productId: string;
+  productName: string;
+  unit: string;
+  piecesPerCarton: number;
+  cartonsReturned: number;
+  piecesReturned: number;
+  totalPiecesReturned: number;
+  costPerCarton: number;
+  currency: Currency; // SYP أو USD
+  itemReturnTotal: number; // بعملة البند الأصلية
+  itemReturnUSD: number;
+  deductedBatches?: Array<{ batchId: string; pieces: number }>;
+}
+
+export interface PurchaseReturn {
+  id: string;
+  operationNumber: string; // e.g., RET-P-0001
+  purchaseInvoiceId: string;
+  purchaseInvoiceNumber: string;
+  supplierId: string;
+  supplierName: string;
+  supplierCompany?: string;
+  date: string;
+  exchangeRate: number;
+  totalReturnSYP: number;
+  totalReturnUSD: number;
+  totalReturnEquivalentUSD: number;
+  settlementMethod: ReturnSettlementMethod;
+  debtReductionSYP: number;
+  debtReductionUSD: number;
+  cashRefundSYP: number;
+  cashRefundUSD: number;
+  supplierCreditSYP: number;
+  supplierCreditUSD: number;
+  status: ReturnStatus;
+  reason?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+  items: PurchaseReturnItem[];
+}
+
+export type ExchangeDifferenceSettlement =
+  | 'settled'
+  | 'cash_in'
+  | 'customer_debt'
+  | 'cash_refund'
+  | 'reduce_debt'
+  | 'customer_credit';
+
+export interface ItemExchange {
+  id: string;
+  operationNumber: string; // e.g., EXC-0001
+  invoiceId: string;
+  invoiceNumber: string;
+  customerId: string;
+  customerName: string;
+  customerShop?: string;
+  date: string;
+  currency: Currency;
+  exchangeRate: number;
+  isFixedUSD?: boolean;
+  fixedExchangeRate?: number;
+  originalItemIndex?: number;
+  // Returned item details
+  returnedProductId: string;
+  returnedProductName: string;
+  returnedUnit: string;
+  returnedPiecesPerCarton: number;
+  returnedCartons: number;
+  returnedPieces: number;
+  returnedTotalPieces: number;
+  returnedUnitPrice: number;
+  returnedTotalAmount: number;
+  returnedTotalUSD: number;
+  returnedIsResalable: boolean;
+  returnedRestoredCostUSD: number;
+  returnedRestoredBatches?: Array<{ batchId: string; pieces: number }>;
+  returnedCreatedBatchId?: string;
+  // Replacement item details
+  replacementProductId: string;
+  replacementProductName: string;
+  replacementUnit: string;
+  replacementPiecesPerCarton: number;
+  replacementCartons: number;
+  replacementPieces: number;
+  replacementTotalPieces: number;
+  replacementUnitPrice: number;
+  replacementTotalAmount: number;
+  replacementTotalUSD: number;
+  replacementCostInCurrency: number;
+  replacementCostUSD: number;
+  replacementConsumedBatches?: Array<{ batchId: string; pieces: number }>;
+  // Net price difference (replacement - returned)
+  // > 0 => Customer owes center; < 0 => Center owes customer
+  netDifference: number;
+  netDifferenceUSD: number;
+  settlementMethod: ExchangeDifferenceSettlement;
+  debtAdjustmentAmount: number; // + adds debt, - reduces debt
+  debtAdjustmentCurrency: Currency;
+  cashFlowAmount: number; // + in to cashbox, - out of cashbox
+  cashFlowCurrency: Currency;
+  creditCreatedAmount: number;
+  creditCreatedId?: string;
+  status: ReturnStatus;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 

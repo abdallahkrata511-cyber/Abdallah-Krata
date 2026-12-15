@@ -392,7 +392,7 @@ export class BluetoothThermalPrinter {
    * المجموع
    * اختبار ناجح
    */
-  static async printTestReceipt(centerName = 'مركز العطايا لتوزيع المواد الغذائية'): Promise<boolean> {
+  static async printTestReceipt(centerName = 'مركز العطايا'): Promise<boolean> {
     // 1. Android Native Route (Draws Arabic Bitmap via StaticLayout and sends ESC/POS GS v 0 raster)
     if (this.isNativeAndroid()) {
       try {

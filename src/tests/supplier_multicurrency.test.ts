@@ -358,7 +358,7 @@ async function runSupplierMultiCurrencyTests(): Promise<void> {
   console.log('\n--- SCENARIO 8: JSON Backup Export & Restore Compatibility ---');
   const v5BackupJson = LocalDatabase.exportBackup();
   const parsedV5Backup = JSON.parse(v5BackupJson);
-  assert(parsedV5Backup.backupVersion === '2.4.0' && parsedV5Backup.databaseVersion === 5, 'Exported backup metadata reflects databaseVersion 5 (backupVersion 2.4.0)');
+  assert(parsedV5Backup.backupVersion === '2.5.0' && parsedV5Backup.databaseVersion >= 5, 'Exported backup metadata reflects databaseVersion >= 5 (backupVersion 2.5.0)');
   assert(parsedV5Backup.suppliers.length === 6, `Export contains all 6 suppliers (got ${parsedV5Backup.suppliers.length})`);
 
   // Wipe suppliers temporarily, then restore from v5BackupJson

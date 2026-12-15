@@ -4,13 +4,13 @@
 
 @layer base {
   *, ::before, ::after {
-    font-family: 'Cairo', 'Readex Pro', system-ui, -apple-system, sans-serif;
+    font-family: 'Cairo', system-ui, -apple-system, sans-serif;
     font-feature-settings: "tnum";
     font-variant-numeric: tabular-nums;
   }
 
   html, body {
-    font-family: 'Cairo', 'Readex Pro', system-ui, -apple-system, sans-serif;
+    font-family: 'Cairo', system-ui, -apple-system, sans-serif;
     font-feature-settings: "tnum";
     font-variant-numeric: tabular-nums;
     -webkit-font-smoothing: antialiased;
@@ -20,7 +20,116 @@
   }
 
   h1, h2, h3, h4, h5, h6, .font-display, button, input, select, textarea, span, p, div, table, td, th {
-    font-family: 'Cairo', 'Readex Pro', system-ui, -apple-system, sans-serif !important;
+    font-family: 'Cairo', system-ui, -apple-system, sans-serif !important;
+  }
+}
+
+/* Dark Glassmorphism Neon Utilities */
+.glass-card {
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.dark .glass-card {
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 8px 32px rgba(2, 6, 23, 0.45);
+}
+
+.glass-panel {
+  background: rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.dark .glass-panel {
+  background: rgba(10, 17, 32, 0.86);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: 0 12px 40px rgba(2, 6, 23, 0.65);
+}
+
+.glass-subcard {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.dark .glass-subcard {
+  background: rgba(11, 21, 40, 0.72);
+  border: 1px solid rgba(34, 211, 238, 0.16);
+}
+
+.glass-input {
+  background-color: #f8fafc;
+  border: 1px solid #cbd5e1;
+  color: #0f172a;
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.dark .glass-input {
+  background-color: #0b1528;
+  border-color: rgba(34, 211, 238, 0.22);
+  color: #f8fafc;
+}
+
+.glass-input:focus {
+  outline: none;
+  border-color: #22d3ee;
+  box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.2);
+}
+
+.btn-neon-primary {
+  background: linear-gradient(to left, #0ea5e9, #22d3ee);
+  color: #020617;
+  font-weight: 900;
+  box-shadow: 0 8px 20px rgba(34, 211, 238, 0.25);
+  transition: transform 150ms ease, filter 150ms ease, box-shadow 150ms ease;
+}
+
+.btn-neon-primary:hover {
+  filter: brightness(1.06);
+  box-shadow: 0 10px 24px rgba(34, 211, 238, 0.35);
+}
+
+.btn-neon-primary:active {
+  transform: scale(0.97);
+}
+
+.btn-glass-secondary {
+  background-color: #f1f5f9;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+  font-weight: 700;
+  transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
+}
+
+.dark .btn-glass-secondary {
+  background-color: rgba(15, 23, 42, 0.85);
+  color: #e2e8f0;
+  border-color: rgba(51, 65, 85, 0.8);
+}
+
+.btn-glass-secondary:hover {
+  background-color: #e2e8f0;
+}
+
+.dark .btn-glass-secondary:hover {
+  background-color: rgba(30, 41, 59, 0.9);
+  border-color: rgba(34, 211, 238, 0.35);
+}
+
+.neon-glow-cyan {
+  box-shadow: 0 0 20px rgba(34, 211, 238, 0.35), 0 6px 18px rgba(14, 165, 233, 0.35);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
@@ -65,8 +174,8 @@
   background: #94a3b8;
 }
 .dark ::-webkit-scrollbar-thumb {
-  background: #475569;
+  background: #1e293b;
 }
 .dark ::-webkit-scrollbar-thumb:hover {
-  background: #64748b;
+  background: #334155;
 }

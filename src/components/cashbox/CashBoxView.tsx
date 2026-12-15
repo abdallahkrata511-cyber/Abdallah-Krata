@@ -67,6 +67,7 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
   const [txNotes, setTxNotes] = useState<string>('');
   const [txDate, setTxDate] = useState<string>(new Date().toISOString().slice(0, 10));
   const [txFormError, setTxFormError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
   // Settings initial cash modal
   const [isInitialCashModalOpen, setIsInitialCashModalOpen] = useState(false);
@@ -141,35 +142,41 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
   // Submit manual cash transaction
   const handleSaveTransaction = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     if (txAmount <= 0) {
       setTxFormError('يرجى كتابة مبلغ أكبر من الصفر');
       return;
     }
     setTxFormError(null);
+    setIsSubmitting(true);
 
-    const isDeposit = modalCategory === 'capital_deposit';
-    const fallbackTitle =
-      modalCategory === 'abdallah_withdrawal'
-        ? 'سحب شخصي - عبدالله'
-        : modalCategory === 'partner_withdrawal'
-        ? `سحب شخصي - ${settings.partnerName || 'الشريك'}`
-        : modalCategory === 'special_expense'
-        ? 'مصروف خاص (غير تشغيلي)'
-        : 'إيداع نقدي في الصندوق / رأس مال';
+    try {
+      const isDeposit = modalCategory === 'capital_deposit';
+      const fallbackTitle =
+        modalCategory === 'abdallah_withdrawal'
+          ? 'سحب شخصي - عبدالله'
+          : modalCategory === 'partner_withdrawal'
+          ? `سحب شخصي - ${settings.partnerName || 'الشريك'}`
+          : modalCategory === 'special_expense'
+          ? 'مصروف خاص (غير تشغيلي)'
+          : 'إيداع نقدي في الصندوق / رأس مال';
 
-    LocalDatabase.addCashTransaction({
-      type: isDeposit ? 'in' : 'out',
-      category: modalCategory,
-      title: txTitle.trim() || fallbackTitle,
-      amount: txAmount,
-      currency: txCurrency,
-      date: new Date(txDate).toISOString(),
-      person: txPerson.trim(),
-      notes: txNotes.trim(),
-    });
+      LocalDatabase.addCashTransaction({
+        type: isDeposit ? 'in' : 'out',
+        category: modalCategory,
+        title: txTitle.trim() || fallbackTitle,
+        amount: txAmount,
+        currency: txCurrency,
+        date: new Date(txDate).toISOString(),
+        person: txPerson.trim(),
+        notes: txNotes.trim(),
+      });
 
-    setIsAddModalOpen(false);
-    onRefreshData();
+      setIsAddModalOpen(false);
+      onRefreshData();
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   // Delete transaction target for ConfirmDeleteModal
@@ -281,15 +288,15 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
   return (
     <div className="space-y-4 pb-20 font-display">
       {/* Top Header & Overview */}
-      <div className="bg-white dark:bg-[#153243]/60 p-4 sm:p-5 rounded-[28px] border border-slate-200/80 dark:border-slate-800 shadow-xs">
+      <div className="glass-card p-4 sm:p-5 rounded-[28px] border border-slate-200/80 dark:border-cyan-500/20 shadow-sm">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-2xl bg-[#FFF4E8] dark:bg-[#153243] text-[#FFAA47] flex items-center justify-center border border-amber-200/40 dark:border-white/10 shadow-xs">
+              <div className="w-11 h-11 rounded-2xl bg-sky-50 dark:bg-cyan-500/10 text-sky-600 dark:text-cyan-400 flex items-center justify-center border border-sky-200/60 dark:border-cyan-400/25 shadow-xs">
                 <Wallet className="w-5 h-5 stroke-[2.5]" />
               </div>
               <div>
-                <h2 className="text-xl font-black text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <h2 className="text-xl font-black text-slate-900 dark:text-white flex items-center gap-2">
                   <span>الصندوق وحركات النقد (Cash Box)</span>
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400 font-sans">
@@ -308,17 +315,17 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
                 setInitialUSD(settings.initialCashUSD || 0);
                 setIsInitialCashModalOpen(true);
               }}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-bold transition active:scale-95 cursor-pointer font-display"
+              className="btn-glass-secondary flex items-center gap-1.5 px-3 py-2 rounded-2xl text-xs transition active:scale-95 cursor-pointer font-display"
               title="تعديل الرصيد الافتتاحي للصندوق"
             >
-              <SettingsIcon className="w-3.5 h-3.5 text-[#FFAA47]" />
+              <SettingsIcon className="w-3.5 h-3.5 text-cyan-500" />
               <span>الرصيد الافتتاحي</span>
             </button>
 
             <button
               type="button"
               onClick={() => handleOpenAddModal('capital_deposit')}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-xs active:scale-95 cursor-pointer font-display"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition shadow-xs active:scale-95 cursor-pointer font-display"
             >
               <Plus className="w-4 h-4" />
               <span>إيداع نقدي</span>
@@ -327,7 +334,7 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
             <button
               type="button"
               onClick={() => handleOpenAddModal('abdallah_withdrawal')}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition shadow-xs active:scale-95 cursor-pointer font-display"
+              className="btn-neon-primary flex items-center gap-1.5 px-3 py-2 rounded-2xl text-xs transition active:scale-95 cursor-pointer font-display"
             >
               <Plus className="w-4 h-4" />
               <span>سحب عبدالله</span>
@@ -336,7 +343,7 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
             <button
               type="button"
               onClick={() => handleOpenAddModal('partner_withdrawal')}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold transition shadow-xs active:scale-95 cursor-pointer font-display"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold transition shadow-xs active:scale-95 cursor-pointer font-display"
             >
               <Plus className="w-4 h-4" />
               <span>سحب الشريك</span>
@@ -345,7 +352,7 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
             <button
               type="button"
               onClick={() => handleOpenAddModal('special_expense')}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition shadow-xs active:scale-95 cursor-pointer font-display"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold transition shadow-xs active:scale-95 cursor-pointer font-display"
             >
               <Plus className="w-4 h-4" />
               <span>مصروف خاص</span>
@@ -355,7 +362,7 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
             <button
               type="button"
               onClick={() => setIsUsdPurchaseModalOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold transition shadow-xs active:scale-95 cursor-pointer font-display"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold transition shadow-xs active:scale-95 cursor-pointer font-display"
             >
               <ArrowRightLeft className="w-4 h-4" />
               <span>شراء دولار نقدي</span>
@@ -364,7 +371,7 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
             <button
               type="button"
               onClick={() => setIsGoodsWithdrawalModalOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition shadow-xs active:scale-95 cursor-pointer font-display"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition shadow-xs active:scale-95 cursor-pointer font-display"
             >
               <Package className="w-4 h-4" />
               <span>سحب بضاعة بالتكلفة</span>
@@ -373,15 +380,15 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
         </div>
 
         {/* The Math Formula Banner */}
-        <div className="mt-4 p-3 bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300 font-bold">
-            <Info className="w-4 h-4 text-blue-600 shrink-0" />
+        <div className="mt-4 p-3 glass-subcard rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300 font-bold flex-wrap">
+            <Info className="w-4 h-4 text-cyan-500 shrink-0" />
             <span>معادلة الصندوق:</span>
-            <span className="font-mono bg-white dark:bg-slate-900 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 text-blue-700 dark:text-blue-300">
+            <span className="font-mono glass-input px-2 py-0.5 rounded-md text-sky-700 dark:text-cyan-300">
               الرصيد المتوقع = الرصيد الافتتاحي + الأموال الداخلة − الأموال الخارجة
             </span>
           </div>
-          <div className="text-[11px] text-slate-500 font-mono">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
             سعر الصرف المعتمد: 1$ = {settings.exchangeRate?.toLocaleString('en-US')} ل.س
           </div>
         </div>
@@ -422,7 +429,7 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
         </div>
 
         {/* Total Inflows */}
-        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
+        <div className="glass-card p-4 rounded-2xl border border-slate-200/80 dark:border-cyan-500/20 shadow-xs">
           <div className="flex items-center justify-between text-slate-700 dark:text-slate-300">
             <span className="text-xs font-bold flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
               <ArrowDownLeft className="w-4 h-4" />
@@ -438,14 +445,14 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
               + {summary.inUSD.toLocaleString('en-US')} $
             </div>
           )}
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 border-t border-slate-100 dark:border-slate-800 pt-1 flex justify-between">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 border-t border-slate-200/60 dark:border-slate-800 pt-1 flex justify-between">
             <span>مبيعات: {summary.salesInSYP.toLocaleString('en-US')}</span>
             <span>دفعات: {summary.custPaymentsInSYP.toLocaleString('en-US')}</span>
           </div>
         </div>
 
         {/* Total Outflows */}
-        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
+        <div className="glass-card p-4 rounded-2xl border border-slate-200/80 dark:border-cyan-500/20 shadow-xs">
           <div className="flex items-center justify-between text-slate-700 dark:text-slate-300">
             <span className="text-xs font-bold flex items-center gap-1.5 text-red-600 dark:text-red-400">
               <ArrowUpRight className="w-4 h-4" />
@@ -461,7 +468,7 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
               + {summary.outUSD.toLocaleString('en-US')} $
             </div>
           )}
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 border-t border-slate-100 dark:border-slate-800 pt-1 flex justify-between">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 border-t border-slate-200/60 dark:border-slate-800 pt-1 flex justify-between">
             <span>مشتريات: {summary.purchasesOutSYP.toLocaleString('en-US')}</span>
             <span>مصاريف: {summary.operatingExpensesOutSYP.toLocaleString('en-US')}</span>
           </div>
@@ -522,7 +529,7 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
         </div>
 
         {/* Operating Expenses */}
-        <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+        <div className="glass-subcard p-3 rounded-xl">
           <div className="flex items-center gap-1.5 text-slate-800 dark:text-slate-200 text-xs font-bold">
             <Fuel className="w-3.5 h-3.5 text-orange-500" />
             <span>مصاريف التشغيل</span>
@@ -539,9 +546,9 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
         </div>
 
         {/* Supplier Payments */}
-        <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 col-span-2 sm:col-span-1">
+        <div className="glass-subcard p-3 rounded-xl col-span-2 sm:col-span-1">
           <div className="flex items-center gap-1.5 text-slate-800 dark:text-slate-200 text-xs font-bold">
-            <CreditCard className="w-3.5 h-3.5 text-blue-600" />
+            <CreditCard className="w-3.5 h-3.5 text-cyan-500" />
             <span>دفعات الموردين</span>
           </div>
           <div className="text-sm font-black font-mono text-slate-900 dark:text-slate-100 mt-1">
@@ -557,18 +564,18 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
       </div>
 
       {/* Requirements 12 & 13: Cash Box Valuation & Supplier Debt Exchange Rate Effect */}
-      <div className="p-4 sm:p-5 bg-gradient-to-br from-slate-50 to-indigo-50/40 dark:from-slate-900 dark:to-indigo-950/20 rounded-2xl border border-indigo-100 dark:border-indigo-900/50 space-y-4 shadow-xs">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-indigo-100 dark:border-indigo-900/60 pb-3">
+      <div className="glass-card p-4 sm:p-5 rounded-2xl border border-cyan-500/20 space-y-4 shadow-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200/70 dark:border-cyan-500/15 pb-3">
           <div>
             <h3 className="text-sm font-black text-slate-900 dark:text-slate-100 flex items-center gap-2">
-              <Scale className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+              <Scale className="w-4 h-4 text-cyan-500" />
               <span>أثر تغير سعر الصرف على نقدية الصندوق والموقف المالي (Exchange-Rate Effect)</span>
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
               الأصل المحفوظ في الصندوق وديون الموردين تبقى ثابتة دائماً • التقييم بالدولار فقط هو الذي يتغير
             </p>
           </div>
-          <div className="text-xs font-mono text-indigo-700 dark:text-indigo-300 font-bold bg-white dark:bg-slate-800 px-3 py-1 rounded-xl border border-indigo-200 dark:border-indigo-800 shrink-0 self-start sm:self-auto">
+          <div className="text-xs font-mono text-sky-700 dark:text-cyan-300 font-bold glass-subcard px-3 py-1 rounded-xl shrink-0 self-start sm:self-auto">
             سعر الصرف المعتمد: 1$ = {rate.toLocaleString('en-US')} ل.س
           </div>
         </div>
@@ -576,25 +583,25 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
         {/* 3 Overview Cards: Cash Preserved, Supplier Debt, Net Position */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
           {/* Card 1: Cash box SYP & USD valuation */}
-          <div className="p-3.5 bg-white dark:bg-slate-900 rounded-xl border border-indigo-100 dark:border-indigo-900/40">
+          <div className="glass-subcard p-3.5 rounded-xl">
             <span className="text-[10px] text-slate-400 block mb-0.5 font-bold">
               1. نقدية الصندوق بالليرة (الأصل المحفوظ):
             </span>
             <div className="text-base font-black font-mono text-slate-900 dark:text-slate-100">
               {summary.expectedCashSYP.toLocaleString('en-US')} <span className="text-xs font-normal text-slate-400">ل.س</span>
             </div>
-            <div className="text-[11px] font-mono text-indigo-600 dark:text-indigo-400 font-bold mt-1">
+            <div className="text-[11px] font-mono text-sky-600 dark:text-cyan-400 font-bold mt-1">
               التقييم الحالي: ${cashSYPCurrentValuationUSD.toLocaleString('en-US')} دولار
             </div>
             {summary.expectedCashUSD > 0 && (
-              <div className="text-[10px] text-emerald-600 font-mono mt-0.5">
+              <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono mt-0.5">
                 + ${summary.expectedCashUSD.toLocaleString('en-US')} دولار كاش (الإجمالي: ${totalCashInUSDCurrent})
               </div>
             )}
           </div>
 
           {/* Card 2: Supplier Debt */}
-          <div className="p-3.5 bg-white dark:bg-slate-900 rounded-xl border border-indigo-100 dark:border-indigo-900/40">
+          <div className="glass-subcard p-3.5 rounded-xl">
             <span className="text-[10px] text-slate-400 block mb-0.5 font-bold">
               2. ديون ومطالبات الموردين (المستحقة):
             </span>
@@ -607,7 +614,7 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
           </div>
 
           {/* Card 3: Net USD Position */}
-          <div className="p-3.5 bg-white dark:bg-slate-900 rounded-xl border border-indigo-100 dark:border-indigo-900/40">
+          <div className="glass-subcard p-3.5 rounded-xl">
             <span className="text-[10px] text-slate-400 block mb-0.5 font-bold">
               3. صافي الموقف المالي للنقدية (1 - 2):
             </span>
@@ -621,10 +628,10 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
         </div>
 
         {/* Interactive Rate Sensitivity & What-If Simulation (Requirements 12 & 13) */}
-        <div className="p-3.5 bg-white/70 dark:bg-slate-900/70 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3">
+        <div className="glass-subcard p-3.5 rounded-xl space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <span className="text-xs font-black text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-              <TrendingUp className="w-3.5 h-3.5 text-blue-600" />
+              <TrendingUp className="w-3.5 h-3.5 text-cyan-500" />
               <span>محاكاة أثر تغير سعر الصرف على التقييم المالي (What-If Analysis):</span>
             </span>
 
@@ -636,13 +643,13 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
                 type="number"
                 value={simulatedRate}
                 onChange={(e) => setSimulatedRate(Math.max(1, Number(e.target.value)))}
-                className="w-24 h-8 px-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-mono font-bold text-slate-900 dark:text-slate-100 text-center"
+                className="glass-input w-24 h-8 px-2 rounded-lg text-xs font-mono font-bold text-center"
               />
               {simulatedRate !== rate && (
                 <button
                   type="button"
                   onClick={() => setSimulatedRate(rate)}
-                  className="text-[10px] text-slate-400 hover:text-indigo-600 underline"
+                  className="text-[10px] text-slate-400 hover:text-cyan-400 underline"
                 >
                   استعادة
                 </button>
@@ -651,17 +658,17 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono">
-            <div className="p-2 bg-slate-50 dark:bg-slate-800/60 rounded-lg border border-slate-200 dark:border-slate-700">
+            <div className="glass-subcard p-2 rounded-lg">
               <span className="text-[10px] text-slate-400 block font-sans">نقدية الليرة بالصندوق:</span>
               <span className="font-bold text-slate-800 dark:text-slate-200">
                 {summary.expectedCashSYP.toLocaleString('en-US')} ل.س
               </span>
-              <span className="text-[9px] text-emerald-600 block font-sans">ثابتة 100% لا تتغير</span>
+              <span className="text-[9px] text-emerald-600 dark:text-emerald-400 block font-sans">ثابتة 100% لا تتغير</span>
             </div>
 
-            <div className="p-2 bg-slate-50 dark:bg-slate-800/60 rounded-lg border border-slate-200 dark:border-slate-700">
+            <div className="glass-subcard p-2 rounded-lg">
               <span className="text-[10px] text-slate-400 block font-sans">التقييم بالسعر التجريبي:</span>
-              <span className="font-bold text-indigo-600 dark:text-indigo-400">
+              <span className="font-bold text-sky-600 dark:text-cyan-400">
                 ${cashSYPSimulatedValuationUSD.toLocaleString('en-US')}
               </span>
               <span className="text-[9px] text-slate-400 block font-sans">
@@ -669,15 +676,15 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
               </span>
             </div>
 
-            <div className="p-2 bg-slate-50 dark:bg-slate-800/60 rounded-lg border border-slate-200 dark:border-slate-700">
+            <div className="glass-subcard p-2 rounded-lg">
               <span className="text-[10px] text-slate-400 block font-sans">دين الموردين بالدولار:</span>
               <span className="font-bold text-red-600 dark:text-red-400">
                 ${totalSupplierDebtUSD.toLocaleString('en-US')}
               </span>
-              <span className="text-[9px] text-emerald-600 block font-sans">ثابت 100% لا يتغير</span>
+              <span className="text-[9px] text-emerald-600 dark:text-emerald-400 block font-sans">ثابت 100% لا يتغير</span>
             </div>
 
-            <div className="p-2 bg-slate-50 dark:bg-slate-800/60 rounded-lg border border-slate-200 dark:border-slate-700">
+            <div className="glass-subcard p-2 rounded-lg">
               <span className="text-[10px] text-slate-400 block font-sans">الموقف المالي التجريبي:</span>
               <span className={`font-bold ${netUSDPositionSimulated >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
                 {netUSDPositionSimulated >= 0 ? '+' : ''}${netUSDPositionSimulated.toLocaleString('en-US')}
@@ -689,11 +696,11 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
       </div>
 
       {/* Cash Box Ledger & Filters Section */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3 shadow-xs">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
+      <div className="glass-card rounded-2xl border border-slate-200/80 dark:border-cyan-500/20 p-4 space-y-3 shadow-xs">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-200/70 dark:border-slate-800 pb-3">
           <div>
             <h3 className="text-base font-black text-slate-900 dark:text-slate-100 flex items-center gap-2">
-              <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+              <FileSpreadsheet className="w-4 h-4 text-emerald-500" />
               <span>سجل حركات الصندوق المفصل</span>
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -702,7 +709,7 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
           </div>
 
           {/* Time Filter Pills */}
-          <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+          <div className="flex items-center gap-1 glass-subcard p-1 rounded-xl">
             {(
               [
                 { id: 'all', label: 'الكل' },
@@ -715,9 +722,9 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
                 key={t.id}
                 type="button"
                 onClick={() => setTimeFilter(t.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
                   timeFilter === t.id
-                    ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
+                    ? 'btn-neon-primary shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
@@ -750,7 +757,7 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="🔍 ابحث في الوصف، الشخص، أو الملاحظة..."
-              className="w-full h-10 pr-9 pl-3 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-slate-100 outline-hidden"
+              className="glass-input w-full h-10 pr-9 pl-3 rounded-xl text-xs font-semibold"
             />
           </div>
 
@@ -759,7 +766,7 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
             <select
               value={typeFilter}
               onChange={(e) => setTypeFilter(e.target.value as TypeFilter)}
-              className="w-full h-10 px-3 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-slate-100"
+              className="glass-input w-full h-10 px-3 rounded-xl text-xs font-bold"
             >
               <option value="all">جميع الحركات (داخل وخارج)</option>
               <option value="in">📥 الداخل فقط (مقبوضات)</option>
@@ -772,7 +779,7 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
             <select
               value={categoryFilter}
               onChange={(e) => setCategoryFilter(e.target.value)}
-              className="w-full h-10 px-3 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-slate-100"
+              className="glass-input w-full h-10 px-3 rounded-xl text-xs font-bold"
             >
               <option value="all">جميع التصنيفات</option>
               <option value="sales">مبيعات نقدية</option>
@@ -806,7 +813,7 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
               return (
                 <div
                   key={item.id}
-                  className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-900 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs"
+                  className="glass-subcard p-3.5 rounded-xl hover:border-cyan-500/40 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs"
                 >
                   {/* Left: Direction + Details */}
                   <div className="flex items-start gap-3">
@@ -930,7 +937,7 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
               <span>{txFormError}</span>
             </div>
           )}
-          <div className="p-3 bg-blue-50 dark:bg-slate-800/80 rounded-xl border border-blue-200 dark:border-slate-700 text-xs text-blue-900 dark:text-blue-300">
+          <div className="glass-subcard p-3 rounded-xl text-xs text-sky-900 dark:text-cyan-200">
             {modalCategory === 'capital_deposit' ? (
               <span>يدخل هذا المبلغ مباشرة إلى الصندوق ويزيد الرصيد المتوقع.</span>
             ) : (
@@ -949,7 +956,7 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
               value={txTitle}
               onChange={(e) => setTxTitle(e.target.value)}
               placeholder="مثال: سحب شخصي، إيداع نقدي، مصروف خاص..."
-              className="w-full h-11 px-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-sm font-bold text-slate-900 dark:text-slate-100"
+              className="glass-input w-full h-11 px-3 rounded-xl text-sm font-bold"
             />
           </div>
 
@@ -963,7 +970,7 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
                 onChange={setTxAmount}
                 placeholder="0"
                 min={0}
-                className="w-full h-11 px-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-base font-black font-mono text-slate-900 dark:text-slate-100"
+                className="text-base font-black font-mono"
               />
             </div>
 
@@ -971,13 +978,13 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 العملة
               </label>
-              <div className="flex h-11 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700">
+              <div className="flex h-11 glass-subcard p-1 rounded-xl">
                 <button
                   type="button"
                   onClick={() => setTxCurrency('SYP')}
-                  className={`flex-1 rounded-lg text-xs font-bold transition ${
+                  className={`flex-1 rounded-lg text-xs font-bold transition cursor-pointer ${
                     txCurrency === 'SYP'
-                      ? 'bg-blue-600 text-white shadow-xs'
+                      ? 'btn-neon-primary shadow-xs'
                       : 'text-slate-600 dark:text-slate-400'
                   }`}
                 >
@@ -986,7 +993,7 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setTxCurrency('USD')}
-                  className={`flex-1 rounded-lg text-xs font-bold transition ${
+                  className={`flex-1 rounded-lg text-xs font-bold transition cursor-pointer ${
                     txCurrency === 'USD'
                       ? 'bg-emerald-600 text-white shadow-xs'
                       : 'text-slate-600 dark:text-slate-400'
@@ -1007,7 +1014,7 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
                 type="text"
                 value={txPerson}
                 onChange={(e) => setTxPerson(e.target.value)}
-                className="w-full h-11 px-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-sm font-semibold text-slate-900 dark:text-slate-100"
+                className="glass-input w-full h-11 px-3 rounded-xl text-sm font-semibold"
               />
             </div>
 
@@ -1019,7 +1026,7 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
                 type="date"
                 value={txDate}
                 onChange={(e) => setTxDate(e.target.value)}
-                className="w-full h-11 px-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-sm font-semibold text-slate-900 dark:text-slate-100 font-mono"
+                className="glass-input w-full h-11 px-3 rounded-xl text-sm font-semibold font-mono"
               />
             </div>
           </div>
@@ -1033,21 +1040,21 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
               value={txNotes}
               onChange={(e) => setTxNotes(e.target.value)}
               placeholder="مثال: تسديد دفعة شخصية، مصروف عائلي، إلخ"
-              className="w-full h-11 px-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-slate-100"
+              className="glass-input w-full h-11 px-3 rounded-xl text-xs font-semibold"
             />
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-800">
             <button
               type="button"
               onClick={() => setIsAddModalOpen(false)}
-              className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-bold"
+              className="btn-glass-secondary px-4 py-2.5 rounded-xl text-xs cursor-pointer"
             >
               إلغاء
             </button>
             <button
               type="submit"
-              className="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs transition active:scale-95"
+              className="btn-neon-primary px-6 py-2.5 rounded-xl text-xs cursor-pointer"
             >
               حفظ وتحديث الصندوق
             </button>
@@ -1076,7 +1083,7 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
               onChange={setInitialSYP}
               placeholder="0"
               min={0}
-              className="w-full h-11 px-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-base font-black font-mono text-slate-900 dark:text-slate-100"
+              className="text-base font-black font-mono"
             />
           </div>
 
@@ -1089,21 +1096,21 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
               onChange={setInitialUSD}
               placeholder="0"
               min={0}
-              className="w-full h-11 px-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-base font-black font-mono text-slate-900 dark:text-slate-100"
+              className="text-base font-black font-mono"
             />
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-800">
             <button
               type="button"
               onClick={() => setIsInitialCashModalOpen(false)}
-              className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-bold"
+              className="btn-glass-secondary px-4 py-2.5 rounded-xl text-xs cursor-pointer"
             >
               إلغاء
             </button>
             <button
               type="submit"
-              className="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs transition active:scale-95"
+              className="btn-neon-primary px-6 py-2.5 rounded-xl text-xs cursor-pointer"
             >
               حفظ الرصيد الافتتاحي
             </button>

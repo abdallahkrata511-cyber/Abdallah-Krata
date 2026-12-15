@@ -111,7 +111,7 @@ export const UsdPurchaseModal: React.FC<UsdPurchaseModalProps> = ({
                 onChange={setAmountUSD}
                 placeholder="0"
                 min={0}
-                className="w-full h-11 px-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-base font-black font-mono text-slate-900 dark:text-slate-100 pl-8"
+                className="text-base font-black font-mono pl-8"
               />
               <span className="absolute left-3 top-3 text-xs font-bold text-slate-400">USD</span>
             </div>
@@ -127,7 +127,7 @@ export const UsdPurchaseModal: React.FC<UsdPurchaseModalProps> = ({
                 onChange={setExchangeRate}
                 placeholder="15000"
                 min={1}
-                className="w-full h-11 px-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-base font-black font-mono text-slate-900 dark:text-slate-100 pl-10"
+                className="text-base font-black font-mono pl-10"
               />
               <span className="absolute left-3 top-3 text-xs font-bold text-slate-400">SYP</span>
             </div>
@@ -135,7 +135,7 @@ export const UsdPurchaseModal: React.FC<UsdPurchaseModalProps> = ({
         </div>
 
         {/* Total Cost Display */}
-        <div className="p-4 rounded-2xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 flex items-center justify-between">
+        <div className="glass-subcard p-4 rounded-2xl flex items-center justify-between">
           <span className="text-xs font-bold text-slate-600 dark:text-slate-400">
             إجمالي المبلغ المدفوع من صندوق الليرة:
           </span>
@@ -153,7 +153,7 @@ export const UsdPurchaseModal: React.FC<UsdPurchaseModalProps> = ({
               type="date"
               value={date}
               onChange={(e) => setDate(e.target.value)}
-              className="w-full h-11 px-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-sm font-bold text-slate-900 dark:text-slate-100"
+              className="glass-input w-full h-11 px-3 rounded-xl text-sm font-bold font-mono"
               required
             />
           </div>
@@ -167,22 +167,22 @@ export const UsdPurchaseModal: React.FC<UsdPurchaseModalProps> = ({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="مثال: صراف السوق، مكتب الأمانة..."
-              className="w-full h-11 px-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-slate-100"
+              className="glass-input w-full h-11 px-3 rounded-xl text-sm"
             />
           </div>
         </div>
 
-        <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+        <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200/70 dark:border-slate-800">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
+            className="btn-glass-secondary px-4 py-2.5 rounded-xl text-xs cursor-pointer"
           >
             إلغاء
           </button>
           <button
             type="submit"
-            className="px-6 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-md transition active:scale-95 cursor-pointer"
+            className="btn-neon-primary px-6 py-2.5 rounded-xl text-xs cursor-pointer"
           >
             تأكيد شراء الدولار
           </button>

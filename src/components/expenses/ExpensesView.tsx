@@ -47,6 +47,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   const [isCustomPerson, setIsCustomPerson] = useState<boolean>(false);
   const [category, setCategory] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
   const quickPersons = ['عبدالله'];
   const commonCategories = [
@@ -69,30 +70,36 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     setCustomPerson('');
     setCategory('');
     setNotes('');
+    setIsSubmitting(false);
     setIsAddOpen(true);
   };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    if (amount <= 0) return;
+    if (isSubmitting || amount <= 0) return;
+    setIsSubmitting(true);
 
     const finalPerson = isCustomPerson ? customPerson.trim() || 'آخر' : person;
     const nowIso = new Date().toISOString();
 
-    onAddExpense({
-      amount,
-      currency,
-      person: finalPerson,
-      category: category.trim() || 'مصروف عام',
-      date: nowIso,
-      notes: notes.trim(),
-      paymentStatus,
-      paidFromCash: paymentStatus === 'paid',
-      paidDate: paymentStatus === 'paid' ? nowIso : undefined,
-    });
+    try {
+      onAddExpense({
+        amount,
+        currency,
+        person: finalPerson,
+        category: category.trim() || 'مصروف عام',
+        date: nowIso,
+        notes: notes.trim(),
+        paymentStatus,
+        paidFromCash: paymentStatus === 'paid',
+        paidDate: paymentStatus === 'paid' ? nowIso : undefined,
+      });
 
-    setIsAddOpen(false);
-    if (onCloseInitialModal) onCloseInitialModal();
+      setIsAddOpen(false);
+      if (onCloseInitialModal) onCloseInitialModal();
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   // Filter expenses
@@ -124,7 +131,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       />
 
       {/* Summary Header Card */}
-      <div className="bg-white dark:bg-[#153243]/60 border border-slate-200/80 dark:border-slate-800 p-4 rounded-2xl flex items-center justify-between shadow-xs">
+      <div className="glass-card border border-slate-200/80 dark:border-cyan-500/20 p-4 rounded-2xl flex items-center justify-between shadow-xs">
         <div>
           <span className="text-xs font-bold text-slate-600 dark:text-slate-400 block">إجمالي المصاريف:</span>
           <div className="mt-1">
@@ -137,13 +144,13 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
         </div>
 
         {/* Filter by Person tabs */}
-        <div className="flex items-center gap-1 bg-white dark:bg-slate-800 p-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-bold">
+        <div className="flex items-center gap-1 glass-subcard p-1 rounded-xl text-xs font-bold">
           <button
             type="button"
             onClick={() => setSelectedPersonFilter('all')}
-            className={`px-2.5 py-1 rounded transition ${
+            className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
               selectedPersonFilter === 'all'
-                ? 'bg-slate-800 dark:bg-blue-600 text-white'
+                ? 'btn-neon-primary'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
@@ -154,9 +161,9 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               key={p}
               type="button"
               onClick={() => setSelectedPersonFilter(p)}
-              className={`px-2.5 py-1 rounded transition ${
+              className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
                 selectedPersonFilter === p
-                  ? 'bg-slate-800 dark:bg-blue-600 text-white'
+                  ? 'btn-neon-primary'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
@@ -168,7 +175,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
 
       {/* Expenses List */}
       {filteredExpenses.length === 0 ? (
-        <div className="p-8 text-center bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm text-slate-500 dark:text-slate-400">
+        <div className="glass-card p-8 text-center rounded-2xl border border-slate-200/80 dark:border-cyan-500/20 shadow-sm text-slate-500 dark:text-slate-400">
           <WalletCards className="w-10 h-10 mx-auto text-slate-300 dark:text-slate-600 mb-2" />
           <p className="font-bold text-sm">لا توجد مصاريف مسجلة</p>
         </div>
@@ -179,11 +186,11 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
             return (
               <div
                 key={exp.id}
-                className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 shadow-sm flex items-center justify-between hover:shadow-md transition gap-3"
+                className="glass-card rounded-2xl border border-slate-200/80 dark:border-cyan-500/20 p-3.5 shadow-sm flex items-center justify-between hover:border-cyan-500/40 transition gap-3"
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="px-2 py-0.5 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 font-bold text-xs rounded border border-blue-200 dark:border-blue-800 flex items-center gap-1">
+                    <span className="px-2 py-0.5 bg-cyan-500/15 text-sky-700 dark:text-cyan-300 font-bold text-xs rounded border border-cyan-500/25 flex items-center gap-1">
                       <User className="w-3 h-3" />
                       <span>{exp.person}</span>
                     </span>
@@ -265,12 +272,12 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 العملة
               </label>
-              <div className="flex h-11 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg border border-slate-200 dark:border-slate-700">
+              <div className="flex h-11 glass-subcard p-1 rounded-xl">
                 <button
                   type="button"
                   onClick={() => setCurrency('SYP')}
-                  className={`flex-1 rounded text-xs font-bold transition ${
-                    currency === 'SYP' ? 'bg-blue-600 text-white' : 'text-slate-600 dark:text-slate-400'
+                  className={`flex-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    currency === 'SYP' ? 'btn-neon-primary' : 'text-slate-600 dark:text-slate-400'
                   }`}
                 >
                   ل.س
@@ -278,7 +285,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setCurrency('USD')}
-                  className={`flex-1 rounded text-xs font-bold transition ${
+                  className={`flex-1 rounded-lg text-xs font-bold transition cursor-pointer ${
                     currency === 'USD' ? 'bg-emerald-600 text-white' : 'text-slate-600 dark:text-slate-400'
                   }`}
                 >
@@ -300,10 +307,10 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                   setPerson('عبدالله');
                   setIsCustomPerson(false);
                 }}
-                className={`flex-1 py-2 px-3 rounded-lg text-xs font-bold border transition ${
+                className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
                   !isCustomPerson && person === 'عبدالله'
-                    ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                    : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-750'
+                    ? 'bg-cyan-500/15 border-cyan-500 text-sky-800 dark:text-cyan-200 shadow-xs'
+                    : 'glass-subcard text-slate-700 dark:text-slate-300'
                 }`}
               >
                 عبدالله
@@ -311,10 +318,10 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               <button
                 type="button"
                 onClick={() => setIsCustomPerson(true)}
-                className={`flex-1 py-2 px-3 rounded-lg text-xs font-bold border transition ${
+                className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
                   isCustomPerson
-                    ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                    : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-750'
+                    ? 'bg-cyan-500/15 border-cyan-500 text-sky-800 dark:text-cyan-200 shadow-xs'
+                    : 'glass-subcard text-slate-700 dark:text-slate-300'
                 }`}
               >
                 شخص آخر
@@ -327,7 +334,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                 value={customPerson}
                 onChange={(e) => setCustomPerson(e.target.value)}
                 placeholder="أدخل اسم الشخص المسؤول..."
-                className="w-full h-10 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+                className="glass-input w-full h-10 px-3 rounded-xl text-xs"
               />
             )}
           </div>
@@ -340,7 +347,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value)}
-              className="w-full h-11 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-sm font-semibold text-slate-900 dark:text-slate-100"
+              className="glass-input w-full h-11 px-3 rounded-xl text-sm font-semibold"
             >
               {commonCategories.map((c) => (
                 <option key={c} value={c}>
@@ -359,7 +366,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="مثال: فاتورة بنزين أو تصليح دولاب..."
-              className="w-full h-10 px-3 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+              className="glass-input w-full h-10 px-3 rounded-xl text-xs"
             />
           </div>
 
@@ -371,10 +378,10 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               <button
                 type="button"
                 onClick={() => setPaymentStatus('paid')}
-                className={`py-2 px-3 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                className={`py-2 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
                   paymentStatus === 'paid'
                     ? 'bg-emerald-600 text-white border-emerald-600'
-                    : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                    : 'glass-subcard text-slate-700 dark:text-slate-300'
                 }`}
               >
                 مدفوع من الصندوق الآن
@@ -382,10 +389,10 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               <button
                 type="button"
                 onClick={() => setPaymentStatus('accrued')}
-                className={`py-2 px-3 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                className={`py-2 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
                   paymentStatus === 'accrued'
                     ? 'bg-amber-600 text-white border-amber-600'
-                    : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                    : 'glass-subcard text-slate-700 dark:text-slate-300'
                 }`}
               >
                 مصروف مستحق (غير مدفوع)
@@ -401,10 +408,14 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
           <div className="pt-2">
             <button
               type="submit"
-              disabled={amount <= 0}
-              className="w-full py-3 bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-700 text-white font-black rounded-xl shadow-md transition active:scale-95 text-base disabled:opacity-50"
+              disabled={isSubmitting || amount <= 0}
+              className="w-full py-3 bg-gradient-to-l from-sky-500 to-cyan-400 hover:from-sky-400 hover:to-cyan-300 text-slate-950 font-black rounded-xl shadow-md transition active:scale-95 text-base disabled:opacity-50 cursor-pointer"
             >
-              {paymentStatus === 'accrued' ? 'تسجيل كمصروف مستحق' : 'تسجيل المصروف في الصندوق'}
+              {isSubmitting
+                ? 'جاري الحفظ...'
+                : paymentStatus === 'accrued'
+                ? 'تسجيل كمصروف مستحق'
+                : 'تسجيل المصروف في الصندوق'}
             </button>
           </div>
         </form>

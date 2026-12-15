@@ -50,6 +50,20 @@ import {
   TrueFinancialValuationReport,
   PartialValuationInput,
   FinancialValuationSnapshotResult,
+  PurchasePaymentAllocationMode,
+  PurchaseCrossCurrencySettlement,
+  ProductMovementEntry,
+  ProductSalesReportRow,
+  ProductSalesReportSummary,
+  CustomerPurchasesReportRow,
+  CustomerPurchasesReportSummary,
+  ReturnSettlementMethod,
+  SalesReturn,
+  SalesReturnItem,
+  PurchaseReturn,
+  PurchaseReturnItem,
+  ExchangeDifferenceSettlement,
+  ItemExchange,
 } from '../types';
 import {
   computeTrueProjectValuation,
@@ -286,6 +300,275 @@ export function calculateSupplierPaymentAllocation(params: {
   };
 }
 
+/**
+ * المحاصصة المستقلة والصريحة لفواتير المشتريات ثنائية العملة:
+ * - الوضع الافتراضي ('independent'): تبقي مديونية الليرة والدولار منفصلتين تماماً ولا تحوّل أي عملة بصمت.
+ * - الأوضاع الصريحة ('cross_to_usd' / 'cross_to_syp'): تحول فقط عند اختيار المستخدم صراحةً وبسعر صرف الفاتورة.
+ */
+export function calculatePurchaseDualCurrencyAllocation(params: {
+  totalUSD: number;
+  totalSYP: number;
+  discountUSD?: number;
+  discountSYP?: number;
+  invoiceExchangeRate: number;
+  paidSYP: number;
+  paidUSD: number;
+  mode?: PurchasePaymentAllocationMode;
+}): SupplierPaymentAllocation {
+  const rate = params.invoiceExchangeRate > 0 ? params.invoiceExchangeRate : 15000;
+  const totalUSD = Math.max(0, Number(params.totalUSD || 0));
+  const totalSYP = Math.max(0, Math.round(Number(params.totalSYP || 0)));
+  const discountUSD = Math.max(0, Number(params.discountUSD || 0));
+  const discountSYP = Math.max(0, Math.round(Number(params.discountSYP || 0)));
+  const paidUSD = Math.max(0, Number(params.paidUSD || 0));
+  const paidSYP = Math.max(0, Math.round(Number(params.paidSYP || 0)));
+
+  const netUSD = Math.max(0, Number((totalUSD - discountUSD).toFixed(2)));
+  const netSYP = Math.max(0, Math.round(totalSYP - discountSYP));
+
+  // If mode wasn't explicitly specified on legacy single-currency invoices paid in the other currency, preserve compatibility
+  const resolvedMode: PurchasePaymentAllocationMode =
+    params.mode ??
+    (netSYP === 0 && netUSD > 0 && paidSYP > 0
+      ? 'cross_to_usd'
+      : netUSD === 0 && netSYP > 0 && paidUSD > 0
+      ? 'cross_to_syp'
+      : 'independent');
+
+  if (resolvedMode === 'cross_to_usd') {
+    const allocatedToSYPPortion = Math.min(paidSYP, netSYP);
+    const remainingSYPPortionUnpaid = Math.max(0, Math.round(netSYP - paidSYP));
+    const excessPaidSYP = Math.max(0, Math.round(paidSYP - netSYP));
+
+    const allocatedToUSDPortionFromUSD = Math.min(paidUSD, netUSD);
+    const remUSDAfterUSD = Math.max(0, Number((netUSD - paidUSD).toFixed(4)));
+    const excessPaidUSD = Math.max(0, Number((paidUSD - netUSD).toFixed(4)));
+
+    const excessPaidSYPConvertedUSD = rate > 0 ? Number((excessPaidSYP / rate).toFixed(4)) : 0;
+    const allocatedToUSDPortionFromExcessSYP = Math.min(remUSDAfterUSD, excessPaidSYPConvertedUSD);
+    const finalRemainingDebtUSD = Math.max(
+      0,
+      Number((remUSDAfterUSD - allocatedToUSDPortionFromExcessSYP).toFixed(2))
+    );
+    const excessSYPUsed = Math.min(excessPaidSYP, Math.round(allocatedToUSDPortionFromExcessSYP * rate));
+    const unconsumedExcessSYP = Math.max(0, Math.round(excessPaidSYP - excessSYPUsed));
+
+    const crossCurrencySettlement: PurchaseCrossCurrencySettlement | undefined =
+      allocatedToUSDPortionFromExcessSYP > 0.0001
+        ? {
+            fromCurrency: 'SYP',
+            toCurrency: 'USD',
+            fromAmount: excessSYPUsed,
+            toAmount: Number(allocatedToUSDPortionFromExcessSYP.toFixed(2)),
+            exchangeRate: rate,
+          }
+        : undefined;
+
+    return {
+      mode: 'cross_to_usd',
+      originalPaidSYP: paidSYP,
+      originalPaidUSD: paidUSD,
+      allocatedToSYPPortion,
+      remainingSYPPortionUnpaid,
+      excessPaidSYP,
+      excessPaidSYPConvertedUSD: Number(excessPaidSYPConvertedUSD.toFixed(2)),
+      allocatedToUSDPortionFromUSD,
+      allocatedToUSDPortionFromExcessSYP: Number(allocatedToUSDPortionFromExcessSYP.toFixed(2)),
+      remainingUSDPortionUnpaid: finalRemainingDebtUSD,
+      finalRemainingDebtUSD,
+      finalSupplierCreditUSD: Number(excessPaidUSD.toFixed(2)),
+      finalRemainingDebtSYP: remainingSYPPortionUnpaid,
+      finalSupplierCreditSYP: unconsumedExcessSYP,
+      crossCurrencySettlement,
+    };
+  }
+
+  if (resolvedMode === 'cross_to_syp') {
+    const allocatedToUSDPortionFromUSD = Math.min(paidUSD, netUSD);
+    const remainingUSDPortionUnpaid = Math.max(0, Number((netUSD - paidUSD).toFixed(2)));
+    const excessPaidUSD = Math.max(0, Number((paidUSD - netUSD).toFixed(4)));
+
+    const allocatedToSYPPortion = Math.min(paidSYP, netSYP);
+    const remSYPAfterSYP = Math.max(0, Math.round(netSYP - paidSYP));
+    const excessPaidSYP = Math.max(0, Math.round(paidSYP - netSYP));
+
+    const excessUSDInSYP = Math.round(excessPaidUSD * rate);
+    const coveredSYPFromUSD = Math.min(remSYPAfterSYP, excessUSDInSYP);
+    const finalRemainingDebtSYP = Math.max(0, Math.round(remSYPAfterSYP - coveredSYPFromUSD));
+    const usedUSD = rate > 0 ? Number((coveredSYPFromUSD / rate).toFixed(4)) : 0;
+    const unconsumedExcessUSD = Math.max(0, Number((excessPaidUSD - usedUSD).toFixed(2)));
+
+    const crossCurrencySettlement: PurchaseCrossCurrencySettlement | undefined =
+      coveredSYPFromUSD > 0.5
+        ? {
+            fromCurrency: 'USD',
+            toCurrency: 'SYP',
+            fromAmount: Number(usedUSD.toFixed(2)),
+            toAmount: coveredSYPFromUSD,
+            exchangeRate: rate,
+          }
+        : undefined;
+
+    return {
+      mode: 'cross_to_syp',
+      originalPaidSYP: paidSYP,
+      originalPaidUSD: paidUSD,
+      allocatedToSYPPortion: allocatedToSYPPortion + coveredSYPFromUSD,
+      remainingSYPPortionUnpaid: finalRemainingDebtSYP,
+      excessPaidSYP,
+      excessPaidSYPConvertedUSD: rate > 0 ? Number((excessPaidSYP / rate).toFixed(2)) : 0,
+      allocatedToUSDPortionFromUSD,
+      allocatedToUSDPortionFromExcessSYP: 0,
+      remainingUSDPortionUnpaid,
+      finalRemainingDebtUSD: remainingUSDPortionUnpaid,
+      finalSupplierCreditUSD: unconsumedExcessUSD,
+      finalRemainingDebtSYP,
+      finalSupplierCreditSYP: excessPaidSYP,
+      crossCurrencySettlement,
+    };
+  }
+
+  // Strict Independent Mode: zero cross-currency conversion
+  const allocatedToSYPPortion = Math.min(paidSYP, netSYP);
+  const finalRemainingDebtSYP = Math.max(0, Math.round(netSYP - paidSYP));
+  const finalSupplierCreditSYP = Math.max(0, Math.round(paidSYP - netSYP));
+
+  const allocatedToUSDPortionFromUSD = Math.min(paidUSD, netUSD);
+  const finalRemainingDebtUSD = Math.max(0, Number((netUSD - paidUSD).toFixed(2)));
+  const finalSupplierCreditUSD = Math.max(0, Number((paidUSD - netUSD).toFixed(2)));
+
+  return {
+    mode: 'independent',
+    originalPaidSYP: paidSYP,
+    originalPaidUSD: paidUSD,
+    allocatedToSYPPortion,
+    remainingSYPPortionUnpaid: finalRemainingDebtSYP,
+    excessPaidSYP: finalSupplierCreditSYP,
+    excessPaidSYPConvertedUSD: 0,
+    allocatedToUSDPortionFromUSD,
+    allocatedToUSDPortionFromExcessSYP: 0,
+    remainingUSDPortionUnpaid: finalRemainingDebtUSD,
+    finalRemainingDebtUSD,
+    finalSupplierCreditUSD,
+    finalRemainingDebtSYP,
+    finalSupplierCreditSYP,
+  };
+}
+
+/**
+ * تنسيق كشف حساب العميل كنص منظم جاهز للإرسال عبر واتساب دون المساس بقيم العملتين المستقلتين.
+ */
+export function formatCustomerStatementWhatsAppText(
+  statement: CustomerStatementSummary,
+  settings: AppSettings,
+  currentRate: number,
+  startDate?: string,
+  endDate?: string
+): string {
+  const { customer } = statement;
+  const center = settings.centerName || 'مركز العطايا';
+  const todayStr = new Date().toLocaleDateString('ar-SY');
+  const periodStr =
+    startDate && endDate
+      ? `${startDate} إلى ${endDate}`
+      : startDate
+      ? `من ${startDate}`
+      : endDate
+      ? `حتى ${endDate}`
+      : 'كامل الفترة';
+
+  const fmtUSD = (v: number) =>
+    Number((v || 0).toFixed(2)).toLocaleString('en-US', {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    });
+  const fmtSYP = (v: number) => Math.round(v || 0).toLocaleString('en-US');
+
+  const lines: string[] = [
+    `*${center}*`,
+    `📋 *كشف حساب عميل*`,
+    `👤 العميل: *${customer.name}*${customer.shopName ? ` (${customer.shopName})` : ''}`,
+    `📅 التاريخ: ${todayStr} | الفترة: ${periodStr}`,
+    `─────────────────`,
+  ];
+
+  if (statement.openingSYP !== 0 || statement.openingUSD !== 0) {
+    const openParts: string[] = [];
+    if (statement.openingSYP !== 0) openParts.push(`${fmtSYP(statement.openingSYP)} ل.س`);
+    if (statement.openingUSD !== 0) openParts.push(`$${fmtUSD(statement.openingUSD)}`);
+    lines.push(`• الرصيد الافتتاحي: ${openParts.join(' + ')}`);
+  }
+
+  lines.push(`• عدد الفواتير: ${statement.totalInvoicesCount}`);
+  if (statement.totalInvoicesSYP > 0 || statement.totalInvoicesUSD > 0) {
+    const invTotals: string[] = [];
+    if (statement.totalInvoicesSYP > 0) invTotals.push(`${fmtSYP(statement.totalInvoicesSYP)} ل.س`);
+    if (statement.totalInvoicesUSD > 0) invTotals.push(`$${fmtUSD(statement.totalInvoicesUSD)}`);
+    lines.push(`• إجمالي الفواتير: ${invTotals.join(' + ')}`);
+  }
+  if (statement.totalCashPaidSYP > 0 || statement.totalCashPaidUSD > 0) {
+    const paidTotals: string[] = [];
+    if (statement.totalCashPaidSYP > 0) paidTotals.push(`${fmtSYP(statement.totalCashPaidSYP)} ل.س`);
+    if (statement.totalCashPaidUSD > 0) paidTotals.push(`$${fmtUSD(statement.totalCashPaidUSD)}`);
+    lines.push(`• إجمالي المقبوضات: ${paidTotals.join(' + ')}`);
+  }
+
+  if (statement.rows.length > 0) {
+    lines.push(`─────────────────`);
+    lines.push(`*تفاصيل الحركات:*`);
+    for (const r of statement.rows) {
+      const dStr = new Date(r.date).toLocaleDateString('ar-SY');
+      const effects: string[] = [];
+      if (r.sypDebit > 0) effects.push(`+${fmtSYP(r.sypDebit)} ل.س`);
+      if (r.sypCredit > 0) effects.push(`-${fmtSYP(r.sypCredit)} ل.س`);
+      if (r.usdDebit > 0) effects.push(`+$${fmtUSD(r.usdDebit)}`);
+      if (r.usdCredit > 0) effects.push(`-$${fmtUSD(r.usdCredit)}`);
+
+      let rowLine = `▪ ${dStr} | ${r.title}: ${effects.join(' • ') || '—'}`;
+      if (r.movementType === 'invoice' && r.hasDiscount && r.discount && r.discount > 0) {
+        const sym = r.currency === 'USD' ? '$' : 'ل.س';
+        const discStr = r.currency === 'USD' ? fmtUSD(r.discount) : fmtSYP(r.discount);
+        const subStr = r.currency === 'USD' ? fmtUSD(r.subtotal || 0) : fmtSYP(r.subtotal || 0);
+        rowLine += ` (قبل الخصم: ${subStr} ${sym}، خصم: ${discStr} ${sym})`;
+      }
+      const balParts: string[] = [];
+      if (Math.abs(r.balanceAfterSYP) > 0.5) balParts.push(`${fmtSYP(r.balanceAfterSYP)} ل.س`);
+      if (Math.abs(r.balanceAfterUSD) > 0.005) balParts.push(`$${fmtUSD(r.balanceAfterUSD)}`);
+      rowLine += ` ⬅ الرصيد: ${balParts.join(' + ') || '0'}`;
+      lines.push(rowLine);
+    }
+  }
+
+  lines.push(`─────────────────`);
+  const remParts: string[] = [];
+  if (statement.currentDebtSYP > 0.5) remParts.push(`*${fmtSYP(statement.currentDebtSYP)} ل.س*`);
+  if (statement.currentDebtUSD > 0.005) remParts.push(`*$${fmtUSD(statement.currentDebtUSD)}*`);
+  lines.push(
+    remParts.length > 0
+      ? `💰 *الرصيد المتبقي في ذمتكم:* ${remParts.join(' + ')}`
+      : `✅ *الرصيد الحالي: خالص (0)*`
+  );
+
+  if (statement.availableCreditSYP > 0.5 || statement.availableCreditUSD > 0.005) {
+    const credParts: string[] = [];
+    if (statement.availableCreditSYP > 0.5) credParts.push(`${fmtSYP(statement.availableCreditSYP)} ل.س`);
+    if (statement.availableCreditUSD > 0.005) credParts.push(`$${fmtUSD(statement.availableCreditUSD)}`);
+    lines.push(`✨ رصيد دائن متاح لكم: ${credParts.join(' + ')}`);
+  }
+
+  if (currentRate > 0) {
+    const eqUSD = Number(
+      (statement.currentDebtUSD + statement.currentDebtSYP / currentRate).toFixed(2)
+    );
+    if (eqUSD > 0.005) {
+      lines.push(`📊 المعادل التقديري (بسعر ${fmtSYP(currentRate)}): $${fmtUSD(eqUSD)}`);
+    }
+  }
+
+  lines.push(settings.receiptFooter || `شكراً لتعاملكم مع ${center}`);
+  return lines.join('\n');
+}
+
 const STORAGE_KEYS = {
   SETTINGS: 'al_ataya_settings_v1',
   PRODUCTS: 'al_ataya_products_v1',
@@ -308,6 +591,9 @@ const STORAGE_KEYS = {
   PERSONAL_DEBTS: 'al_ataya_personal_debts_v1',
   CUSTOMER_CREDITS: 'al_ataya_customer_credits_v1',
   CUSTOMER_CREDIT_ALLOCATIONS: 'al_ataya_customer_credit_allocations_v1',
+  SALES_RETURNS: 'al_ataya_sales_returns_v1',
+  PURCHASE_RETURNS: 'al_ataya_purchase_returns_v1',
+  ITEM_EXCHANGES: 'al_ataya_item_exchanges_v1',
   PHYSICAL_AUDITS: 'al_ataya_physical_audits_v1',
   DAILY_AUDITS: 'al_ataya_daily_audits_v1',
   V4_MIGRATION_REPORT: 'al_ataya_v4_migration_report_v1',
@@ -401,6 +687,12 @@ function storageKeyToSqliteEntity(key: string): string | null {
       return 'customer_credits';
     case STORAGE_KEYS.CUSTOMER_CREDIT_ALLOCATIONS:
       return 'customer_credit_allocations';
+    case STORAGE_KEYS.SALES_RETURNS:
+      return 'sales_returns';
+    case STORAGE_KEYS.PURCHASE_RETURNS:
+      return 'purchase_returns';
+    case STORAGE_KEYS.ITEM_EXCHANGES:
+      return 'item_exchanges';
     case STORAGE_KEYS.DAILY_AUDITS:
       return 'daily_audits';
     case STORAGE_KEYS.PHYSICAL_AUDITS:
@@ -618,6 +910,9 @@ export class LocalDatabase {
           personalDebts,
           custCredits,
           allocations,
+          salesReturns,
+          purchaseReturns,
+          itemExchanges,
           dailyAudits,
           physicalAudits,
           v4Report,
@@ -642,6 +937,9 @@ export class LocalDatabase {
           SqliteService.loadPersonalDebts(),
           SqliteService.loadCustomerCredits(),
           SqliteService.loadCustomerCreditAllocations(),
+          SqliteService.loadSalesReturns(),
+          SqliteService.loadPurchaseReturns(),
+          SqliteService.loadItemExchanges(),
           SqliteService.loadDailyAudits(),
           SqliteService.loadPhysicalAuditSessions(),
           SqliteService.loadV4MigrationReport(),
@@ -667,6 +965,9 @@ export class LocalDatabase {
         if (personalDebts !== null) memoryStorage[STORAGE_KEYS.PERSONAL_DEBTS] = JSON.stringify(personalDebts);
         if (custCredits !== null) memoryStorage[STORAGE_KEYS.CUSTOMER_CREDITS] = JSON.stringify(custCredits);
         if (allocations !== null) memoryStorage[STORAGE_KEYS.CUSTOMER_CREDIT_ALLOCATIONS] = JSON.stringify(allocations);
+        if (salesReturns !== null) memoryStorage[STORAGE_KEYS.SALES_RETURNS] = JSON.stringify(salesReturns);
+        if (purchaseReturns !== null) memoryStorage[STORAGE_KEYS.PURCHASE_RETURNS] = JSON.stringify(purchaseReturns);
+        if (itemExchanges !== null) memoryStorage[STORAGE_KEYS.ITEM_EXCHANGES] = JSON.stringify(itemExchanges);
         if (dailyAudits !== null) memoryStorage[STORAGE_KEYS.DAILY_AUDITS] = JSON.stringify(dailyAudits);
         if (physicalAudits !== null) memoryStorage[STORAGE_KEYS.PHYSICAL_AUDITS] = JSON.stringify(physicalAudits);
         if (v4Report !== null) memoryStorage[STORAGE_KEYS.V4_MIGRATION_REPORT] = JSON.stringify(v4Report);
@@ -1454,6 +1755,16 @@ export class LocalDatabase {
         throw new Error('الفاتورة المطلوب تعديلها غير موجودة.');
       }
 
+      const hasActiveSalesReturns = this.getSalesReturns().some(
+        (r) => r.status !== 'cancelled' && r.invoiceId === updatedInvoice.id
+      );
+      const hasActiveExchanges = this.getItemExchanges().some(
+        (e) => e.status !== 'cancelled' && e.invoiceId === updatedInvoice.id
+      );
+      if (hasActiveSalesReturns || hasActiveExchanges) {
+        throw new Error('لا يمكن تعديل هذه الفاتورة لوجود عمليات مرتجع أو استبدال مرتبطة بها.');
+      }
+
       const oldInvoice = invoices[existingIndex];
       const normalizedNumber = (updatedInvoice.invoiceNumber || oldInvoice.invoiceNumber || '').trim().toUpperCase();
       if (
@@ -1922,6 +2233,16 @@ export class LocalDatabase {
       const targetInvoice = invoices.find((i) => i.id === invoiceId);
       if (!targetInvoice) return;
 
+      const hasActiveSalesReturns = this.getSalesReturns().some(
+        (r) => r.status !== 'cancelled' && r.invoiceId === invoiceId
+      );
+      const hasActiveExchanges = this.getItemExchanges().some(
+        (e) => e.status !== 'cancelled' && e.invoiceId === invoiceId
+      );
+      if (hasActiveSalesReturns || hasActiveExchanges) {
+        throw new Error('لا يمكن حذف هذه الفاتورة لأنها مرتبطة بسجل مرتجع أو استبدال عميل.');
+      }
+
       const allPayments = this.getCustomerPayments();
       const linkedPayments = allPayments.filter((p) => p.relatedInvoiceId === invoiceId);
       const linkedPaymentIds = new Set(linkedPayments.map((p) => p.id));
@@ -2112,6 +2433,15 @@ export class LocalDatabase {
 
   // Check safety before deleting or editing a purchase invoice (Requirement 10 & C)
   static canDeletePurchaseInvoice(invoiceId: string): { safe: boolean; reason?: string } {
+    const hasPurchaseReturns = this.getPurchaseReturns().some(
+      (r) => r.status !== 'cancelled' && r.purchaseInvoiceId === invoiceId
+    );
+    if (hasPurchaseReturns) {
+      return {
+        safe: false,
+        reason: 'لا يمكن حذف فاتورة الشراء لأنها مرتبطة بعملية مرتجع للمورد مسجلة في النظام.',
+      };
+    }
     const batches = this.getInventoryBatches().filter((b) => b.purchaseInvoiceId === invoiceId);
     const consumedBatch = batches.find((b) => b.remainingPieces < b.quantityTotalPieces);
     if (consumedBatch) {
@@ -2125,6 +2455,15 @@ export class LocalDatabase {
   }
 
   static canUpdatePurchaseInvoice(updatedInvoice: PurchaseInvoice): { safe: boolean; reason?: string } {
+    const hasPurchaseReturns = this.getPurchaseReturns().some(
+      (r) => r.status !== 'cancelled' && r.purchaseInvoiceId === updatedInvoice.id
+    );
+    if (hasPurchaseReturns) {
+      return {
+        safe: false,
+        reason: 'لا يمكن تعديل فاتورة الشراء لوجود عملية مرتجع للمورد مرتبطة بها.',
+      };
+    }
     const oldInvoice = this.getPurchaseInvoices().find((p) => p.id === updatedInvoice.id);
     if (!oldInvoice) return { safe: true };
 
@@ -2242,24 +2581,80 @@ export class LocalDatabase {
 
       const products = this.getProducts();
 
-      // Calculate exact allocation (Requirement 4)
-      const allocation = calculateSupplierPaymentAllocation({
-        totalUSD: invoiceData.totalUSD || 0,
-        totalSYP: invoiceData.totalSYP || 0,
-        invoiceExchangeRate: invoiceData.invoiceExchangeRate || 15000,
+      const derivedTotalUSD =
+        invoiceData.totalUSD !== undefined
+          ? invoiceData.totalUSD
+          : Number(
+              invoiceData.items
+                .filter((it) => (it.currency || invoiceData.currency) === 'USD')
+                .reduce((s, it) => s + (it.itemTotal || 0), 0)
+                .toFixed(2)
+            );
+      const derivedTotalSYP =
+        invoiceData.totalSYP !== undefined
+          ? invoiceData.totalSYP
+          : Math.round(
+              invoiceData.items
+                .filter((it) => (it.currency || invoiceData.currency) === 'SYP')
+                .reduce((s, it) => s + (it.itemTotal || 0), 0)
+            );
+      const invRate = invoiceData.invoiceExchangeRate || 15000;
+      const discountSYP =
+        invoiceData.discountSYP !== undefined
+          ? invoiceData.discountSYP
+          : invoiceData.currency === 'SYP' && derivedTotalUSD === 0
+          ? invoiceData.discount || 0
+          : 0;
+      const discountUSD =
+        invoiceData.discountUSD !== undefined
+          ? invoiceData.discountUSD
+          : invoiceData.currency === 'SYP' && derivedTotalUSD === 0
+          ? 0
+          : invoiceData.discount || 0;
+
+      // Calculate strict dual-currency allocation (independent by default)
+      const allocation = calculatePurchaseDualCurrencyAllocation({
+        totalUSD: derivedTotalUSD,
+        totalSYP: derivedTotalSYP,
+        discountUSD,
+        discountSYP,
+        invoiceExchangeRate: invRate,
         paidSYP: invoiceData.paidSYP || 0,
         paidUSD: invoiceData.paidUSD || 0,
-        discountUSD: invoiceData.discount || 0,
+        mode: invoiceData.paymentAllocationMode,
       });
+
+      const finalTotalSYP = Math.max(0, Math.round(derivedTotalSYP - discountSYP));
+      const finalTotalUSD = Math.max(0, Number((derivedTotalUSD - discountUSD).toFixed(2)));
+      const computedEquivalentUSD = Number(
+        (finalTotalUSD + (invRate > 0 ? finalTotalSYP / invRate : 0)).toFixed(2)
+      );
 
       const newInvoice: PurchaseInvoice = {
         ...invoiceData,
         invoiceNumber: resolvedInvoiceNumber,
         id: 'pur_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+        totalUSD: derivedTotalUSD,
+        totalSYP: derivedTotalSYP,
+        discountSYP,
+        discountUSD,
+        finalTotalSYP,
+        finalTotalUSD,
+        totalEquivalentUSD:
+          invoiceData.totalEquivalentUSD !== undefined
+            ? invoiceData.totalEquivalentUSD
+            : computedEquivalentUSD,
+        paymentAllocationMode: allocation.mode,
+        crossCurrencySettlement: allocation.crossCurrencySettlement,
         allocation,
         remainingDebtUSD: allocation.finalRemainingDebtUSD,
         supplierCreditUSD: allocation.finalSupplierCreditUSD,
-        remainingDebt: allocation.finalRemainingDebtUSD,
+        remainingDebtSYP: allocation.finalRemainingDebtSYP ?? 0,
+        supplierCreditSYP: allocation.finalSupplierCreditSYP ?? 0,
+        remainingDebt:
+          invoiceData.currency === 'SYP' && derivedTotalUSD === 0 && (allocation.finalRemainingDebtSYP ?? 0) > 0
+            ? (allocation.finalRemainingDebtSYP ?? 0)
+            : allocation.finalRemainingDebtUSD,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
@@ -2475,22 +2870,71 @@ export class LocalDatabase {
         );
       }
 
-      // Recompute allocation
-      const allocation = calculateSupplierPaymentAllocation({
-        totalUSD: updatedInvoice.totalUSD || 0,
-        totalSYP: updatedInvoice.totalSYP || 0,
-        invoiceExchangeRate: updatedInvoice.invoiceExchangeRate || 15000,
+      const derivedTotalUSD =
+        updatedInvoice.totalUSD !== undefined
+          ? updatedInvoice.totalUSD
+          : Number(
+              updatedInvoice.items
+                .filter((it) => (it.currency || updatedInvoice.currency) === 'USD')
+                .reduce((s, it) => s + (it.itemTotal || 0), 0)
+                .toFixed(2)
+            );
+      const derivedTotalSYP =
+        updatedInvoice.totalSYP !== undefined
+          ? updatedInvoice.totalSYP
+          : Math.round(
+              updatedInvoice.items
+                .filter((it) => (it.currency || updatedInvoice.currency) === 'SYP')
+                .reduce((s, it) => s + (it.itemTotal || 0), 0)
+            );
+      const invRate = updatedInvoice.invoiceExchangeRate || 15000;
+      const discountSYP =
+        updatedInvoice.discountSYP !== undefined
+          ? updatedInvoice.discountSYP
+          : updatedInvoice.currency === 'SYP' && derivedTotalUSD === 0
+          ? updatedInvoice.discount || 0
+          : 0;
+      const discountUSD =
+        updatedInvoice.discountUSD !== undefined
+          ? updatedInvoice.discountUSD
+          : updatedInvoice.currency === 'SYP' && derivedTotalUSD === 0
+          ? 0
+          : updatedInvoice.discount || 0;
+
+      // Recompute independent dual-currency allocation
+      const allocation = calculatePurchaseDualCurrencyAllocation({
+        totalUSD: derivedTotalUSD,
+        totalSYP: derivedTotalSYP,
+        discountUSD,
+        discountSYP,
+        invoiceExchangeRate: invRate,
         paidSYP: updatedInvoice.paidSYP || 0,
         paidUSD: updatedInvoice.paidUSD || 0,
-        discountUSD: updatedInvoice.discount || 0,
+        mode: updatedInvoice.paymentAllocationMode,
       });
+
+      const finalTotalSYP = Math.max(0, Math.round(derivedTotalSYP - discountSYP));
+      const finalTotalUSD = Math.max(0, Number((derivedTotalUSD - discountUSD).toFixed(2)));
 
       invoices[oldIndex] = {
         ...updatedInvoice,
+        totalUSD: derivedTotalUSD,
+        totalSYP: derivedTotalSYP,
+        discountSYP,
+        discountUSD,
+        finalTotalSYP,
+        finalTotalUSD,
+        paymentAllocationMode: allocation.mode,
+        crossCurrencySettlement: allocation.crossCurrencySettlement,
         allocation,
         remainingDebtUSD: allocation.finalRemainingDebtUSD,
         supplierCreditUSD: allocation.finalSupplierCreditUSD,
-        remainingDebt: allocation.finalRemainingDebtUSD,
+        remainingDebtSYP: allocation.finalRemainingDebtSYP ?? 0,
+        supplierCreditSYP: allocation.finalSupplierCreditSYP ?? 0,
+        remainingDebt:
+          updatedInvoice.currency === 'SYP' && derivedTotalUSD === 0 && (allocation.finalRemainingDebtSYP ?? 0) > 0
+            ? (allocation.finalRemainingDebtSYP ?? 0)
+            : allocation.finalRemainingDebtUSD,
         updatedAt: new Date().toISOString(),
       };
       this.savePurchaseInvoices(invoices);
@@ -2745,6 +3189,19 @@ export class LocalDatabase {
       };
     }
 
+    const hasActiveReturns = this.getSalesReturns().some(
+      (r) => r.status !== 'cancelled' && r.customerId === customerId
+    );
+    const hasActiveExchanges = this.getItemExchanges().some(
+      (e) => e.status !== 'cancelled' && e.customerId === customerId
+    );
+    if (hasActiveReturns || hasActiveExchanges) {
+      return {
+        success: false,
+        message: `لا يمكن حذف العميل (${customer.name}) لوجود عمليات مرتجع أو استبدال مسجلة على حسابه.`,
+      };
+    }
+
     // 2. Cascade delete customer payments & clean up customer record atomically
     const payments = this.getCustomerPayments().filter((p) => p.customerId !== customerId);
     this.saveCustomerPayments(payments);
@@ -2836,6 +3293,30 @@ export class LocalDatabase {
       }
     }
 
+    const salesReturns = this.getSalesReturns().filter(
+      (r) => r.status !== 'cancelled' && r.customerId === customerId
+    );
+    for (const sr of salesReturns) {
+      const redAmt = sr.debtReductionAmount || 0;
+      if (redAmt > 0) {
+        const redCurr = sr.debtReductionCurrency || sr.currency;
+        if (redCurr === 'USD') usd -= redAmt;
+        else syp -= redAmt;
+      }
+    }
+
+    const itemExchanges = this.getItemExchanges().filter(
+      (e) => e.status !== 'cancelled' && e.customerId === customerId
+    );
+    for (const ex of itemExchanges) {
+      const adj = ex.debtAdjustmentAmount || 0;
+      if (adj !== 0) {
+        const adjCurr = ex.debtAdjustmentCurrency || ex.currency;
+        if (adjCurr === 'USD') usd += adj;
+        else syp += adj;
+      }
+    }
+
     const availableCredit = this.getCustomerAvailableCredit(customerId);
 
     return {
@@ -2914,6 +3395,30 @@ export class LocalDatabase {
             usd -= (pRate > 0 ? (p.amount - sypCover) / pRate : 0);
           }
         }
+      }
+    }
+
+    const salesReturns = this.getSalesReturns().filter(
+      (r) => r.status !== 'cancelled' && r.customerId === customerId && r.invoiceId !== excludeInvoiceId
+    );
+    for (const sr of salesReturns) {
+      const redAmt = sr.debtReductionAmount || 0;
+      if (redAmt > 0) {
+        const redCurr = sr.debtReductionCurrency || sr.currency;
+        if (redCurr === 'USD') usd -= redAmt;
+        else syp -= redAmt;
+      }
+    }
+
+    const itemExchanges = this.getItemExchanges().filter(
+      (e) => e.status !== 'cancelled' && e.customerId === customerId && e.invoiceId !== excludeInvoiceId
+    );
+    for (const ex of itemExchanges) {
+      const adj = ex.debtAdjustmentAmount || 0;
+      if (adj !== 0) {
+        const adjCurr = ex.debtAdjustmentCurrency || ex.currency;
+        if (adjCurr === 'USD') usd += adj;
+        else syp += adj;
       }
     }
 
@@ -3285,6 +3790,9 @@ export class LocalDatabase {
       usdCredit: number;
       creditDeltaSYP: number;
       creditDeltaUSD: number;
+      subtotal?: number;
+      discount?: number;
+      hasDiscount?: boolean;
       allocationSummary?: string;
       paymentDetails?: CustomerStatementPaymentDetails;
       notes?: string;
@@ -3311,9 +3819,13 @@ export class LocalDatabase {
       });
     }
 
-    // Manual/return credits added directly (not from invoice/payment excess)
+    // Manual/return credits added directly (not from invoice/payment excess or returns/exchanges which have dedicated rows)
     for (const c of custCredits) {
-      if (c.sourceType !== 'payment_excess') {
+      if (
+        c.sourceType !== 'payment_excess' &&
+        c.sourceType !== 'invoice_return' &&
+        c.sourceType !== 'item_exchange'
+      ) {
         const cMs = new Date(c.date || c.createdAt).getTime();
         rawEvents.push({
           id: 'cust_cred_' + c.id,
@@ -3351,6 +3863,14 @@ export class LocalDatabase {
       if (invEffCurr === 'USD') totalInvoicesUSD += invTotalInEff;
       else totalInvoicesSYP += invTotalInEff;
 
+      const invSubtotalInEff = invIsFixedUSD
+        ? (invRate > 0 ? (inv.subtotal || inv.finalTotal || 0) / invRate : 0)
+        : (inv.subtotal || inv.finalTotal || 0);
+      const invDiscountInEff = invIsFixedUSD
+        ? (invRate > 0 ? (inv.discount || 0) / invRate : 0)
+        : (inv.discount || 0);
+      const invHasDiscount = invDiscountInEff > 0.0001;
+
       rawEvents.push({
         id: 'stmt_inv_' + inv.id,
         sortMs: baseMs,
@@ -3368,6 +3888,12 @@ export class LocalDatabase {
         usdCredit: 0,
         creditDeltaSYP: 0,
         creditDeltaUSD: 0,
+        subtotal: invSubtotalInEff,
+        discount: invDiscountInEff,
+        hasDiscount: invHasDiscount,
+        allocationSummary: invHasDiscount
+          ? `قبل الخصم: ${invEffCurr === 'USD' ? `$${Number(invSubtotalInEff.toFixed(2)).toLocaleString('en-US')}` : `${Math.round(invSubtotalInEff).toLocaleString('en-US')} ل.س`} • خصم: ${invEffCurr === 'USD' ? `$${Number(invDiscountInEff.toFixed(2)).toLocaleString('en-US')}` : `${Math.round(invDiscountInEff).toLocaleString('en-US')} ل.س`}`
+          : undefined,
         notes: inv.notes,
       });
 
@@ -3584,6 +4110,98 @@ export class LocalDatabase {
       });
     }
 
+    // 4. Sales Returns
+    const custSalesReturns = this.getSalesReturns().filter(
+      (r) => r.status !== 'cancelled' && r.customerId === customerId
+    );
+    for (const sr of custSalesReturns) {
+      const srMs = new Date(sr.date || sr.createdAt).getTime();
+      const debtRed = sr.debtReductionAmount || 0;
+      const debtCurr = sr.debtReductionCurrency || sr.currency;
+      const credAmt = sr.creditCreatedAmount || 0;
+      const settlementLabel =
+        sr.settlementMethod === 'cash_refund'
+          ? 'رد نقدي من الصندوق'
+          : sr.settlementMethod === 'credit'
+          ? 'رصيد دائن للعميل'
+          : 'تخفيض من ذمة العميل';
+      const parts: string[] = [settlementLabel];
+      if (debtRed > 0.0001) {
+        parts.push(`تخفيض دين: ${debtRed.toLocaleString('en-US')} ${debtCurr === 'USD' ? '$' : 'ل.س'}`);
+      }
+      if ((sr.cashRefundAmount || 0) > 0.0001) {
+        parts.push(`نقداً: ${(sr.cashRefundAmount || 0).toLocaleString('en-US')} ${(sr.cashRefundCurrency || sr.currency) === 'USD' ? '$' : 'ل.س'}`);
+      }
+      if (credAmt > 0.0001) {
+        parts.push(`رصيد دائن: ${credAmt.toLocaleString('en-US')} ${sr.currency === 'USD' ? '$' : 'ل.س'}`);
+      }
+      rawEvents.push({
+        id: 'stmt_sr_' + sr.id,
+        sortMs: srMs,
+        date: sr.date || sr.createdAt,
+        movementType: 'sales_return',
+        title: `مرتجع مبيعات ${sr.operationNumber} (فاتورة ${sr.invoiceNumber})`,
+        referenceNumber: sr.operationNumber,
+        invoiceId: sr.invoiceId,
+        currency: sr.currency,
+        originalAmount: sr.totalReturnAmount,
+        exchangeRate: sr.exchangeRate,
+        sypDebit: 0,
+        sypCredit: debtCurr === 'SYP' ? debtRed : 0,
+        usdDebit: 0,
+        usdCredit: debtCurr === 'USD' ? debtRed : 0,
+        creditDeltaSYP: sr.currency === 'SYP' ? credAmt : 0,
+        creditDeltaUSD: sr.currency === 'USD' ? credAmt : 0,
+        allocationSummary: parts.join(' | '),
+        notes: sr.notes,
+      });
+    }
+
+    // 5. Item Exchanges
+    const custExchanges = this.getItemExchanges().filter(
+      (e) => e.status !== 'cancelled' && e.customerId === customerId
+    );
+    for (const ex of custExchanges) {
+      const exMs = new Date(ex.date || ex.createdAt).getTime();
+      const adj = ex.debtAdjustmentAmount || 0;
+      const adjCurr = ex.debtAdjustmentCurrency || ex.currency;
+      const flowAmt = ex.cashFlowAmount || 0;
+      const flowCurr = ex.cashFlowCurrency || ex.currency;
+      const credAmt = ex.creditCreatedAmount || 0;
+      const parts: string[] = [
+        `مرتجع: ${ex.returnedProductName}`,
+        `بديل: ${ex.replacementProductName}`,
+      ];
+      if (adj > 0.0001) parts.push(`زيادة على الذمة: ${adj.toLocaleString('en-US')} ${adjCurr === 'USD' ? '$' : 'ل.س'}`);
+      if (adj < -0.0001) parts.push(`تخفيض ذمة: ${Math.abs(adj).toLocaleString('en-US')} ${adjCurr === 'USD' ? '$' : 'ل.س'}`);
+      if (Math.abs(flowAmt) > 0.0001) {
+        parts.push(`${flowAmt < 0 ? 'رد نقدي' : 'تحصيل فرق نقدي'}: ${Math.abs(flowAmt).toLocaleString('en-US')} ${flowCurr === 'USD' ? '$' : 'ل.س'}`);
+      }
+      if (credAmt > 0.0001) {
+        parts.push(`رصيد دائن: ${credAmt.toLocaleString('en-US')} ${ex.currency === 'USD' ? '$' : 'ل.س'}`);
+      }
+      rawEvents.push({
+        id: 'stmt_exc_' + ex.id,
+        sortMs: exMs,
+        date: ex.date || ex.createdAt,
+        movementType: 'item_exchange',
+        title: `استبدال صنف ${ex.operationNumber} (فاتورة ${ex.invoiceNumber})`,
+        referenceNumber: ex.operationNumber,
+        invoiceId: ex.invoiceId,
+        currency: ex.currency,
+        originalAmount: Math.abs(ex.netDifference),
+        exchangeRate: ex.exchangeRate,
+        sypDebit: adjCurr === 'SYP' && adj > 0 ? adj : 0,
+        sypCredit: adjCurr === 'SYP' && adj < 0 ? Math.abs(adj) : 0,
+        usdDebit: adjCurr === 'USD' && adj > 0 ? adj : 0,
+        usdCredit: adjCurr === 'USD' && adj < 0 ? Math.abs(adj) : 0,
+        creditDeltaSYP: ex.currency === 'SYP' ? credAmt : 0,
+        creditDeltaUSD: ex.currency === 'USD' ? credAmt : 0,
+        allocationSummary: parts.join(' | '),
+        notes: ex.notes,
+      });
+    }
+
     rawEvents.sort((a, b) => {
       if (a.movementType === 'opening' && b.movementType !== 'opening') return -1;
       if (b.movementType === 'opening' && a.movementType !== 'opening') return 1;
@@ -3620,6 +4238,9 @@ export class LocalDatabase {
         balanceAfterUSD: runUSD,
         creditAfterSYP: runCreditSYP,
         creditAfterUSD: runCreditUSD,
+        subtotal: ev.subtotal,
+        discount: ev.discount,
+        hasDiscount: ev.hasDiscount,
         allocationSummary: ev.allocationSummary,
         paymentDetails: ev.paymentDetails,
         notes: ev.notes,
@@ -3754,6 +4375,16 @@ export class LocalDatabase {
       };
     }
 
+    const hasPurchaseReturns = this.getPurchaseReturns().some(
+      (r) => r.status !== 'cancelled' && r.supplierId === supplierId
+    );
+    if (hasPurchaseReturns) {
+      return {
+        safe: false,
+        reason: `لا يمكن حذف المورد (${supplier.name}) لوجود مرتجعات مشتريات مسجلة على حسابه.`,
+      };
+    }
+
     return { safe: true };
   }
 
@@ -3807,7 +4438,7 @@ export class LocalDatabase {
     );
   }
 
-  // Supplier balance: Independent SYP & USD Opening Balances + Purchase Invoices + Ledger Movements
+  // Supplier balance: Independent SYP & USD Opening Balances + Purchase Invoices + Ledger Movements + Purchase Returns
   static getSupplierDualBalance(supplierId: string): { syp: number; usd: number } {
     const suppliers = this.getSuppliers();
     const supplier = suppliers.find((s) => s.id === supplierId);
@@ -3816,7 +4447,8 @@ export class LocalDatabase {
     return calculateSupplierDualBalances(
       supplier,
       this.getPurchaseInvoices(),
-      this.getSupplierTransactions()
+      this.getSupplierTransactions(),
+      this.getPurchaseReturns()
     );
   }
 
@@ -4252,10 +4884,20 @@ export class LocalDatabase {
       let dUSD = 0;
       let cUSD = 0;
 
-      if (inv.remainingDebtUSD !== undefined || inv.supplierCreditUSD !== undefined) {
-        dUSD = inv.remainingDebtUSD || 0;
-        cUSD = inv.supplierCreditUSD || 0;
-        usdMov = dUSD - cUSD;
+      const hasIndependentSYP =
+        inv.remainingDebtSYP !== undefined || inv.supplierCreditSYP !== undefined;
+      const hasUSD =
+        inv.remainingDebtUSD !== undefined || inv.supplierCreditUSD !== undefined;
+
+      if (hasIndependentSYP || hasUSD) {
+        if (hasIndependentSYP) {
+          sypMov = (inv.remainingDebtSYP || 0) - (inv.supplierCreditSYP || 0);
+        }
+        if (hasUSD) {
+          dUSD = inv.remainingDebtUSD || 0;
+          cUSD = inv.supplierCreditUSD || 0;
+          usdMov = dUSD - cUSD;
+        }
       } else {
         const remaining =
           inv.remainingDebt !== undefined
@@ -4393,6 +5035,43 @@ export class LocalDatabase {
           notes: tx.notes,
         });
       }
+    }
+
+    // 4. Purchase Returns to Supplier
+    const suppReturns = this.getPurchaseReturns().filter(
+      (r) => r.status !== 'cancelled' && r.supplierId === supplierId
+    );
+    for (const pr of suppReturns) {
+      const sypDelta = -((pr.debtReductionSYP || 0) + (pr.supplierCreditSYP || 0));
+      const usdDelta = -((pr.debtReductionUSD || 0) + (pr.supplierCreditUSD || 0));
+      const retParts: string[] = [];
+      if (pr.totalReturnUSD > 0) retParts.push(`$${pr.totalReturnUSD.toLocaleString('en-US')}`);
+      if (pr.totalReturnSYP > 0) retParts.push(`${Math.round(pr.totalReturnSYP).toLocaleString('en-US')} ل.س`);
+      const settlementNote =
+        pr.settlementMethod === 'cash_refund'
+          ? 'استرداد نقدي للصندوق'
+          : pr.settlementMethod === 'credit'
+          ? 'رصيد دائن عند المورد'
+          : 'خصم من ذمة المورد';
+
+      rawEvents.push({
+        id: 'stmt_pr_' + pr.id,
+        date: pr.date || pr.createdAt,
+        movementType: 'purchase_return',
+        title: `مرتجع للمورد ${pr.operationNumber} (فاتورة ${pr.purchaseInvoiceNumber})`,
+        invoiceNumber: pr.operationNumber,
+        purchaseText: `${retParts.join(' + ')} (${settlementNote})`,
+        sypMovement: sypDelta,
+        usdMovement: usdDelta,
+        sypDisplay: pr.totalReturnSYP,
+        usdDisplay: pr.totalReturnUSD,
+        paidSYP: pr.cashRefundSYP || 0,
+        paidUSD: pr.cashRefundUSD || 0,
+        creditUSD: pr.supplierCreditUSD || 0,
+        debtUSD: 0,
+        exchangeRate: pr.exchangeRate || rate,
+        notes: pr.notes,
+      });
     }
 
     // Sort chronologically (opening first when timestamps match)
@@ -6669,6 +7348,83 @@ export class LocalDatabase {
       });
     }
 
+    // 7. Sales Returns, Purchase Returns & Item Exchanges Cash Effects
+    const salesReturnsForCash = this.getSalesReturns();
+    for (const sr of salesReturnsForCash) {
+      if (sr.status === 'cancelled') continue;
+      if ((sr.cashRefundAmount || 0) > 0) {
+        list.push({
+          id: 'cash_sr_' + sr.id,
+          source: 'sale',
+          type: 'out',
+          category: 'مرتجع مبيعات نقدي',
+          title: `رد نقدي لمرتجع مبيعات ${sr.operationNumber} (فاتورة ${sr.invoiceNumber})`,
+          amount: sr.cashRefundAmount || 0,
+          currency: sr.cashRefundCurrency || sr.currency,
+          date: sr.date || sr.createdAt,
+          person: sr.customerName,
+          notes: sr.notes,
+        });
+      }
+    }
+
+    const purchaseReturnsForCash = this.getPurchaseReturns();
+    for (const pr of purchaseReturnsForCash) {
+      if (pr.status === 'cancelled') continue;
+      if ((pr.cashRefundUSD || 0) > 0) {
+        list.push({
+          id: 'cash_pr_usd_' + pr.id,
+          source: 'purchase',
+          type: 'in',
+          category: 'مرتجع مشتريات نقدي',
+          title: `استرداد نقدي لمرتجع شراء ${pr.operationNumber} (${pr.supplierName}) - دولار`,
+          amount: pr.cashRefundUSD || 0,
+          currency: 'USD',
+          date: pr.date || pr.createdAt,
+          person: pr.supplierName,
+          notes: pr.notes,
+        });
+      }
+      if ((pr.cashRefundSYP || 0) > 0) {
+        list.push({
+          id: 'cash_pr_syp_' + pr.id,
+          source: 'purchase',
+          type: 'in',
+          category: 'مرتجع مشتريات نقدي',
+          title: `استرداد نقدي لمرتجع شراء ${pr.operationNumber} (${pr.supplierName}) - ليرة`,
+          amount: pr.cashRefundSYP || 0,
+          currency: 'SYP',
+          date: pr.date || pr.createdAt,
+          person: pr.supplierName,
+          notes: pr.notes,
+        });
+      }
+    }
+
+    const exchangesForCash = this.getItemExchanges();
+    for (const ex of exchangesForCash) {
+      if (ex.status === 'cancelled') continue;
+      const flow = ex.cashFlowAmount || 0;
+      if (Math.abs(flow) > 0.0001) {
+        const flowType: 'in' | 'out' = flow > 0 ? 'in' : 'out';
+        list.push({
+          id: 'cash_exc_' + ex.id,
+          source: 'sale',
+          type: flowType,
+          category: 'فرق استبدال صنف',
+          title:
+            flowType === 'in'
+              ? `فرق استبدال وارد ${ex.operationNumber} (${ex.customerName})`
+              : `رد فرق استبدال ${ex.operationNumber} (${ex.customerName})`,
+          amount: Math.abs(flow),
+          currency: ex.cashFlowCurrency || ex.currency,
+          date: ex.date || ex.createdAt,
+          person: ex.customerName,
+          notes: ex.notes,
+        });
+      }
+    }
+
     // Sort newest date first
     return list.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   }
@@ -6896,6 +7652,9 @@ export class LocalDatabase {
     const invoices = this.getInvoices();
     const purchases = this.getPurchaseInvoices();
     const goodsWithdrawals = this.getGoodsWithdrawals();
+    const salesReturns = this.getSalesReturns().filter((r) => r.status !== 'cancelled');
+    const purchaseReturns = this.getPurchaseReturns().filter((r) => r.status !== 'cancelled');
+    const itemExchanges = this.getItemExchanges().filter((e) => e.status !== 'cancelled');
     const batches = this.getInventoryBatches();
 
     let totalPiecesCount = 0;
@@ -6922,7 +7681,7 @@ export class LocalDatabase {
 
       if (filterDate) {
         // Reconstruct pieces as of asOfDate:
-        // stockAtDate = currentStock + (salesAfterDate + withdrawalsAfterDate) - purchasesAfterDate
+        // stockAtDate = currentStock + (sales + withdrawals + exchangeOuts + purchaseReturns)AfterDate - (purchases + resalableSalesReturns + resalableExchangeIns)AfterDate
         let salesAfterDate = 0;
         for (const inv of invoices) {
           if (isAfterDate(inv.date || inv.createdAt)) {
@@ -6950,7 +7709,52 @@ export class LocalDatabase {
           }
         }
 
-        historicalPieces = Math.max(0, historicalPieces + salesAfterDate + withdrawalsAfterDate - purchasesAfterDate);
+        let resalableSalesReturnsAfterDate = 0;
+        for (const sr of salesReturns) {
+          if (isAfterDate(sr.date || sr.createdAt)) {
+            for (const it of sr.items || []) {
+              if (it && it.productId === prod.id && it.isResalable) {
+                resalableSalesReturnsAfterDate += safeNum(it.totalPiecesReturned);
+              }
+            }
+          }
+        }
+
+        let purchaseReturnsAfterDate = 0;
+        for (const pr of purchaseReturns) {
+          if (isAfterDate(pr.date || pr.createdAt)) {
+            for (const it of pr.items || []) {
+              if (it && it.productId === prod.id) {
+                purchaseReturnsAfterDate += safeNum(it.totalPiecesReturned);
+              }
+            }
+          }
+        }
+
+        let exchangeInAfterDate = 0;
+        let exchangeOutAfterDate = 0;
+        for (const ex of itemExchanges) {
+          if (isAfterDate(ex.date || ex.createdAt)) {
+            if (ex.returnedProductId === prod.id && ex.returnedIsResalable) {
+              exchangeInAfterDate += safeNum(ex.returnedTotalPieces);
+            }
+            if (ex.replacementProductId === prod.id) {
+              exchangeOutAfterDate += safeNum(ex.replacementTotalPieces);
+            }
+          }
+        }
+
+        historicalPieces = Math.max(
+          0,
+          historicalPieces +
+            salesAfterDate +
+            withdrawalsAfterDate +
+            exchangeOutAfterDate +
+            purchaseReturnsAfterDate -
+            purchasesAfterDate -
+            resalableSalesReturnsAfterDate -
+            exchangeInAfterDate
+        );
       }
 
       totalPiecesCount += historicalPieces;
@@ -6997,6 +7801,33 @@ export class LocalDatabase {
             if (gw.productId === prod.id) consumedOnOrBefore += safeNum(gw.totalPieces);
           }
         }
+        for (const pr of purchaseReturns) {
+          if (isBeforeDate(pr.date || pr.createdAt)) {
+            for (const it of pr.items || []) {
+              if (it && it.productId === prod.id) consumedOnOrBefore += safeNum(it.totalPiecesReturned);
+            }
+          }
+        }
+        for (const ex of itemExchanges) {
+          if (isBeforeDate(ex.date || ex.createdAt)) {
+            if (ex.replacementProductId === prod.id) {
+              consumedOnOrBefore += safeNum(ex.replacementTotalPieces);
+            }
+            if (ex.returnedProductId === prod.id && ex.returnedIsResalable) {
+              consumedOnOrBefore -= safeNum(ex.returnedTotalPieces);
+            }
+          }
+        }
+        for (const sr of salesReturns) {
+          if (isBeforeDate(sr.date || sr.createdAt)) {
+            for (const it of sr.items || []) {
+              if (it && it.productId === prod.id && it.isResalable) {
+                consumedOnOrBefore -= safeNum(it.totalPiecesReturned);
+              }
+            }
+          }
+        }
+        consumedOnOrBefore = Math.max(0, consumedOnOrBefore);
 
         let toConsume = consumedOnOrBefore;
         let piecesAllocated = 0;
@@ -7156,6 +7987,8 @@ export class LocalDatabase {
     const customers = this.getCustomers();
     const allInvoicesForBal = this.getInvoices();
     const allCustomerPayments = this.getCustomerPayments();
+    const allSalesReturnsForBal = this.getSalesReturns().filter((r) => r.status !== 'cancelled');
+    const allItemExchangesForBal = this.getItemExchanges().filter((e) => e.status !== 'cancelled');
     let customerReceivablesSYP = 0;
     let customerReceivablesUSD = 0;
     let legacyCustomerCreditSYP = 0;
@@ -7216,6 +8049,26 @@ export class LocalDatabase {
               usd -= (pRate > 0 ? remainingSYP / pRate : 0);
             }
           }
+        }
+      }
+
+      for (const sr of allSalesReturnsForBal) {
+        if (sr.customerId !== cust.id || !isBeforeDate(sr.date)) continue;
+        const red = safeNum(sr.debtReductionAmount);
+        if (red > 0) {
+          const redCurr = sr.debtReductionCurrency || sr.currency;
+          if (redCurr === 'USD') usd -= red;
+          else syp -= red;
+        }
+      }
+
+      for (const ex of allItemExchangesForBal) {
+        if (ex.customerId !== cust.id || !isBeforeDate(ex.date)) continue;
+        const adj = safeNum(ex.debtAdjustmentAmount);
+        if (adj !== 0) {
+          const adjCurr = ex.debtAdjustmentCurrency || ex.currency;
+          if (adjCurr === 'USD') usd += adj;
+          else syp += adj;
         }
       }
 
@@ -7351,6 +8204,7 @@ export class LocalDatabase {
     const suppliers = this.getSuppliers();
     const allPurchaseInvoices = this.getPurchaseInvoices();
     const allSupplierTxs = this.getSupplierTransactions();
+    const allPurchaseReturns = this.getPurchaseReturns().filter((r) => r.status !== 'cancelled');
     let supplierDebtSYP = 0;
     let supplierDebtUSD = 0;
     let supplierAdvancesSYP = 0;
@@ -7358,7 +8212,8 @@ export class LocalDatabase {
     for (const supp of suppliers) {
       const suppPurchaseInvoices = allPurchaseInvoices.filter((p) => p.supplierId === supp.id && isBeforeDate(p.date));
       const suppTxs = allSupplierTxs.filter((t) => t.supplierId === supp.id && isBeforeDate(t.date));
-      const { syp, usd } = calculateSupplierDualBalances(supp, suppPurchaseInvoices, suppTxs);
+      const suppReturns = allPurchaseReturns.filter((r) => r.supplierId === supp.id && isBeforeDate(r.date));
+      const { syp, usd } = calculateSupplierDualBalances(supp, suppPurchaseInvoices, suppTxs, suppReturns);
 
       if (syp > 0.01) supplierDebtSYP += syp;
       else if (syp < -0.01) supplierAdvancesSYP += Math.abs(syp);
@@ -7522,6 +8377,18 @@ export class LocalDatabase {
         }
       }
       totalCostOfGoodsSoldUSD += invCostUSD;
+    }
+
+    for (const sr of allSalesReturnsForBal) {
+      if (!isBeforeDate(sr.date)) continue;
+      totalSalesRevenueUSD -= safeNum(sr.totalReturnUSD);
+      totalCostOfGoodsSoldUSD -= safeNum(sr.totalRestoredCostUSD);
+    }
+
+    for (const ex of allItemExchangesForBal) {
+      if (!isBeforeDate(ex.date)) continue;
+      totalSalesRevenueUSD += safeNum(ex.replacementTotalUSD) - safeNum(ex.returnedTotalUSD);
+      totalCostOfGoodsSoldUSD += safeNum(ex.replacementCostUSD) - safeNum(ex.returnedRestoredCostUSD);
     }
 
     let totalOperatingExpensesSYP = 0;
@@ -7954,6 +8821,30 @@ export class LocalDatabase {
         }
       }
 
+      const custSalesReturns = this.getSalesReturns().filter(
+        (r) => r.status !== 'cancelled' && r.customerId === cust.id && isBeforeDate(r.date)
+      );
+      for (const sr of custSalesReturns) {
+        const red = sr.debtReductionAmount || 0;
+        if (red > 0) {
+          const redCurr = sr.debtReductionCurrency || sr.currency;
+          if (redCurr === 'USD') usd -= red;
+          else syp -= red;
+        }
+      }
+
+      const custExchanges = this.getItemExchanges().filter(
+        (e) => e.status !== 'cancelled' && e.customerId === cust.id && isBeforeDate(e.date)
+      );
+      for (const ex of custExchanges) {
+        const adj = ex.debtAdjustmentAmount || 0;
+        if (adj !== 0) {
+          const adjCurr = ex.debtAdjustmentCurrency || ex.currency;
+          if (adjCurr === 'USD') usd += adj;
+          else syp += adj;
+        }
+      }
+
       if (syp !== 0 || usd !== 0) {
         customerDebtsList.push({
           id: cust.id,
@@ -7969,6 +8860,7 @@ export class LocalDatabase {
     const suppliers = this.getSuppliers();
     const allPurchaseInvoicesForAudit = this.getPurchaseInvoices();
     const allSupplierTxsForAudit = this.getSupplierTransactions();
+    const allPurchaseReturnsForAudit = this.getPurchaseReturns().filter((r) => r.status !== 'cancelled');
     const supplierDebtsList: Array<{
       id: string;
       name: string;
@@ -7981,7 +8873,8 @@ export class LocalDatabase {
     for (const supp of suppliers) {
       const purchaseInvoices = allPurchaseInvoicesForAudit.filter((p) => p.supplierId === supp.id && isBeforeDate(p.date));
       const txs = allSupplierTxsForAudit.filter((t) => t.supplierId === supp.id && isBeforeDate(t.date));
-      const { syp, usd } = calculateSupplierDualBalances(supp, purchaseInvoices, txs);
+      const pReturns = allPurchaseReturnsForAudit.filter((r) => r.supplierId === supp.id && isBeforeDate(r.date));
+      const { syp, usd } = calculateSupplierDualBalances(supp, purchaseInvoices, txs, pReturns);
 
       if (Math.abs(syp) > 0.01 || Math.abs(usd) > 0.0001) {
         supplierDebtsList.push({
@@ -8213,6 +9106,9 @@ export class LocalDatabase {
         otherDebtPayments: this.getOtherDebtPayments(),
         personalDebts: this.getPersonalDebts(),
         physicalAuditSessions: this.getPhysicalAuditSessions(),
+        salesReturns: this.getSalesReturns(),
+        purchaseReturns: this.getPurchaseReturns(),
+        itemExchanges: this.getItemExchanges(),
         getCustomerDualBalance: (customerId: string) => this.getCustomerDualBalance(customerId),
       },
       rate,
@@ -8525,12 +9421,15 @@ export class LocalDatabase {
     const otherDebtPayments = this.getOtherDebtPayments();
     const customerCredits = this.getCustomerCredits();
     const customerCreditAllocations = this.getCustomerCreditAllocations();
+    const salesReturns = this.getSalesReturns();
+    const purchaseReturns = this.getPurchaseReturns();
+    const itemExchanges = this.getItemExchanges();
     const physicalAuditSessions = this.getPhysicalAuditSessions();
 
     const data = {
       appName: 'مركز العطايا لتوزيع المواد الغذائية',
-      backupVersion: '2.4.0',
-      databaseVersion: 5,
+      backupVersion: '2.5.0',
+      databaseVersion: 6,
       createdAt: new Date().toISOString(),
       timestamp: new Date().toISOString(),
       recordCounts: {
@@ -8550,6 +9449,9 @@ export class LocalDatabase {
         otherDebtPayments: otherDebtPayments.length,
         customerCredits: customerCredits.length,
         customerCreditAllocations: customerCreditAllocations.length,
+        salesReturns: salesReturns.length,
+        purchaseReturns: purchaseReturns.length,
+        itemExchanges: itemExchanges.length,
         physicalAuditSessions: physicalAuditSessions.length,
       },
       settings: this.getSettings(),
@@ -8571,6 +9473,9 @@ export class LocalDatabase {
       otherDebtPayments,
       customerCredits,
       customerCreditAllocations,
+      salesReturns,
+      purchaseReturns,
+      itemExchanges,
       physicalAuditSessions,
     };
     return JSON.stringify(data, null, 2);
@@ -8633,6 +9538,9 @@ export class LocalDatabase {
         if (Array.isArray(data.otherDebtPayments)) this.saveOtherDebtPayments(data.otherDebtPayments);
         if (Array.isArray(data.customerCredits)) this.saveCustomerCredits(data.customerCredits);
         if (Array.isArray(data.customerCreditAllocations)) this.saveCustomerCreditAllocations(data.customerCreditAllocations);
+        if (Array.isArray(data.salesReturns)) this.saveSalesReturns(data.salesReturns);
+        if (Array.isArray(data.purchaseReturns)) this.savePurchaseReturns(data.purchaseReturns);
+        if (Array.isArray(data.itemExchanges)) this.saveItemExchanges(data.itemExchanges);
         if (Array.isArray(data.physicalAuditSessions)) this.savePhysicalAuditSessions(data.physicalAuditSessions);
 
         // Restore Partner Capital Transactions
@@ -8716,9 +9624,1887 @@ export class LocalDatabase {
       this.savePersonalDebts([]);
       this.saveCustomerCredits([]);
       this.saveCustomerCreditAllocations([]);
+      this.saveSalesReturns([]);
+      this.savePurchaseReturns([]);
+      this.saveItemExchanges([]);
       saveItem(STORAGE_KEYS.DAILY_AUDITS, []);
       saveItem(STORAGE_KEYS.PHYSICAL_AUDITS, []);
       setStorageItem(STORAGE_KEYS.CLEAN_INIT_MARKER, 'true');
     });
+  }
+
+  /**
+   * سجل حركة المنتج الزمني: افتتاحي / مشتريات واردة / مبيعات صادرة / مسحوبات بضاعة، مع رصيد تراكمي.
+   */
+  static getProductMovementHistory(productId: string): ProductMovementEntry[] {
+    const product = this.getProducts().find((p) => p.id === productId);
+    if (!product) return [];
+
+    const ppc = Math.max(1, product.piecesPerCarton || 1);
+    const batches = this.getInventoryBatches().filter((b) => b.productId === productId);
+    const purchases = this.getPurchaseInvoices();
+    const invoices = this.getInvoices();
+    const withdrawals = this.getGoodsWithdrawals().filter((w) => w.productId === productId);
+
+    interface RawMovement {
+      id: string;
+      sortMs: number;
+      date: string;
+      movementType: ProductMovementEntry['movementType'];
+      title: string;
+      referenceNumber?: string;
+      counterpartyName?: string;
+      invoiceId?: string;
+      purchaseInvoiceId?: string;
+      piecesIn: number;
+      piecesOut: number;
+      cartons: number;
+      loosePieces: number;
+      unitPriceOrCost?: number;
+      currency?: Currency;
+      notes?: string;
+    }
+
+    const events: RawMovement[] = [];
+
+    // 1. Opening / Initial / Adjustment Batches (not linked to a purchase invoice)
+    const purchaseLinkedPiecesIn = purchases.reduce(
+      (sum, pur) =>
+        sum +
+        pur.items
+          .filter((it) => it.productId === productId)
+          .reduce((s, it) => s + (it.totalPieces || 0), 0),
+      0
+    );
+
+    const openingBatches = batches.filter((b) => !b.purchaseInvoiceId);
+    for (const ob of openingBatches) {
+      if ((ob.quantityTotalPieces || 0) <= 0) continue;
+      events.push({
+        id: 'mov_open_' + ob.id,
+        sortMs: new Date(ob.date || ob.createdAt || product.createdAt).getTime() - 10,
+        date: ob.date || ob.createdAt || product.createdAt,
+        movementType: 'opening',
+        title: ob.notes?.includes('جرد') ? 'رصيد افتتاحي / تسوية جرد' : 'رصيد افتتاحي للمنتج',
+        referenceNumber: 'افتتاحي',
+        counterpartyName: ob.supplierName || 'المستودع',
+        piecesIn: ob.quantityTotalPieces,
+        piecesOut: 0,
+        cartons: Math.floor(ob.quantityTotalPieces / ppc),
+        loosePieces: ob.quantityTotalPieces % ppc,
+        unitPriceOrCost: ob.unitCost,
+        currency: ob.currency,
+        notes: ob.notes,
+      });
+    }
+
+    // 2. Purchases In
+    for (const pur of purchases) {
+      for (let idx = 0; idx < pur.items.length; idx++) {
+        const it = pur.items[idx];
+        if (it.productId !== productId) continue;
+        events.push({
+          id: `mov_pur_${pur.id}_${idx}`,
+          sortMs: new Date(pur.date || pur.createdAt).getTime(),
+          date: pur.date || pur.createdAt,
+          movementType: 'purchase',
+          title: `شراء وارد (${pur.invoiceNumber})`,
+          referenceNumber: pur.invoiceNumber,
+          counterpartyName: pur.supplierName,
+          purchaseInvoiceId: pur.id,
+          piecesIn: it.totalPieces || 0,
+          piecesOut: 0,
+          cartons: it.cartons || Math.floor((it.totalPieces || 0) / ppc),
+          loosePieces: it.pieces || ((it.totalPieces || 0) % ppc),
+          unitPriceOrCost: it.costPerCarton,
+          currency: it.currency,
+          notes: pur.notes,
+        });
+      }
+    }
+
+    // 3. Sales Out
+    for (const inv of invoices) {
+      for (let idx = 0; idx < inv.items.length; idx++) {
+        const it = inv.items[idx];
+        if (it.productId !== productId) continue;
+        events.push({
+          id: `mov_sale_${inv.id}_${idx}`,
+          sortMs: new Date(inv.date || inv.createdAt).getTime(),
+          date: inv.date || inv.createdAt,
+          movementType: 'sale',
+          title: `بيع صادر (${inv.invoiceNumber})`,
+          referenceNumber: inv.invoiceNumber,
+          counterpartyName: inv.customerName,
+          invoiceId: inv.id,
+          piecesIn: 0,
+          piecesOut: it.totalPieces || 0,
+          cartons: it.cartons || Math.floor((it.totalPieces || 0) / ppc),
+          loosePieces: it.pieces || ((it.totalPieces || 0) % ppc),
+          unitPriceOrCost: it.unitPrice,
+          currency: inv.currency,
+          notes: inv.notes,
+        });
+      }
+    }
+
+    // 4. Goods Withdrawals Out
+    for (const w of withdrawals) {
+      events.push({
+        id: `mov_wd_${w.id}`,
+        sortMs: new Date(w.date || w.createdAt).getTime(),
+        date: w.date || w.createdAt,
+        movementType: 'withdrawal',
+        title: `سحب بضاعة (${w.person === 'partner' ? 'الشريك' : 'عبدالله'})`,
+        referenceNumber: 'سحب',
+        counterpartyName: w.person === 'partner' ? 'الشريك' : 'عبدالله',
+        piecesIn: 0,
+        piecesOut: w.totalPieces || 0,
+        cartons: w.cartons || Math.floor((w.totalPieces || 0) / ppc),
+        loosePieces: w.pieces || ((w.totalPieces || 0) % ppc),
+        unitPriceOrCost: w.unitCost,
+        currency: w.currency,
+        notes: w.notes,
+      });
+    }
+
+    // 5. Sales Returns In (resalable returns stock, damaged logs 0 qty adjustment with label)
+    const prodSalesReturns = this.getSalesReturns().filter((r) => r.status !== 'cancelled');
+    for (const sr of prodSalesReturns) {
+      for (let idx = 0; idx < (sr.items || []).length; idx++) {
+        const it = sr.items[idx];
+        if (it.productId !== productId) continue;
+        events.push({
+          id: `mov_sr_${sr.id}_${idx}`,
+          sortMs: new Date(sr.date || sr.createdAt).getTime(),
+          date: sr.date || sr.createdAt,
+          movementType: 'sales_return',
+          title: it.isResalable
+            ? `مرتجع زبون صالح (${sr.operationNumber})`
+            : `مرتجع زبون تالف - لم يعد للمخزون (${sr.operationNumber})`,
+          referenceNumber: sr.operationNumber,
+          counterpartyName: sr.customerName,
+          invoiceId: sr.invoiceId,
+          piecesIn: it.isResalable ? (it.totalPiecesReturned || 0) : 0,
+          piecesOut: 0,
+          cartons: it.cartonsReturned || Math.floor((it.totalPiecesReturned || 0) / ppc),
+          loosePieces: it.piecesReturned || ((it.totalPiecesReturned || 0) % ppc),
+          unitPriceOrCost: it.unitPricePerCarton,
+          currency: sr.currency,
+          notes: sr.notes,
+        });
+      }
+    }
+
+    // 6. Purchase Returns Out
+    const prodPurchaseReturns = this.getPurchaseReturns().filter((r) => r.status !== 'cancelled');
+    for (const pr of prodPurchaseReturns) {
+      for (let idx = 0; idx < (pr.items || []).length; idx++) {
+        const it = pr.items[idx];
+        if (it.productId !== productId) continue;
+        events.push({
+          id: `mov_pr_${pr.id}_${idx}`,
+          sortMs: new Date(pr.date || pr.createdAt).getTime(),
+          date: pr.date || pr.createdAt,
+          movementType: 'purchase_return',
+          title: `مرتجع للمورد (${pr.operationNumber})`,
+          referenceNumber: pr.operationNumber,
+          counterpartyName: pr.supplierName,
+          purchaseInvoiceId: pr.purchaseInvoiceId,
+          piecesIn: 0,
+          piecesOut: it.totalPiecesReturned || 0,
+          cartons: it.cartonsReturned || Math.floor((it.totalPiecesReturned || 0) / ppc),
+          loosePieces: it.piecesReturned || ((it.totalPiecesReturned || 0) % ppc),
+          unitPriceOrCost: it.costPerCarton,
+          currency: it.currency,
+          notes: pr.notes,
+        });
+      }
+    }
+
+    // 7. Item Exchanges (returned in & replacement out)
+    const prodExchanges = this.getItemExchanges().filter((e) => e.status !== 'cancelled');
+    for (const ex of prodExchanges) {
+      if (ex.returnedProductId === productId) {
+        events.push({
+          id: `mov_exin_${ex.id}`,
+          sortMs: new Date(ex.date || ex.createdAt).getTime(),
+          date: ex.date || ex.createdAt,
+          movementType: 'exchange_in',
+          title: ex.returnedIsResalable
+            ? `استبدال وارد صالح (${ex.operationNumber})`
+            : `استبدال وارد تالف (${ex.operationNumber})`,
+          referenceNumber: ex.operationNumber,
+          counterpartyName: ex.customerName,
+          invoiceId: ex.invoiceId,
+          piecesIn: ex.returnedIsResalable ? (ex.returnedTotalPieces || 0) : 0,
+          piecesOut: 0,
+          cartons: ex.returnedCartons || Math.floor((ex.returnedTotalPieces || 0) / ppc),
+          loosePieces: ex.returnedPieces || ((ex.returnedTotalPieces || 0) % ppc),
+          unitPriceOrCost: ex.returnedUnitPrice,
+          currency: ex.currency,
+          notes: ex.notes,
+        });
+      }
+      if (ex.replacementProductId === productId) {
+        events.push({
+          id: `mov_exout_${ex.id}`,
+          sortMs: new Date(ex.date || ex.createdAt).getTime() + 1,
+          date: ex.date || ex.createdAt,
+          movementType: 'exchange_out',
+          title: `استبدال صادر (${ex.operationNumber})`,
+          referenceNumber: ex.operationNumber,
+          counterpartyName: ex.customerName,
+          invoiceId: ex.invoiceId,
+          piecesIn: 0,
+          piecesOut: ex.replacementTotalPieces || 0,
+          cartons: ex.replacementCartons || Math.floor((ex.replacementTotalPieces || 0) / ppc),
+          loosePieces: ex.replacementPieces || ((ex.replacementTotalPieces || 0) % ppc),
+          unitPriceOrCost: ex.replacementUnitPrice,
+          currency: ex.currency,
+          notes: ex.notes,
+        });
+      }
+    }
+
+    // Fallback synthetic opening difference only if no opening batches exist yet and net movements != stock
+    if (openingBatches.length === 0) {
+      const totalOut = events.reduce((s, e) => s + e.piecesOut, 0);
+      const totalNonPurchaseIn = events
+        .filter((e) => e.movementType !== 'purchase' && e.movementType !== 'opening')
+        .reduce((s, e) => s + e.piecesIn, 0);
+      const impliedOpening =
+        product.totalPiecesInStock + totalOut - purchaseLinkedPiecesIn - totalNonPurchaseIn;
+      if (impliedOpening > 0) {
+        events.unshift({
+          id: `mov_open_legacy_${product.id}`,
+          sortMs: new Date(product.createdAt).getTime() - 100,
+          date: product.createdAt,
+          movementType: 'opening',
+          title: 'رصيد تأسيسي سابق',
+          referenceNumber: 'رصيد أولي',
+          counterpartyName: 'المستودع',
+          piecesIn: impliedOpening,
+          piecesOut: 0,
+          cartons: Math.floor(impliedOpening / ppc),
+          loosePieces: impliedOpening % ppc,
+          unitPriceOrCost: product.purchaseCost,
+          currency: product.costCurrency,
+        });
+      }
+    }
+
+    events.sort((a, b) => {
+      if (a.movementType === 'opening' && b.movementType !== 'opening') return -1;
+      if (b.movementType === 'opening' && a.movementType !== 'opening') return 1;
+      return a.sortMs - b.sortMs;
+    });
+
+    let runPieces = 0;
+    return events.map((ev) => {
+      runPieces += ev.piecesIn - ev.piecesOut;
+      return {
+        id: ev.id,
+        date: ev.date,
+        movementType: ev.movementType,
+        title: ev.title,
+        referenceNumber: ev.referenceNumber,
+        counterpartyName: ev.counterpartyName,
+        invoiceId: ev.invoiceId,
+        purchaseInvoiceId: ev.purchaseInvoiceId,
+        piecesIn: ev.piecesIn,
+        piecesOut: ev.piecesOut,
+        cartons: ev.cartons,
+        loosePieces: ev.loosePieces,
+        unitPriceOrCost: ev.unitPriceOrCost,
+        currency: ev.currency,
+        runningPiecesBalance: runPieces,
+        runningCartonsBalance: Math.floor(Math.max(0, runPieces) / ppc),
+        runningLooseBalance: Math.max(0, runPieces) % ppc,
+        notes: ev.notes,
+      };
+    });
+  }
+
+  /**
+   * تقرير مبيعات المنتجات حسب العملاء انطلاقاً من سجل الفواتير التاريخي الفعلي.
+   */
+  static getProductSalesReport(filters?: {
+    productId?: string;
+    customerId?: string;
+    productSearch?: string;
+    startDate?: string;
+    endDate?: string;
+  }): ProductSalesReportSummary {
+    const allInvoices = this.getInvoices();
+    const productsMap = new Map(this.getProducts().map((p) => [p.id, p]));
+    const customersMap = new Map(this.getCustomers().map((c) => [c.id, c]));
+    const searchLower = filters?.productSearch?.trim().toLowerCase() || '';
+
+    const groupMap = new Map<
+      string,
+      {
+        row: ProductSalesReportRow;
+        invoiceIds: Set<string>;
+      }
+    >();
+
+    const allMatchedInvoiceIds = new Set<string>();
+    const allCustomerIds = new Set<string>();
+
+    for (const inv of allInvoices) {
+      if (filters?.customerId && inv.customerId !== filters.customerId) continue;
+      if (filters?.startDate && inv.date < filters.startDate) continue;
+      if (filters?.endDate && inv.date > filters.endDate + 'T23:59:59') continue;
+
+      const invRate = inv.fixedExchangeRate || inv.exchangeRate || this.getSettings().exchangeRate || 15000;
+      const isFixedUsd = Boolean(inv.isFixedUSD && inv.fixedUSDAmount);
+      const effCurr: Currency = isFixedUsd ? 'USD' : inv.currency;
+      const invSubtotal = Math.max(0.0001, inv.subtotal || inv.finalTotal || 0);
+      const invEffTotal = isFixedUsd ? inv.fixedUSDAmount! : (inv.finalTotal || 0);
+      const netFactor = inv.subtotal > 0 ? (inv.finalTotal || 0) / inv.subtotal : 1;
+      const paidRatio = inv.finalTotal > 0 ? Math.min(1, Math.max(0, (inv.paidAmount || 0) / inv.finalTotal)) : 0;
+
+      for (const item of inv.items) {
+        if (filters?.productId && item.productId !== filters.productId) continue;
+        if (searchLower && !(item.productName || '').toLowerCase().includes(searchLower)) continue;
+
+        const key = `${item.productId}__${inv.customerId}`;
+        const prodObj = productsMap.get(item.productId);
+        const custObj = customersMap.get(inv.customerId);
+        const ppc = Math.max(1, item.piecesPerCarton || prodObj?.piecesPerCarton || 1);
+        const itemShareInEff =
+          isFixedUsd && invRate > 0
+            ? ((item.itemTotal || 0) * netFactor) / invRate
+            : (item.itemTotal || 0) * netFactor;
+        const itemPaidInEff =
+          invEffTotal > 0 ? itemShareInEff * paidRatio : 0;
+
+        let entry = groupMap.get(key);
+        if (!entry) {
+          entry = {
+            row: {
+              key,
+              productId: item.productId,
+              productName: item.productName || prodObj?.name || 'صنف',
+              unit: item.unit || prodObj?.unit || 'كرتونة',
+              piecesPerCarton: ppc,
+              customerId: inv.customerId,
+              customerName: inv.customerName || custObj?.name || 'عميل',
+              customerShop: inv.customerShop || custObj?.shopName,
+              totalCartons: 0,
+              totalLoosePieces: 0,
+              totalNormalizedPieces: 0,
+              invoiceCount: 0,
+              totalSalesSYP: 0,
+              totalSalesUSD: 0,
+              paidSYP: 0,
+              paidUSD: 0,
+              invoices: [],
+            },
+            invoiceIds: new Set<string>(),
+          };
+          groupMap.set(key, entry);
+        }
+
+        const normPieces =
+          item.totalPieces || (item.cartons || 0) * ppc + (item.pieces || 0);
+        entry.row.totalNormalizedPieces += normPieces;
+        entry.row.totalCartons = Math.floor(entry.row.totalNormalizedPieces / ppc);
+        entry.row.totalLoosePieces = entry.row.totalNormalizedPieces % ppc;
+
+        if (effCurr === 'USD') {
+          entry.row.totalSalesUSD = Number((entry.row.totalSalesUSD + itemShareInEff).toFixed(2));
+          entry.row.paidUSD = Number((entry.row.paidUSD + itemPaidInEff).toFixed(2));
+        } else {
+          entry.row.totalSalesSYP += Math.round(itemShareInEff);
+          entry.row.paidSYP += Math.round(itemPaidInEff);
+        }
+
+        if (!entry.invoiceIds.has(inv.id)) {
+          entry.invoiceIds.add(inv.id);
+          entry.row.invoiceCount += 1;
+          entry.row.invoices.push(inv);
+        }
+
+        allMatchedInvoiceIds.add(inv.id);
+        allCustomerIds.add(inv.customerId);
+      }
+    }
+
+    // Net out active sales returns
+    for (const sr of this.getSalesReturns()) {
+      if (sr.status === 'cancelled') continue;
+      if (filters?.customerId && sr.customerId !== filters.customerId) continue;
+      if (filters?.startDate && sr.date < filters.startDate) continue;
+      if (filters?.endDate && sr.date > filters.endDate + 'T23:59:59') continue;
+      for (const it of sr.items || []) {
+        if (filters?.productId && it.productId !== filters.productId) continue;
+        if (searchLower && !(it.productName || '').toLowerCase().includes(searchLower)) continue;
+        const key = `${it.productId}__${sr.customerId}`;
+        const entry = groupMap.get(key);
+        if (!entry) continue;
+        const ppc = entry.row.piecesPerCarton || 1;
+        entry.row.totalNormalizedPieces = Math.max(0, entry.row.totalNormalizedPieces - (it.totalPiecesReturned || 0));
+        entry.row.totalCartons = Math.floor(entry.row.totalNormalizedPieces / ppc);
+        entry.row.totalLoosePieces = entry.row.totalNormalizedPieces % ppc;
+        if (sr.currency === 'USD') {
+          entry.row.totalSalesUSD = Math.max(0, Number((entry.row.totalSalesUSD - (it.itemReturnTotal || 0)).toFixed(2)));
+        } else {
+          entry.row.totalSalesSYP = Math.max(0, Math.round(entry.row.totalSalesSYP - (it.itemReturnTotal || 0)));
+        }
+      }
+    }
+
+    // Apply item exchanges (subtract returned product, add replacement product)
+    for (const ex of this.getItemExchanges()) {
+      if (ex.status === 'cancelled') continue;
+      if (filters?.customerId && ex.customerId !== filters.customerId) continue;
+      if (filters?.startDate && ex.date < filters.startDate) continue;
+      if (filters?.endDate && ex.date > filters.endDate + 'T23:59:59') continue;
+
+      if (
+        (!filters?.productId || ex.returnedProductId === filters.productId) &&
+        (!searchLower || (ex.returnedProductName || '').toLowerCase().includes(searchLower))
+      ) {
+        const retKey = `${ex.returnedProductId}__${ex.customerId}`;
+        const retEntry = groupMap.get(retKey);
+        if (retEntry) {
+          const ppc = retEntry.row.piecesPerCarton || 1;
+          retEntry.row.totalNormalizedPieces = Math.max(0, retEntry.row.totalNormalizedPieces - (ex.returnedTotalPieces || 0));
+          retEntry.row.totalCartons = Math.floor(retEntry.row.totalNormalizedPieces / ppc);
+          retEntry.row.totalLoosePieces = retEntry.row.totalNormalizedPieces % ppc;
+          if (ex.currency === 'USD') {
+            retEntry.row.totalSalesUSD = Math.max(0, Number((retEntry.row.totalSalesUSD - (ex.returnedTotalAmount || 0)).toFixed(2)));
+          } else {
+            retEntry.row.totalSalesSYP = Math.max(0, Math.round(retEntry.row.totalSalesSYP - (ex.returnedTotalAmount || 0)));
+          }
+        }
+      }
+
+      if (
+        (!filters?.productId || ex.replacementProductId === filters.productId) &&
+        (!searchLower || (ex.replacementProductName || '').toLowerCase().includes(searchLower))
+      ) {
+        const repKey = `${ex.replacementProductId}__${ex.customerId}`;
+        const prodObj = productsMap.get(ex.replacementProductId);
+        const custObj = customersMap.get(ex.customerId);
+        const ppc = Math.max(1, ex.replacementPiecesPerCarton || prodObj?.piecesPerCarton || 1);
+        let repEntry = groupMap.get(repKey);
+        if (!repEntry) {
+          repEntry = {
+            row: {
+              key: repKey,
+              productId: ex.replacementProductId,
+              productName: ex.replacementProductName || prodObj?.name || 'صنف',
+              unit: ex.replacementUnit || prodObj?.unit || 'كرتونة',
+              piecesPerCarton: ppc,
+              customerId: ex.customerId,
+              customerName: ex.customerName || custObj?.name || 'عميل',
+              customerShop: custObj?.shopName,
+              totalCartons: 0,
+              totalLoosePieces: 0,
+              totalNormalizedPieces: 0,
+              invoiceCount: 0,
+              totalSalesSYP: 0,
+              totalSalesUSD: 0,
+              paidSYP: 0,
+              paidUSD: 0,
+              invoices: [],
+            },
+            invoiceIds: new Set<string>(),
+          };
+          groupMap.set(repKey, repEntry);
+        }
+        repEntry.row.totalNormalizedPieces += ex.replacementTotalPieces || 0;
+        repEntry.row.totalCartons = Math.floor(repEntry.row.totalNormalizedPieces / ppc);
+        repEntry.row.totalLoosePieces = repEntry.row.totalNormalizedPieces % ppc;
+        if (ex.currency === 'USD') {
+          repEntry.row.totalSalesUSD = Number((repEntry.row.totalSalesUSD + (ex.replacementTotalAmount || 0)).toFixed(2));
+        } else {
+          repEntry.row.totalSalesSYP += Math.round(ex.replacementTotalAmount || 0);
+        }
+        allCustomerIds.add(ex.customerId);
+      }
+    }
+
+    const rows = Array.from(groupMap.values())
+      .filter((g) => g.row.totalNormalizedPieces > 0 || g.row.totalSalesUSD > 0 || g.row.totalSalesSYP > 0)
+      .map((g) => ({
+        ...g.row,
+        invoices: [...g.row.invoices].sort(
+          (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+        ),
+      }))
+      .sort((a, b) => b.totalNormalizedPieces - a.totalNormalizedPieces);
+
+    const totalNormalizedPieces = rows.reduce((s, r) => s + r.totalNormalizedPieces, 0);
+    const totalCartons = rows.reduce((s, r) => s + r.totalCartons, 0);
+    const totalLoosePieces = rows.reduce((s, r) => s + r.totalLoosePieces, 0);
+
+    return {
+      rows,
+      totalCartons,
+      totalLoosePieces,
+      totalNormalizedPieces,
+      totalInvoicesCount: allMatchedInvoiceIds.size,
+      uniqueCustomersCount: allCustomerIds.size,
+      totalSalesSYP: rows.reduce((s, r) => s + r.totalSalesSYP, 0),
+      totalSalesUSD: Number(rows.reduce((s, r) => s + r.totalSalesUSD, 0).toFixed(2)),
+      totalPaidSYP: rows.reduce((s, r) => s + r.paidSYP, 0),
+      totalPaidUSD: Number(rows.reduce((s, r) => s + r.paidUSD, 0).toFixed(2)),
+    };
+  }
+
+  /**
+   * التقرير العكسي: عرض كافة المنتجات التي اشتراها عميل محدد خلال أي فترة زمنية.
+   */
+  static getCustomerPurchasesReport(filters: {
+    customerId: string;
+    productId?: string;
+    startDate?: string;
+    endDate?: string;
+  }): CustomerPurchasesReportSummary {
+    const cust = this.getCustomers().find((c) => c.id === filters.customerId);
+    const report = this.getProductSalesReport({
+      customerId: filters.customerId,
+      productId: filters.productId,
+      startDate: filters.startDate,
+      endDate: filters.endDate,
+    });
+
+    const rows: CustomerPurchasesReportRow[] = report.rows.map((r) => ({
+      key: r.key,
+      customerId: r.customerId,
+      customerName: r.customerName,
+      productId: r.productId,
+      productName: r.productName,
+      unit: r.unit,
+      piecesPerCarton: r.piecesPerCarton,
+      totalCartons: r.totalCartons,
+      totalLoosePieces: r.totalLoosePieces,
+      totalNormalizedPieces: r.totalNormalizedPieces,
+      invoiceCount: r.invoiceCount,
+      totalSalesSYP: r.totalSalesSYP,
+      totalSalesUSD: r.totalSalesUSD,
+      paidSYP: r.paidSYP,
+      paidUSD: r.paidUSD,
+      invoices: r.invoices,
+    }));
+
+    return {
+      customerId: filters.customerId,
+      customerName: cust?.name || '',
+      rows,
+      totalCartons: report.totalCartons,
+      totalLoosePieces: report.totalLoosePieces,
+      totalNormalizedPieces: report.totalNormalizedPieces,
+      totalInvoicesCount: report.totalInvoicesCount,
+      totalSalesSYP: report.totalSalesSYP,
+      totalSalesUSD: report.totalSalesUSD,
+      totalPaidSYP: report.totalPaidSYP,
+      totalPaidUSD: report.totalPaidUSD,
+    };
+  }
+
+  // ====================================================
+  // القسم 14: المرتجعات والاستبدالات المرتبطة بالفواتير الأصلية
+  // ====================================================
+  static getSalesReturns(): SalesReturn[] {
+    return loadItem<SalesReturn[]>(STORAGE_KEYS.SALES_RETURNS, []);
+  }
+
+  static saveSalesReturns(returns: SalesReturn[]): void {
+    saveItem(STORAGE_KEYS.SALES_RETURNS, returns);
+  }
+
+  static getPurchaseReturns(): PurchaseReturn[] {
+    return loadItem<PurchaseReturn[]>(STORAGE_KEYS.PURCHASE_RETURNS, []);
+  }
+
+  static savePurchaseReturns(returns: PurchaseReturn[]): void {
+    saveItem(STORAGE_KEYS.PURCHASE_RETURNS, returns);
+  }
+
+  static getItemExchanges(): ItemExchange[] {
+    return loadItem<ItemExchange[]>(STORAGE_KEYS.ITEM_EXCHANGES, []);
+  }
+
+  static saveItemExchanges(exchanges: ItemExchange[]): void {
+    saveItem(STORAGE_KEYS.ITEM_EXCHANGES, exchanges);
+  }
+
+  static getNextSalesReturnNumber(): string {
+    const list = this.getSalesReturns();
+    const existing = new Set(list.map((r) => (r.operationNumber || '').trim().toUpperCase()));
+    let maxNum = 1000;
+    for (const r of list) {
+      const m = (r.operationNumber || '').trim().match(/^RET-S-(\d+)$/i);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (Number.isFinite(n) && n > maxNum) maxNum = n;
+      }
+    }
+    let next = maxNum + 1;
+    while (existing.has(`RET-S-${next}`)) next += 1;
+    return `RET-S-${next}`;
+  }
+
+  static getNextPurchaseReturnNumber(): string {
+    const list = this.getPurchaseReturns();
+    const existing = new Set(list.map((r) => (r.operationNumber || '').trim().toUpperCase()));
+    let maxNum = 1000;
+    for (const r of list) {
+      const m = (r.operationNumber || '').trim().match(/^RET-P-(\d+)$/i);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (Number.isFinite(n) && n > maxNum) maxNum = n;
+      }
+    }
+    let next = maxNum + 1;
+    while (existing.has(`RET-P-${next}`)) next += 1;
+    return `RET-P-${next}`;
+  }
+
+  static getNextItemExchangeNumber(): string {
+    const list = this.getItemExchanges();
+    const existing = new Set(list.map((e) => (e.operationNumber || '').trim().toUpperCase()));
+    let maxNum = 1000;
+    for (const e of list) {
+      const m = (e.operationNumber || '').trim().match(/^EXC-(\d+)$/i);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (Number.isFinite(n) && n > maxNum) maxNum = n;
+      }
+    }
+    let next = maxNum + 1;
+    while (existing.has(`EXC-${next}`)) next += 1;
+    return `EXC-${next}`;
+  }
+
+  /**
+   * احتساب الكميات المتبقية القابلة للإرجاع أو الاستبدال لكل بند من بنود فاتورة البيع
+   */
+  static getInvoiceReturnableQuantities(invoiceId: string): Array<{
+    itemIndex: number;
+    productId: string;
+    productName: string;
+    unit: string;
+    piecesPerCarton: number;
+    soldPieces: number;
+    alreadyReturnedPieces: number;
+    remainingReturnablePieces: number;
+    unitPrice: number;
+    effectiveUnitPrice: number;
+    effectiveCurrency: Currency;
+    costPriceAtSale: number;
+    costCurrencyAtSale: Currency;
+  }> {
+    const inv = this.getInvoices().find((i) => i.id === invoiceId);
+    if (!inv) return [];
+
+    const products = this.getProducts();
+    const rate =
+      inv.isFixedUSD && inv.fixedExchangeRate
+        ? inv.fixedExchangeRate
+        : inv.exchangeRate || this.getSettings().exchangeRate || 15000;
+    const isFixedUSD = Boolean(inv.isFixedUSD && inv.fixedUSDAmount);
+    const effectiveCurrency: Currency = isFixedUSD ? 'USD' : inv.currency;
+    const netFactor = inv.subtotal > 0 ? Math.max(0, (inv.finalTotal || 0) / inv.subtotal) : 1;
+
+    const returnedByIndex = new Map<number, number>();
+    const unindexedByProduct = new Map<string, number>();
+
+    for (const sr of this.getSalesReturns()) {
+      if (sr.status === 'cancelled' || sr.invoiceId !== invoiceId) continue;
+      for (const it of sr.items || []) {
+        if (it.originalItemIndex !== undefined && it.originalItemIndex >= 0 && it.originalItemIndex < inv.items.length) {
+          returnedByIndex.set(
+            it.originalItemIndex,
+            (returnedByIndex.get(it.originalItemIndex) || 0) + (it.totalPiecesReturned || 0)
+          );
+        } else {
+          unindexedByProduct.set(
+            it.productId,
+            (unindexedByProduct.get(it.productId) || 0) + (it.totalPiecesReturned || 0)
+          );
+        }
+      }
+    }
+
+    for (const ex of this.getItemExchanges()) {
+      if (ex.status === 'cancelled' || ex.invoiceId !== invoiceId) continue;
+      if (
+        ex.originalItemIndex !== undefined &&
+        ex.originalItemIndex >= 0 &&
+        ex.originalItemIndex < inv.items.length
+      ) {
+        returnedByIndex.set(
+          ex.originalItemIndex,
+          (returnedByIndex.get(ex.originalItemIndex) || 0) + (ex.returnedTotalPieces || 0)
+        );
+      } else {
+        unindexedByProduct.set(
+          ex.returnedProductId,
+          (unindexedByProduct.get(ex.returnedProductId) || 0) + (ex.returnedTotalPieces || 0)
+        );
+      }
+    }
+
+    return inv.items.map((item, idx) => {
+      const prod = products.find((p) => p.id === item.productId);
+      const ppc = Math.max(1, item.piecesPerCarton || prod?.piecesPerCarton || 1);
+      const soldPieces = item.totalPieces || (item.cartons || 0) * ppc + (item.pieces || 0);
+      let returned = returnedByIndex.get(idx) || 0;
+      const unindexed = unindexedByProduct.get(item.productId) || 0;
+      if (unindexed > 0 && soldPieces > returned) {
+        const alloc = Math.min(soldPieces - returned, unindexed);
+        returned += alloc;
+        unindexedByProduct.set(item.productId, unindexed - alloc);
+      }
+      const remainingReturnablePieces = Math.max(0, soldPieces - returned);
+      const cartonsEq = soldPieces / ppc;
+      const netLineInInvCurr = (item.itemTotal || 0) * netFactor;
+      const netLineInEffCurr = isFixedUSD && rate > 0 ? netLineInInvCurr / rate : netLineInInvCurr;
+      const rawUnitInEffCurr = isFixedUSD && rate > 0 ? (item.unitPrice || 0) / rate : (item.unitPrice || 0);
+      const effectiveUnitPrice =
+        cartonsEq > 0
+          ? effectiveCurrency === 'USD'
+            ? Number((netLineInEffCurr / cartonsEq).toFixed(4))
+            : Math.round(netLineInEffCurr / cartonsEq)
+          : rawUnitInEffCurr;
+
+      return {
+        itemIndex: idx,
+        productId: item.productId,
+        productName: item.productName || prod?.name || 'صنف',
+        unit: item.unit || prod?.unit || 'كرتونة',
+        piecesPerCarton: ppc,
+        soldPieces,
+        alreadyReturnedPieces: returned,
+        remainingReturnablePieces,
+        unitPrice: rawUnitInEffCurr,
+        effectiveUnitPrice,
+        effectiveCurrency,
+        costPriceAtSale: item.costPriceAtSale || prod?.purchaseCost || 0,
+        costCurrencyAtSale: item.costCurrencyAtSale || prod?.costCurrency || 'SYP',
+      };
+    });
+  }
+
+  /**
+   * احتساب الكميات المتبقية القابلة للإرجاع للمورد لكل بند في فاتورة الشراء
+   */
+  static getPurchaseReturnableQuantities(purchaseInvoiceId: string): Array<{
+    itemIndex: number;
+    productId: string;
+    productName: string;
+    unit: string;
+    piecesPerCarton: number;
+    purchasedPieces: number;
+    alreadyReturnedPieces: number;
+    remainingFromInvoice: number;
+    warehouseStockPieces: number;
+    maxReturnablePieces: number;
+    costPerCarton: number;
+    effectiveCostPerCarton: number;
+    currency: Currency;
+  }> {
+    const pur = this.getPurchaseInvoices().find((p) => p.id === purchaseInvoiceId);
+    if (!pur) return [];
+
+    const products = this.getProducts();
+    const returnedByIndex = new Map<number, number>();
+    const unindexedByProduct = new Map<string, number>();
+
+    for (const pr of this.getPurchaseReturns()) {
+      if (pr.status === 'cancelled' || pr.purchaseInvoiceId !== purchaseInvoiceId) continue;
+      for (const it of pr.items || []) {
+        if (it.originalItemIndex !== undefined && it.originalItemIndex >= 0 && it.originalItemIndex < pur.items.length) {
+          returnedByIndex.set(
+            it.originalItemIndex,
+            (returnedByIndex.get(it.originalItemIndex) || 0) + (it.totalPiecesReturned || 0)
+          );
+        } else {
+          unindexedByProduct.set(
+            it.productId,
+            (unindexedByProduct.get(it.productId) || 0) + (it.totalPiecesReturned || 0)
+          );
+        }
+      }
+    }
+
+    const totalUsdGross = pur.totalUSD || 0;
+    const totalSypGross = pur.totalSYP || 0;
+    const usdNetFactor =
+      totalUsdGross > 0 && (pur.discountUSD || 0) > 0
+        ? Math.max(0, (totalUsdGross - (pur.discountUSD || 0)) / totalUsdGross)
+        : 1;
+    const sypNetFactor =
+      totalSypGross > 0 && (pur.discountSYP || 0) > 0
+        ? Math.max(0, (totalSypGross - (pur.discountSYP || 0)) / totalSypGross)
+        : 1;
+
+    return pur.items.map((item, idx) => {
+      const prod = products.find((p) => p.id === item.productId);
+      const ppc = Math.max(1, item.piecesPerCarton || prod?.piecesPerCarton || 1);
+      const purchasedPieces = item.totalPieces || (item.cartons || 0) * ppc + (item.pieces || 0);
+      let returned = returnedByIndex.get(idx) || 0;
+      const unindexed = unindexedByProduct.get(item.productId) || 0;
+      if (unindexed > 0 && purchasedPieces > returned) {
+        const alloc = Math.min(purchasedPieces - returned, unindexed);
+        returned += alloc;
+        unindexedByProduct.set(item.productId, unindexed - alloc);
+      }
+      const remainingFromInvoice = Math.max(0, purchasedPieces - returned);
+      const warehouseStockPieces = Math.max(0, prod?.totalPiecesInStock || 0);
+      const maxReturnablePieces = Math.min(remainingFromInvoice, warehouseStockPieces);
+      const curr: Currency = item.currency || (pur.currency === 'MIXED' ? 'USD' : pur.currency);
+      const factor = curr === 'USD' ? usdNetFactor : sypNetFactor;
+      const effectiveCostPerCarton =
+        curr === 'USD'
+          ? Number(((item.costPerCarton || 0) * factor).toFixed(4))
+          : Math.round((item.costPerCarton || 0) * factor);
+
+      return {
+        itemIndex: idx,
+        productId: item.productId,
+        productName: item.productName || prod?.name || 'صنف',
+        unit: item.unit || prod?.unit || 'كرتونة',
+        piecesPerCarton: ppc,
+        purchasedPieces,
+        alreadyReturnedPieces: returned,
+        remainingFromInvoice,
+        warehouseStockPieces,
+        maxReturnablePieces,
+        costPerCarton: item.costPerCarton || 0,
+        effectiveCostPerCarton,
+        currency: curr,
+      };
+    });
+  }
+
+  /**
+   * تنفيذ مرتجع مبيعات من الزبون مرتبط بفاتورة بيع أصلية مع تحديث المخزون والصندوق وحساب الزبون والأرباح
+   */
+  static createSalesReturn(input: {
+    invoiceId: string;
+    items: Array<{
+      itemIndex?: number;
+      productId: string;
+      cartons: number;
+      pieces: number;
+      totalPieces: number;
+      isResalable: boolean;
+      unitPrice?: number;
+    }>;
+    settlementMethod: ReturnSettlementMethod;
+    reason?: string;
+    date?: string;
+    notes?: string;
+  }): SalesReturn {
+    return this.atomic(() => {
+      const invoice = this.getInvoices().find((i) => i.id === input.invoiceId);
+      if (!invoice) {
+        throw new Error('فاتورة المبيعات الأصلية غير موجودة.');
+      }
+      if (!input.items || input.items.length === 0) {
+        throw new Error('يرجى تحديد صنف واحد على الأقل للإرجاع.');
+      }
+
+      const returnable = this.getInvoiceReturnableQuantities(invoice.id);
+      const remainingByIndex = new Map<number, number>(
+        returnable.map((r) => [r.itemIndex, r.remainingReturnablePieces])
+      );
+
+      const settings = this.getSettings();
+      const rate =
+        invoice.isFixedUSD && invoice.fixedExchangeRate
+          ? invoice.fixedExchangeRate
+          : invoice.exchangeRate || settings.exchangeRate || 15000;
+      const isFixedUSD = Boolean(invoice.isFixedUSD && invoice.fixedUSDAmount);
+      const returnCurrency: Currency = isFixedUSD ? 'USD' : invoice.currency;
+
+      if (input.settlementMethod === 'credit' && !invoice.customerId) {
+        throw new Error('لا يمكن إنشاء رصيد دائن بدون ارتباط بملف زبون مسجل.');
+      }
+
+      const products = this.getProducts();
+      const batches = this.getInventoryBatches();
+      const credits = this.getCustomerCredits();
+      const operationNumber = this.getNextSalesReturnNumber();
+      const returnId = 'sr_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+      const nowIso = new Date().toISOString();
+      const returnDate = input.date || nowIso;
+
+      const processedItems: SalesReturnItem[] = [];
+      let totalReturnAmountRaw = 0;
+      let totalRestoredCostUSD = 0;
+      const involvedProdIds = new Set<string>();
+
+      for (const req of input.items) {
+        const totalPiecesReturned = Math.round(Number(req.totalPieces || 0));
+        if (!Number.isFinite(totalPiecesReturned) || totalPiecesReturned <= 0) {
+          throw new Error('كمية المرتجع يجب أن تكون أكبر من صفر.');
+        }
+
+        const matchedMeta =
+          req.itemIndex !== undefined
+            ? returnable.find((r) => r.itemIndex === req.itemIndex && r.productId === req.productId)
+            : returnable.find(
+                (r) =>
+                  r.productId === req.productId &&
+                  (remainingByIndex.get(r.itemIndex) || 0) > 0
+              );
+
+        if (!matchedMeta) {
+          throw new Error(`الصنف المحدد غير موجود في الفاتورة الأصلية (${invoice.invoiceNumber}).`);
+        }
+
+        const remAllowed = remainingByIndex.get(matchedMeta.itemIndex) || 0;
+        if (totalPiecesReturned > remAllowed) {
+          throw new Error(
+            `الكمية المطلوب إرجاعها من (${matchedMeta.productName}) هي ${totalPiecesReturned} قطعة، بينما المتاح للإرجاع من الفاتورة ${remAllowed} قطعة فقط.`
+          );
+        }
+        remainingByIndex.set(matchedMeta.itemIndex, remAllowed - totalPiecesReturned);
+
+        const product = products.find((p) => p.id === matchedMeta.productId);
+        if (!product) {
+          throw new Error(`تعذر العثور على الصنف (${matchedMeta.productName}) في المخزون.`);
+        }
+        involvedProdIds.add(product.id);
+
+        const ppc = matchedMeta.piecesPerCarton || product.piecesPerCarton || 1;
+        const cartonsEq = totalPiecesReturned / ppc;
+        const unitPricePerCarton =
+          req.unitPrice && req.unitPrice > 0 && req.unitPrice <= matchedMeta.unitPrice * 1.0001
+            ? req.unitPrice
+            : matchedMeta.effectiveUnitPrice;
+        const unitPricePerPiece =
+          returnCurrency === 'USD'
+            ? Number((unitPricePerCarton / ppc).toFixed(4))
+            : Math.round(unitPricePerCarton / ppc);
+        const itemReturnTotal =
+          returnCurrency === 'USD'
+            ? Number((cartonsEq * unitPricePerCarton).toFixed(2))
+            : Math.round(cartonsEq * unitPricePerCarton);
+        totalReturnAmountRaw += itemReturnTotal;
+
+        let itemRestoredCostUSD = 0;
+        const restoredBatches: Array<{ batchId: string; pieces: number }> = [];
+        let createdBatchId: string | undefined;
+        const origInvItem = invoice.items[matchedMeta.itemIndex];
+
+        if (req.isResalable) {
+          product.totalPiecesInStock += totalPiecesReturned;
+          product.updatedAt = nowIso;
+
+          let piecesLeftToRestore = totalPiecesReturned;
+
+          if (origInvItem?.consumedBatches && origInvItem.consumedBatches.length > 0) {
+            for (const cb of [...origInvItem.consumedBatches].reverse()) {
+              if (piecesLeftToRestore <= 0) break;
+              const batch = batches.find((b) => b.id === cb.batchId);
+              if (batch && batch.remainingPieces < batch.quantityTotalPieces) {
+                const room = batch.quantityTotalPieces - batch.remainingPieces;
+                const add = Math.min(piecesLeftToRestore, room, cb.pieces);
+                if (add > 0) {
+                  batch.remainingPieces += add;
+                  piecesLeftToRestore -= add;
+                  restoredBatches.push({ batchId: batch.id, pieces: add });
+                  const bCostOrig = (add / ppc) * (batch.unitCost || 0);
+                  const bRate = batch.exchangeRate || rate;
+                  itemRestoredCostUSD +=
+                    batch.currency === 'USD' ? bCostOrig : bRate > 0 ? bCostOrig / bRate : 0;
+                }
+              }
+            }
+          }
+
+          if (piecesLeftToRestore > 0) {
+            const fallbackCostPerCarton =
+              origInvItem?.costPriceAtSale !== undefined
+                ? origInvItem.costPriceAtSale
+                : product.purchaseCost || 0;
+            const fallbackCurrency: Currency =
+              origInvItem?.costCurrencyAtSale || product.costCurrency || 'SYP';
+            const restoreBatchId =
+              'batch_sr_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+
+            batches.push({
+              id: restoreBatchId,
+              productId: product.id,
+              productName: product.name,
+              supplierId: 'sales_return',
+              supplierName: invoice.customerName || 'مرتجع عميل',
+              date: returnDate,
+              quantityTotalPieces: piecesLeftToRestore,
+              remainingPieces: piecesLeftToRestore,
+              unitCost: fallbackCostPerCarton,
+              currency: fallbackCurrency,
+              exchangeRate: rate,
+              notes: `مرتجع مبيعات صالح ${operationNumber} (فاتورة ${invoice.invoiceNumber})`,
+              createdAt: nowIso,
+            });
+            createdBatchId = restoreBatchId;
+            restoredBatches.push({ batchId: restoreBatchId, pieces: piecesLeftToRestore });
+
+            const bCostOrig = (piecesLeftToRestore / ppc) * fallbackCostPerCarton;
+            itemRestoredCostUSD +=
+              fallbackCurrency === 'USD' ? bCostOrig : rate > 0 ? bCostOrig / rate : 0;
+          }
+
+          itemRestoredCostUSD = Number(itemRestoredCostUSD.toFixed(4));
+          totalRestoredCostUSD += itemRestoredCostUSD;
+        }
+
+        const costTotalInInvoiceCurrency =
+          returnCurrency === 'USD'
+            ? itemRestoredCostUSD
+            : Math.round(itemRestoredCostUSD * rate);
+
+        processedItems.push({
+          originalItemIndex: matchedMeta.itemIndex,
+          productId: matchedMeta.productId,
+          productName: matchedMeta.productName,
+          unit: matchedMeta.unit,
+          piecesPerCarton: ppc,
+          cartonsReturned: Math.floor(totalPiecesReturned / ppc),
+          piecesReturned: totalPiecesReturned % ppc,
+          totalPiecesReturned,
+          unitPricePerCarton,
+          unitPricePerPiece,
+          itemReturnTotal,
+          isResalable: Boolean(req.isResalable),
+          costTotalInInvoiceCurrency,
+          costTotalUSD: itemRestoredCostUSD,
+          restoredBatches: restoredBatches.length > 0 ? restoredBatches : undefined,
+          createdBatchId,
+        });
+      }
+
+      const totalReturnAmount =
+        returnCurrency === 'USD'
+          ? Number(totalReturnAmountRaw.toFixed(2))
+          : Math.round(totalReturnAmountRaw);
+      const totalReturnUSD = Number(
+        (returnCurrency === 'USD' ? totalReturnAmount : rate > 0 ? totalReturnAmount / rate : 0).toFixed(4)
+      );
+
+      let debtReductionAmount = 0;
+      let cashRefundAmount = 0;
+      let creditCreatedAmount = 0;
+      let creditCreatedId: string | undefined;
+
+      if (input.settlementMethod === 'cash_refund') {
+        cashRefundAmount = totalReturnAmount;
+      } else if (input.settlementMethod === 'credit') {
+        creditCreatedAmount = totalReturnAmount;
+        creditCreatedId = 'cc_sr_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+        credits.push({
+          id: creditCreatedId,
+          customerId: invoice.customerId,
+          customerName: invoice.customerName,
+          amount: creditCreatedAmount,
+          remainingAmount: creditCreatedAmount,
+          currency: returnCurrency,
+          sourceType: 'invoice_return',
+          sourceReferenceId: returnId,
+          date: returnDate,
+          notes: `رصيد دائن من مرتجع مبيعات ${operationNumber} (فاتورة ${invoice.invoiceNumber})`,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+      } else {
+        const custDual = invoice.customerId
+          ? this.getCustomerDualBalance(invoice.customerId)
+          : { syp: 0, usd: 0, creditSYP: 0, creditUSD: 0 };
+        const availDebt =
+          returnCurrency === 'USD' ? Math.max(0, custDual.usd) : Math.max(0, custDual.syp);
+        debtReductionAmount =
+          returnCurrency === 'USD'
+            ? Number(Math.min(totalReturnAmount, availDebt).toFixed(2))
+            : Math.min(totalReturnAmount, Math.round(availDebt));
+        const excess =
+          returnCurrency === 'USD'
+            ? Number((totalReturnAmount - debtReductionAmount).toFixed(2))
+            : Math.round(totalReturnAmount - debtReductionAmount);
+
+        if (excess > (returnCurrency === 'USD' ? 0.005 : 0.5)) {
+          if (invoice.customerId) {
+            creditCreatedAmount = excess;
+            creditCreatedId = 'cc_sr_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+            credits.push({
+              id: creditCreatedId,
+              customerId: invoice.customerId,
+              customerName: invoice.customerName,
+              amount: creditCreatedAmount,
+              remainingAmount: creditCreatedAmount,
+              currency: returnCurrency,
+              sourceType: 'invoice_return',
+              sourceReferenceId: returnId,
+              date: returnDate,
+              notes: `فائض رصيد دائن من مرتجع مبيعات ${operationNumber} (فاتورة ${invoice.invoiceNumber})`,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            });
+          } else {
+            cashRefundAmount = excess;
+          }
+        }
+      }
+
+      this.saveProducts(products);
+      this.saveInventoryBatches(batches);
+      if (creditCreatedId) {
+        this.saveCustomerCredits(credits);
+      }
+
+      const prodIdsWithBatches = new Set(batches.map((b) => b.productId));
+      const discrepancies = this.reconcileInventory().filter(
+        (d) => involvedProdIds.has(d.productId) && prodIdsWithBatches.has(d.productId)
+      );
+      if (discrepancies.length > 0) {
+        throw new Error(
+          `انحراف في تماسك المخزون بعد حفظ المرتجع: ${discrepancies
+            .map((d) => `${d.productName} (${d.productStock} != ${d.batchesRemaining})`)
+            .join('، ')}`
+        );
+      }
+
+      const salesReturn: SalesReturn = {
+        id: returnId,
+        operationNumber,
+        invoiceId: invoice.id,
+        invoiceNumber: invoice.invoiceNumber,
+        customerId: invoice.customerId,
+        customerName: invoice.customerName,
+        customerShop: invoice.customerShop,
+        date: returnDate,
+        currency: returnCurrency,
+        exchangeRate: rate,
+        isFixedUSD,
+        fixedExchangeRate: isFixedUSD ? (invoice.fixedExchangeRate || rate) : undefined,
+        totalReturnAmount,
+        totalReturnUSD,
+        totalRestoredCostUSD: Number(totalRestoredCostUSD.toFixed(4)),
+        settlementMethod: input.settlementMethod,
+        debtReductionAmount,
+        debtReductionCurrency: returnCurrency,
+        cashRefundAmount,
+        cashRefundCurrency: returnCurrency,
+        creditCreatedAmount,
+        creditCreatedId,
+        status: 'completed',
+        reason: input.reason?.trim() || undefined,
+        notes: input.notes?.trim() || undefined,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        items: processedItems,
+      };
+
+      const existingReturns = this.getSalesReturns();
+      existingReturns.unshift(salesReturn);
+      this.saveSalesReturns(existingReturns);
+      return salesReturn;
+    });
+  }
+
+  static async createSalesReturnVerified(
+    input: Parameters<typeof LocalDatabase.createSalesReturn>[0]
+  ): Promise<SalesReturn> {
+    return await this.atomicVerified(
+      () => this.createSalesReturn(input),
+      async (db, created) => {
+        const res = await db.query('SELECT id FROM sales_returns WHERE id = ?;', [created.id]);
+        if (!res.values || res.values.length !== 1) {
+          throw new Error('فشل التحقق من حفظ مرتجع المبيعات في SQLite.');
+        }
+        const uniqueProdIds = Array.from(new Set(created.items.map((it) => it.productId)));
+        for (const pid of uniqueProdIds) {
+          const pRes = await db.query('SELECT totalPiecesInStock FROM products WHERE id = ?;', [pid]);
+          const bRes = await db.query(
+            'SELECT COUNT(*) AS cnt, COALESCE(SUM(remainingPieces), 0) AS batchSum FROM inventory_batches WHERE productId = ?;',
+            [pid]
+          );
+          const bCount = Number(bRes.values?.[0]?.cnt ?? 0);
+          if (bCount > 0 && pRes.values && pRes.values.length === 1) {
+            if (Number(pRes.values[0].totalPiecesInStock) !== Number(bRes.values[0].batchSum)) {
+              throw new Error(`انحراف في مطابقة المخزون مع الدفعات بعد المرتجع للمنتج (${pid}).`);
+            }
+          }
+        }
+      }
+    );
+  }
+
+  /**
+   * تنفيذ مرتجع مشتريات للمورد مرتبط بفاتورة شراء أصلية مع خصم المخزون وتكلفة الدفعات وتحديث حساب المورد والصندوق
+   */
+  static createPurchaseReturn(input: {
+    purchaseInvoiceId: string;
+    items: Array<{
+      itemIndex?: number;
+      productId: string;
+      cartons: number;
+      pieces: number;
+      totalPieces: number;
+    }>;
+    settlementMethod: ReturnSettlementMethod;
+    reason?: string;
+    date?: string;
+    notes?: string;
+  }): PurchaseReturn {
+    return this.atomic(() => {
+      const purchase = this.getPurchaseInvoices().find((p) => p.id === input.purchaseInvoiceId);
+      if (!purchase) {
+        throw new Error('فاتورة المشتريات الأصلية غير موجودة.');
+      }
+      if (!input.items || input.items.length === 0) {
+        throw new Error('يرجى تحديد صنف واحد على الأقل لإرجاعه إلى المورد.');
+      }
+
+      const returnable = this.getPurchaseReturnableQuantities(purchase.id);
+      const remainingInvoiceByIndex = new Map<number, number>(
+        returnable.map((r) => [r.itemIndex, r.remainingFromInvoice])
+      );
+
+      const settings = this.getSettings();
+      const rate = purchase.invoiceExchangeRate || settings.exchangeRate || 15000;
+      const supplier = this.getSuppliers().find((s) => s.id === purchase.supplierId);
+      const products = this.getProducts();
+      const batches = this.getInventoryBatches();
+      const operationNumber = this.getNextPurchaseReturnNumber();
+      const returnId = 'pr_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+      const nowIso = new Date().toISOString();
+      const returnDate = input.date || nowIso;
+
+      const processedItems: PurchaseReturnItem[] = [];
+      let totalReturnSYP = 0;
+      let totalReturnUSD = 0;
+      const involvedProdIds = new Set<string>();
+
+      for (const req of input.items) {
+        const totalPiecesReturned = Math.round(Number(req.totalPieces || 0));
+        if (!Number.isFinite(totalPiecesReturned) || totalPiecesReturned <= 0) {
+          throw new Error('كمية المرتجع للمورد يجب أن تكون أكبر من صفر.');
+        }
+
+        const matchedMeta =
+          req.itemIndex !== undefined
+            ? returnable.find((r) => r.itemIndex === req.itemIndex && r.productId === req.productId)
+            : returnable.find(
+                (r) =>
+                  r.productId === req.productId &&
+                  (remainingInvoiceByIndex.get(r.itemIndex) || 0) > 0
+              );
+
+        if (!matchedMeta) {
+          throw new Error(`الصنف المحدد غير موجود في فاتورة الشراء (${purchase.invoiceNumber}).`);
+        }
+
+        const remInv = remainingInvoiceByIndex.get(matchedMeta.itemIndex) || 0;
+        if (totalPiecesReturned > remInv) {
+          throw new Error(
+            `الكمية المطلوب إرجاعها من (${matchedMeta.productName}) هي ${totalPiecesReturned} قطعة، بينما المتبقي في فاتورة الشراء هو ${remInv} قطعة فقط.`
+          );
+        }
+
+        const product = products.find((p) => p.id === matchedMeta.productId);
+        if (!product) {
+          throw new Error(`الصنف (${matchedMeta.productName}) غير موجود في قاعدة البيانات.`);
+        }
+        if (totalPiecesReturned > product.totalPiecesInStock) {
+          throw new Error(
+            `المخزون الحالي من (${matchedMeta.productName}) هو ${product.totalPiecesInStock} قطعة فقط، ولا يكفي لإرجاع ${totalPiecesReturned} قطعة إلى المورد.`
+          );
+        }
+
+        const prodBatches = batches.filter((b) => b.productId === product.id);
+        if (prodBatches.length > 0) {
+          const totalBatchRem = prodBatches.reduce((s, b) => s + (b.remainingPieces || 0), 0);
+          if (totalBatchRem < totalPiecesReturned) {
+            throw new Error(
+              `رصيد دفعات المخزون المتاح للصنف (${product.name}) غير كافٍ لإتمام مرتجع المورد.`
+            );
+          }
+        }
+
+        remainingInvoiceByIndex.set(matchedMeta.itemIndex, remInv - totalPiecesReturned);
+        involvedProdIds.add(product.id);
+
+        product.totalPiecesInStock -= totalPiecesReturned;
+        product.updatedAt = nowIso;
+
+        const deductedBatches: Array<{ batchId: string; pieces: number }> = [];
+        let toDeduct = totalPiecesReturned;
+
+        const preferredBatches = batches
+          .filter(
+            (b) =>
+              b.productId === product.id &&
+              b.purchaseInvoiceId === purchase.id &&
+              b.remainingPieces > 0
+          );
+        for (const b of preferredBatches) {
+          if (toDeduct <= 0) break;
+          const take = Math.min(toDeduct, b.remainingPieces);
+          b.remainingPieces -= take;
+          toDeduct -= take;
+          deductedBatches.push({ batchId: b.id, pieces: take });
+        }
+
+        if (toDeduct > 0) {
+          const fallbackBatches = batches
+            .filter((b) => b.productId === product.id && b.remainingPieces > 0)
+            .sort(
+              (a, b) =>
+                new Date(a.date || a.createdAt).getTime() -
+                new Date(b.date || b.createdAt).getTime()
+            );
+          for (const b of fallbackBatches) {
+            if (toDeduct <= 0) break;
+            const take = Math.min(toDeduct, b.remainingPieces);
+            b.remainingPieces -= take;
+            toDeduct -= take;
+            deductedBatches.push({ batchId: b.id, pieces: take });
+          }
+        }
+
+        const ppc = matchedMeta.piecesPerCarton || product.piecesPerCarton || 1;
+        const cartonsEq = totalPiecesReturned / ppc;
+        const lineCurr = matchedMeta.currency;
+        const itemReturnTotal =
+          lineCurr === 'USD'
+            ? Number((cartonsEq * matchedMeta.effectiveCostPerCarton).toFixed(2))
+            : Math.round(cartonsEq * matchedMeta.effectiveCostPerCarton);
+        const itemReturnUSD = Number(
+          (lineCurr === 'USD' ? itemReturnTotal : rate > 0 ? itemReturnTotal / rate : 0).toFixed(4)
+        );
+
+        if (lineCurr === 'USD') totalReturnUSD += itemReturnTotal;
+        else totalReturnSYP += itemReturnTotal;
+
+        processedItems.push({
+          originalItemIndex: matchedMeta.itemIndex,
+          productId: matchedMeta.productId,
+          productName: matchedMeta.productName,
+          unit: matchedMeta.unit,
+          piecesPerCarton: ppc,
+          cartonsReturned: Math.floor(totalPiecesReturned / ppc),
+          piecesReturned: totalPiecesReturned % ppc,
+          totalPiecesReturned,
+          costPerCarton: matchedMeta.effectiveCostPerCarton,
+          currency: lineCurr,
+          itemReturnTotal,
+          itemReturnUSD,
+          deductedBatches: deductedBatches.length > 0 ? deductedBatches : undefined,
+        });
+      }
+
+      totalReturnSYP = Math.round(totalReturnSYP);
+      totalReturnUSD = Number(totalReturnUSD.toFixed(2));
+      const totalReturnEquivalentUSD = Number(
+        (totalReturnUSD + (rate > 0 ? totalReturnSYP / rate : 0)).toFixed(2)
+      );
+
+      this.saveProducts(products);
+      this.saveInventoryBatches(batches);
+
+      const prodIdsWithBatches = new Set(batches.map((b) => b.productId));
+      const discrepancies = this.reconcileInventory().filter(
+        (d) => involvedProdIds.has(d.productId) && prodIdsWithBatches.has(d.productId)
+      );
+      if (discrepancies.length > 0) {
+        throw new Error(
+          `انحراف في تماسك المخزون بعد مرتجع المورد: ${discrepancies
+            .map((d) => `${d.productName} (${d.productStock} != ${d.batchesRemaining})`)
+            .join('، ')}`
+        );
+      }
+
+      const purchaseReturn: PurchaseReturn = {
+        id: returnId,
+        operationNumber,
+        purchaseInvoiceId: purchase.id,
+        purchaseInvoiceNumber: purchase.invoiceNumber,
+        supplierId: purchase.supplierId,
+        supplierName: purchase.supplierName,
+        supplierCompany: supplier?.company,
+        date: returnDate,
+        exchangeRate: rate,
+        totalReturnSYP,
+        totalReturnUSD,
+        totalReturnEquivalentUSD,
+        settlementMethod: input.settlementMethod,
+        debtReductionSYP: input.settlementMethod === 'reduce_debt' ? totalReturnSYP : 0,
+        debtReductionUSD: input.settlementMethod === 'reduce_debt' ? totalReturnUSD : 0,
+        cashRefundSYP: input.settlementMethod === 'cash_refund' ? totalReturnSYP : 0,
+        cashRefundUSD: input.settlementMethod === 'cash_refund' ? totalReturnUSD : 0,
+        supplierCreditSYP: input.settlementMethod === 'credit' ? totalReturnSYP : 0,
+        supplierCreditUSD: input.settlementMethod === 'credit' ? totalReturnUSD : 0,
+        status: 'completed',
+        reason: input.reason?.trim() || undefined,
+        notes: input.notes?.trim() || undefined,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        items: processedItems,
+      };
+
+      const existing = this.getPurchaseReturns();
+      existing.unshift(purchaseReturn);
+      this.savePurchaseReturns(existing);
+      return purchaseReturn;
+    });
+  }
+
+  static async createPurchaseReturnVerified(
+    input: Parameters<typeof LocalDatabase.createPurchaseReturn>[0]
+  ): Promise<PurchaseReturn> {
+    return await this.atomicVerified(
+      () => this.createPurchaseReturn(input),
+      async (db, created) => {
+        const res = await db.query('SELECT id FROM purchase_returns WHERE id = ?;', [created.id]);
+        if (!res.values || res.values.length !== 1) {
+          throw new Error('فشل التحقق من حفظ مرتجع المورد في SQLite.');
+        }
+        const uniqueProdIds = Array.from(new Set(created.items.map((it) => it.productId)));
+        for (const pid of uniqueProdIds) {
+          const pRes = await db.query('SELECT totalPiecesInStock FROM products WHERE id = ?;', [pid]);
+          const bRes = await db.query(
+            'SELECT COUNT(*) AS cnt, COALESCE(SUM(remainingPieces), 0) AS batchSum FROM inventory_batches WHERE productId = ?;',
+            [pid]
+          );
+          const bCount = Number(bRes.values?.[0]?.cnt ?? 0);
+          if (bCount > 0 && pRes.values && pRes.values.length === 1) {
+            if (Number(pRes.values[0].totalPiecesInStock) !== Number(bRes.values[0].batchSum)) {
+              throw new Error(`انحراف في مطابقة المخزون مع الدفعات بعد مرتجع المورد (${pid}).`);
+            }
+          }
+        }
+      }
+    );
+  }
+
+  /**
+   * تنفيذ عملية استبدال صنف مرتبطة بفاتورة بيع أصلية (إرجاع صنف + تسليم بديل + معالجة فرق السعر)
+   */
+  static createItemExchange(input: {
+    invoiceId: string;
+    returnedItemIndex?: number;
+    returnedProductId: string;
+    returnedCartons: number;
+    returnedPieces: number;
+    returnedTotalPieces: number;
+    returnedIsResalable: boolean;
+    replacementProductId: string;
+    replacementCartons: number;
+    replacementPieces: number;
+    replacementTotalPieces: number;
+    replacementUnitPrice: number;
+    settlementMethod?: ExchangeDifferenceSettlement;
+    date?: string;
+    notes?: string;
+  }): ItemExchange {
+    return this.atomic(() => {
+      const invoice = this.getInvoices().find((i) => i.id === input.invoiceId);
+      if (!invoice) {
+        throw new Error('فاتورة المبيعات الأصلية غير موجودة.');
+      }
+
+      const retPieces = Math.round(Number(input.returnedTotalPieces || 0));
+      const repPieces = Math.round(Number(input.replacementTotalPieces || 0));
+      if (!Number.isFinite(retPieces) || retPieces <= 0) {
+        throw new Error('كمية الصنف المرتجع للاستبدال يجب أن تكون أكبر من صفر.');
+      }
+      if (!Number.isFinite(repPieces) || repPieces <= 0) {
+        throw new Error('كمية الصنف البديل يجب أن تكون أكبر من صفر.');
+      }
+
+      const returnable = this.getInvoiceReturnableQuantities(invoice.id);
+      const matchedMeta =
+        input.returnedItemIndex !== undefined
+          ? returnable.find(
+              (r) => r.itemIndex === input.returnedItemIndex && r.productId === input.returnedProductId
+            )
+          : returnable.find(
+              (r) => r.productId === input.returnedProductId && r.remainingReturnablePieces > 0
+            );
+      if (!matchedMeta) {
+        throw new Error(`الصنف المراد استبداله غير موجود في الفاتورة (${invoice.invoiceNumber}).`);
+      }
+      if (retPieces > matchedMeta.remainingReturnablePieces) {
+        throw new Error(
+          `الكمية المطلوب استبدالها من (${matchedMeta.productName}) هي ${retPieces} قطعة، بينما المتاح من الفاتورة ${matchedMeta.remainingReturnablePieces} قطعة فقط.`
+        );
+      }
+
+      const settings = this.getSettings();
+      const rate =
+        invoice.isFixedUSD && invoice.fixedExchangeRate
+          ? invoice.fixedExchangeRate
+          : invoice.exchangeRate || settings.exchangeRate || 15000;
+      const isFixedUSD = Boolean(invoice.isFixedUSD && invoice.fixedUSDAmount);
+      const currency: Currency = isFixedUSD ? 'USD' : invoice.currency;
+
+      const products = this.getProducts();
+      const batches = this.getInventoryBatches();
+      const credits = this.getCustomerCredits();
+      const operationNumber = this.getNextItemExchangeNumber();
+      const exchangeId = 'exc_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+      const nowIso = new Date().toISOString();
+      const exchangeDate = input.date || nowIso;
+
+      const retProd = products.find((p) => p.id === matchedMeta.productId);
+      if (!retProd) {
+        throw new Error(`تعذر العثور على الصنف المرتجع (${matchedMeta.productName}).`);
+      }
+      const repProd = products.find((p) => p.id === input.replacementProductId);
+      if (!repProd) {
+        throw new Error('الصنف البديل المحدد غير موجود في المستودع.');
+      }
+
+      // Step 1: Process returned leg
+      const retPpc = matchedMeta.piecesPerCarton || retProd.piecesPerCarton || 1;
+      const returnedUnitPrice = matchedMeta.effectiveUnitPrice;
+      const returnedTotalAmount =
+        currency === 'USD'
+          ? Number(((retPieces / retPpc) * returnedUnitPrice).toFixed(2))
+          : Math.round((retPieces / retPpc) * returnedUnitPrice);
+      const returnedTotalUSD = Number(
+        (currency === 'USD' ? returnedTotalAmount : rate > 0 ? returnedTotalAmount / rate : 0).toFixed(4)
+      );
+
+      let returnedRestoredCostUSD = 0;
+      const returnedRestoredBatches: Array<{ batchId: string; pieces: number }> = [];
+      let returnedCreatedBatchId: string | undefined;
+      const origInvItem = invoice.items[matchedMeta.itemIndex];
+      if (input.returnedIsResalable) {
+        retProd.totalPiecesInStock += retPieces;
+        retProd.updatedAt = nowIso;
+        let leftToRestore = retPieces;
+
+        if (origInvItem?.consumedBatches && origInvItem.consumedBatches.length > 0) {
+          for (const cb of [...origInvItem.consumedBatches].reverse()) {
+            if (leftToRestore <= 0) break;
+            const batch = batches.find((b) => b.id === cb.batchId);
+            if (batch && batch.remainingPieces < batch.quantityTotalPieces) {
+              const room = batch.quantityTotalPieces - batch.remainingPieces;
+              const add = Math.min(leftToRestore, room, cb.pieces);
+              if (add > 0) {
+                batch.remainingPieces += add;
+                leftToRestore -= add;
+                returnedRestoredBatches.push({ batchId: batch.id, pieces: add });
+                const bCostOrig = (add / retPpc) * (batch.unitCost || 0);
+                const bRate = batch.exchangeRate || rate;
+                returnedRestoredCostUSD +=
+                  batch.currency === 'USD' ? bCostOrig : bRate > 0 ? bCostOrig / bRate : 0;
+              }
+            }
+          }
+        }
+
+        if (leftToRestore > 0) {
+          const fallbackCostPerCarton =
+            origInvItem?.costPriceAtSale !== undefined
+              ? origInvItem.costPriceAtSale
+              : retProd.purchaseCost || 0;
+          const fallbackCurr: Currency =
+            origInvItem?.costCurrencyAtSale || retProd.costCurrency || 'SYP';
+          const createdBId = 'batch_ex_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+          batches.push({
+            id: createdBId,
+            productId: retProd.id,
+            productName: retProd.name,
+            supplierId: 'sales_return',
+            supplierName: invoice.customerName || 'مرتجع استبدال',
+            date: exchangeDate,
+            quantityTotalPieces: leftToRestore,
+            remainingPieces: leftToRestore,
+            unitCost: fallbackCostPerCarton,
+            currency: fallbackCurr,
+            exchangeRate: rate,
+            notes: `مرتجع استبدال صالح ${operationNumber}`,
+            createdAt: nowIso,
+          });
+          returnedCreatedBatchId = createdBId;
+          returnedRestoredBatches.push({ batchId: createdBId, pieces: leftToRestore });
+          const bCostOrig = (leftToRestore / retPpc) * fallbackCostPerCarton;
+          returnedRestoredCostUSD +=
+            fallbackCurr === 'USD' ? bCostOrig : rate > 0 ? bCostOrig / rate : 0;
+        }
+        returnedRestoredCostUSD = Number(returnedRestoredCostUSD.toFixed(4));
+      }
+
+      // Step 2: Validate & deduct replacement leg (FIFO)
+      if (repPieces > repProd.totalPiecesInStock) {
+        const repPpcAvail = repProd.piecesPerCarton || 1;
+        const availCartons = Math.floor(repProd.totalPiecesInStock / repPpcAvail);
+        const availLoose = repProd.totalPiecesInStock % repPpcAvail;
+        throw new Error(
+          `الكمية المطلوبة من البديل (${repProd.name}) غير متوفرة. المتوفر: ${availCartons} كرتونة${availLoose > 0 ? ` و ${availLoose} قطعة` : ''}.`
+        );
+      }
+
+      const repPpc = repProd.piecesPerCarton || 1;
+      repProd.totalPiecesInStock -= repPieces;
+      repProd.updatedAt = nowIso;
+
+      let piecesToAlloc = repPieces;
+      let replacementCostUSD = 0;
+      const replacementConsumedBatches: Array<{ batchId: string; pieces: number }> = [];
+      const repHasBatches = batches.some((b) => b.productId === repProd.id);
+      const repBatches = batches
+        .filter((b) => b.productId === repProd.id && b.remainingPieces > 0)
+        .sort((a, b) => {
+          const openA = a.supplierId === 'opening_stock';
+          const openB = b.supplierId === 'opening_stock';
+          if (openA !== openB) return openA ? -1 : 1;
+          return new Date(a.date || a.createdAt).getTime() - new Date(b.date || b.createdAt).getTime();
+        });
+
+      for (const b of repBatches) {
+        if (piecesToAlloc <= 0) break;
+        const used = Math.min(piecesToAlloc, b.remainingPieces);
+        b.remainingPieces -= used;
+        piecesToAlloc -= used;
+        replacementConsumedBatches.push({ batchId: b.id, pieces: used });
+        const sliceCost = (used / repPpc) * (b.unitCost || 0);
+        const bRate = b.exchangeRate || rate;
+        replacementCostUSD += b.currency === 'USD' ? sliceCost : bRate > 0 ? sliceCost / bRate : 0;
+      }
+
+      if (piecesToAlloc > 0) {
+        if (repHasBatches) {
+          throw new Error(`تعذر تخصيص دفعات المخزون للصنف البديل (${repProd.name}).`);
+        }
+        const sliceCost = (piecesToAlloc / repPpc) * (repProd.purchaseCost || 0);
+        replacementCostUSD +=
+          repProd.costCurrency === 'USD' ? sliceCost : rate > 0 ? sliceCost / rate : 0;
+      }
+      replacementCostUSD = Number(replacementCostUSD.toFixed(4));
+      const replacementCostInCurrency =
+        currency === 'USD' ? replacementCostUSD : Math.round(replacementCostUSD * rate);
+
+      const repUnitPrice = Number(input.replacementUnitPrice || 0);
+      if (repUnitPrice < 0) {
+        throw new Error('سعر الصنف البديل غير صالح.');
+      }
+      const replacementTotalAmount =
+        currency === 'USD'
+          ? Number(((repPieces / repPpc) * repUnitPrice).toFixed(2))
+          : Math.round((repPieces / repPpc) * repUnitPrice);
+      const replacementTotalUSD = Number(
+        (currency === 'USD' ? replacementTotalAmount : rate > 0 ? replacementTotalAmount / rate : 0).toFixed(4)
+      );
+
+      // Step 3: Net price difference & settlement
+      const diffRaw = replacementTotalAmount - returnedTotalAmount;
+      const netDifference =
+        currency === 'USD' ? Number(diffRaw.toFixed(2)) : Math.round(diffRaw);
+      const netDifferenceUSD = Number((replacementTotalUSD - returnedTotalUSD).toFixed(4));
+      const threshold = currency === 'USD' ? 0.005 : 0.5;
+
+      let settlementMethod: ExchangeDifferenceSettlement =
+        input.settlementMethod || 'settled';
+      let cashFlowAmount = 0;
+      let debtAdjustmentAmount = 0;
+      let creditCreatedAmount = 0;
+      let creditCreatedId: string | undefined;
+
+      if (Math.abs(netDifference) <= threshold) {
+        settlementMethod = 'settled';
+      } else if (netDifference > 0) {
+        if (settlementMethod !== 'customer_debt') {
+          settlementMethod = 'cash_in';
+        }
+        if (settlementMethod === 'customer_debt') {
+          if (!invoice.customerId) {
+            throw new Error('لا يمكن ترحيل الفرق كدين على عميل نقدي غير مسجل.');
+          }
+          debtAdjustmentAmount = netDifference;
+        } else {
+          cashFlowAmount = netDifference;
+        }
+      } else {
+        const absDiff = Math.abs(netDifference);
+        if (
+          settlementMethod !== 'reduce_debt' &&
+          settlementMethod !== 'customer_credit'
+        ) {
+          settlementMethod = 'cash_refund';
+        }
+        if (settlementMethod === 'customer_credit') {
+          if (!invoice.customerId) {
+            throw new Error('لا يمكن إنشاء رصيد دائن بدون ارتباط بملف زبون.');
+          }
+          creditCreatedAmount = absDiff;
+          creditCreatedId = 'cc_exc_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+          credits.push({
+            id: creditCreatedId,
+            customerId: invoice.customerId,
+            customerName: invoice.customerName,
+            amount: creditCreatedAmount,
+            remainingAmount: creditCreatedAmount,
+            currency,
+            sourceType: 'item_exchange',
+            sourceReferenceId: exchangeId,
+            date: exchangeDate,
+            notes: `رصيد دائن من استبدال صنف ${operationNumber} (فاتورة ${invoice.invoiceNumber})`,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          });
+        } else if (settlementMethod === 'reduce_debt') {
+          const custDual = invoice.customerId
+            ? this.getCustomerDualBalance(invoice.customerId)
+            : { syp: 0, usd: 0, creditSYP: 0, creditUSD: 0 };
+          const availDebt = currency === 'USD' ? Math.max(0, custDual.usd) : Math.max(0, custDual.syp);
+          const debtRed =
+            currency === 'USD'
+              ? Number(Math.min(absDiff, availDebt).toFixed(2))
+              : Math.min(absDiff, Math.round(availDebt));
+          debtAdjustmentAmount = -debtRed;
+          const excess =
+            currency === 'USD' ? Number((absDiff - debtRed).toFixed(2)) : Math.round(absDiff - debtRed);
+          if (excess > threshold) {
+            if (invoice.customerId) {
+              creditCreatedAmount = excess;
+              creditCreatedId = 'cc_exc_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+              credits.push({
+                id: creditCreatedId,
+                customerId: invoice.customerId,
+                customerName: invoice.customerName,
+                amount: creditCreatedAmount,
+                remainingAmount: creditCreatedAmount,
+                currency,
+                sourceType: 'item_exchange',
+                sourceReferenceId: exchangeId,
+                date: exchangeDate,
+                notes: `فائض رصيد دائن من استبدال صنف ${operationNumber}`,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+              });
+            } else {
+              cashFlowAmount = -excess;
+            }
+          }
+        } else {
+          cashFlowAmount = -absDiff;
+        }
+      }
+
+      this.saveProducts(products);
+      this.saveInventoryBatches(batches);
+      if (creditCreatedId) {
+        this.saveCustomerCredits(credits);
+      }
+
+      const involvedProdIds = new Set([retProd.id, repProd.id]);
+      const prodIdsWithBatches = new Set(batches.map((b) => b.productId));
+      const discrepancies = this.reconcileInventory().filter(
+        (d) => involvedProdIds.has(d.productId) && prodIdsWithBatches.has(d.productId)
+      );
+      if (discrepancies.length > 0) {
+        throw new Error(
+          `انحراف في تماسك المخزون بعد الاستبدال: ${discrepancies
+            .map((d) => `${d.productName} (${d.productStock} != ${d.batchesRemaining})`)
+            .join('، ')}`
+        );
+      }
+
+      const exchange: ItemExchange = {
+        id: exchangeId,
+        operationNumber,
+        invoiceId: invoice.id,
+        invoiceNumber: invoice.invoiceNumber,
+        customerId: invoice.customerId,
+        customerName: invoice.customerName,
+        customerShop: invoice.customerShop,
+        date: exchangeDate,
+        currency,
+        exchangeRate: rate,
+        isFixedUSD,
+        fixedExchangeRate: isFixedUSD ? (invoice.fixedExchangeRate || rate) : undefined,
+        originalItemIndex: matchedMeta.itemIndex,
+        returnedProductId: retProd.id,
+        returnedProductName: matchedMeta.productName,
+        returnedUnit: matchedMeta.unit,
+        returnedPiecesPerCarton: retPpc,
+        returnedCartons: Math.floor(retPieces / retPpc),
+        returnedPieces: retPieces % retPpc,
+        returnedTotalPieces: retPieces,
+        returnedUnitPrice,
+        returnedTotalAmount,
+        returnedTotalUSD,
+        returnedIsResalable: Boolean(input.returnedIsResalable),
+        returnedRestoredCostUSD,
+        returnedRestoredBatches:
+          returnedRestoredBatches.length > 0 ? returnedRestoredBatches : undefined,
+        returnedCreatedBatchId,
+        replacementProductId: repProd.id,
+        replacementProductName: repProd.name,
+        replacementUnit: repProd.unit || 'كرتونة',
+        replacementPiecesPerCarton: repPpc,
+        replacementCartons: Math.floor(repPieces / repPpc),
+        replacementPieces: repPieces % repPpc,
+        replacementTotalPieces: repPieces,
+        replacementUnitPrice: repUnitPrice,
+        replacementTotalAmount,
+        replacementTotalUSD,
+        replacementCostInCurrency,
+        replacementCostUSD,
+        replacementConsumedBatches:
+          replacementConsumedBatches.length > 0 ? replacementConsumedBatches : undefined,
+        netDifference,
+        netDifferenceUSD,
+        settlementMethod,
+        debtAdjustmentAmount,
+        debtAdjustmentCurrency: currency,
+        cashFlowAmount,
+        cashFlowCurrency: currency,
+        creditCreatedAmount,
+        creditCreatedId,
+        status: 'completed',
+        notes: input.notes?.trim() || undefined,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      const existing = this.getItemExchanges();
+      existing.unshift(exchange);
+      this.saveItemExchanges(existing);
+      return exchange;
+    });
+  }
+
+  static async createItemExchangeVerified(
+    input: Parameters<typeof LocalDatabase.createItemExchange>[0]
+  ): Promise<ItemExchange> {
+    return await this.atomicVerified(
+      () => this.createItemExchange(input),
+      async (db, created) => {
+        const res = await db.query('SELECT id FROM item_exchanges WHERE id = ?;', [created.id]);
+        if (!res.values || res.values.length !== 1) {
+          throw new Error('فشل التحقق من حفظ عملية الاستبدال في SQLite.');
+        }
+        const uniqueProdIds = Array.from(
+          new Set([created.returnedProductId, created.replacementProductId])
+        );
+        for (const pid of uniqueProdIds) {
+          const pRes = await db.query('SELECT totalPiecesInStock FROM products WHERE id = ?;', [pid]);
+          const bRes = await db.query(
+            'SELECT COUNT(*) AS cnt, COALESCE(SUM(remainingPieces), 0) AS batchSum FROM inventory_batches WHERE productId = ?;',
+            [pid]
+          );
+          const bCount = Number(bRes.values?.[0]?.cnt ?? 0);
+          if (bCount > 0 && pRes.values && pRes.values.length === 1) {
+            if (Number(pRes.values[0].totalPiecesInStock) !== Number(bRes.values[0].batchSum)) {
+              throw new Error(`انحراف في مطابقة المخزون مع الدفعات بعد الاستبدال (${pid}).`);
+            }
+          }
+        }
+      }
+    );
   }
 }
