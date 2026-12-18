@@ -58,6 +58,9 @@ export const DailyInventoryModal: React.FC<DailyInventoryModalProps> = ({
   // Compute live audit as of chosen date and rate
   const audit: DailyInventoryAudit = LocalDatabase.getDailyInventoryAudit(exchangeRate, asOfDate);
   const cashBoxSummary = LocalDatabase.getCashBoxSummary();
+  const hasPartner = Boolean(settings.hasPartner);
+  const ownerName = (settings.ownerName || '').trim() || 'صاحب المشروع';
+  const partnerLabel = (settings.partnerName || '').trim() || audit.partnerSummary.partnerName || 'الشريك';
 
   const handleUpdateExchangeRate = (e: React.FormEvent) => {
     e.preventDefault();
@@ -333,17 +336,19 @@ export const DailyInventoryModal: React.FC<DailyInventoryModalProps> = ({
             ديون الموردين ({audit.supplierDebtsList.length})
           </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('partners')}
-            className={`py-2 px-3 rounded-xl transition-all whitespace-nowrap cursor-pointer ${
-              activeTab === 'partners'
-                ? 'btn-neon-primary font-black'
-                : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
-            }`}
-          >
-            الشريك وعبدالله
-          </button>
+          {hasPartner && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('partners')}
+              className={`py-2 px-3 rounded-xl transition-all whitespace-nowrap cursor-pointer ${
+                activeTab === 'partners'
+                  ? 'btn-neon-primary font-black'
+                  : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              {partnerLabel} و{ownerName}
+            </button>
+          )}
         </div>
 
         {/* Modal Scrollable Content */}
@@ -605,34 +610,40 @@ export const DailyInventoryModal: React.FC<DailyInventoryModalProps> = ({
                   </div>
 
                   {/* 8. Partner Capital */}
-                  <div className="p-2.5 rounded-xl glass-subcard flex items-center justify-between">
-                    <span className="text-slate-600 dark:text-slate-400">8. رأس مال الشريك (Partner capital):</span>
-                    <span className="font-mono font-bold text-purple-600 dark:text-purple-400">${audit.partnerSummary.totalCapitalUSD.toLocaleString('en-US')}</span>
-                  </div>
+                  {hasPartner && (
+                    <div className="p-2.5 rounded-xl glass-subcard flex items-center justify-between">
+                      <span className="text-slate-600 dark:text-slate-400">8. رأس مال {partnerLabel} (Partner capital):</span>
+                      <span className="font-mono font-bold text-purple-600 dark:text-purple-400">${audit.partnerSummary.totalCapitalUSD.toLocaleString('en-US')}</span>
+                    </div>
+                  )}
 
-                  {/* 9. Abdullah Cash Withdrawals */}
+                  {/* 9. Owner Cash Withdrawals */}
                   <div className="p-2.5 rounded-xl glass-subcard flex items-center justify-between">
-                    <span className="text-slate-600 dark:text-slate-400">9. مسحوبات عبدالله نقدية:</span>
+                    <span className="text-slate-600 dark:text-slate-400">{hasPartner ? '9.' : '8.'} مسحوبات {ownerName} نقدية:</span>
                     <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{audit.partnerSummary.abdallahCashSYP.toLocaleString('en-US')} ل.س {audit.partnerSummary.abdallahCashUSD > 0 ? `+ $${audit.partnerSummary.abdallahCashUSD}` : ''}</span>
                   </div>
 
                   {/* 10. Partner Cash Withdrawals */}
-                  <div className="p-2.5 rounded-xl glass-subcard flex items-center justify-between">
-                    <span className="text-slate-600 dark:text-slate-400">10. مسحوبات الشريك نقدية:</span>
-                    <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{audit.partnerSummary.partnerCashSYP.toLocaleString('en-US')} ل.س {audit.partnerSummary.partnerCashUSD > 0 ? `+ $${audit.partnerSummary.partnerCashUSD}` : ''}</span>
-                  </div>
+                  {hasPartner && (
+                    <div className="p-2.5 rounded-xl glass-subcard flex items-center justify-between">
+                      <span className="text-slate-600 dark:text-slate-400">10. مسحوبات {partnerLabel} نقدية:</span>
+                      <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{audit.partnerSummary.partnerCashSYP.toLocaleString('en-US')} ل.س {audit.partnerSummary.partnerCashUSD > 0 ? `+ $${audit.partnerSummary.partnerCashUSD}` : ''}</span>
+                    </div>
+                  )}
 
-                  {/* 11. Abdullah Inventory Withdrawals */}
+                  {/* 11. Owner Inventory Withdrawals */}
                   <div className="p-2.5 rounded-xl glass-subcard flex items-center justify-between">
-                    <span className="text-slate-600 dark:text-slate-400">11. مسحوبات عبدالله بضاعة (بالتكلفة):</span>
+                    <span className="text-slate-600 dark:text-slate-400">{hasPartner ? '11.' : '9.'} مسحوبات {ownerName} بضاعة (بالتكلفة):</span>
                     <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{audit.partnerSummary.abdallahGoodsSYP.toLocaleString('en-US')} ل.س {audit.partnerSummary.abdallahGoodsUSD > 0 ? `+ $${audit.partnerSummary.abdallahGoodsUSD}` : ''}</span>
                   </div>
 
                   {/* 12. Partner Inventory Withdrawals */}
-                  <div className="p-2.5 rounded-xl glass-subcard flex items-center justify-between">
-                    <span className="text-slate-600 dark:text-slate-400">12. مسحوبات الشريك بضاعة (بالتكلفة):</span>
-                    <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{audit.partnerSummary.partnerGoodsSYP.toLocaleString('en-US')} ل.س {audit.partnerSummary.partnerGoodsUSD > 0 ? `+ $${audit.partnerSummary.partnerGoodsUSD}` : ''}</span>
-                  </div>
+                  {hasPartner && (
+                    <div className="p-2.5 rounded-xl glass-subcard flex items-center justify-between">
+                      <span className="text-slate-600 dark:text-slate-400">12. مسحوبات {partnerLabel} بضاعة (بالتكلفة):</span>
+                      <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{audit.partnerSummary.partnerGoodsSYP.toLocaleString('en-US')} ل.س {audit.partnerSummary.partnerGoodsUSD > 0 ? `+ $${audit.partnerSummary.partnerGoodsUSD}` : ''}</span>
+                    </div>
+                  )}
 
                   {/* 13. Expenses */}
                   <div className="p-2.5 rounded-xl glass-subcard flex items-center justify-between">
@@ -953,8 +964,14 @@ export const DailyInventoryModal: React.FC<DailyInventoryModalProps> = ({
 
                   <div className="flex justify-between p-2.5 rounded-xl glass-subcard">
                     <div>
-                      <span className="font-bold">6. إجمالي مسحوبات الشركاء (Drawings):</span>
-                      <span className="block text-[10px] text-slate-400">مسحوبات عبدالله + الشريك (نقدية وبضاعة بالتكلفة التاريخية)</span>
+                      <span className="font-bold">
+                        {hasPartner ? '6. إجمالي مسحوبات الشركاء (Drawings):' : '6. إجمالي المسحوبات الشخصية (Drawings):'}
+                      </span>
+                      <span className="block text-[10px] text-slate-400">
+                        {hasPartner
+                          ? `مسحوبات ${ownerName} + ${partnerLabel} (نقدية وبضاعة بالتكلفة التاريخية)`
+                          : `مسحوبات ${ownerName} (نقدية وبضاعة بالتكلفة التاريخية)`}
+                      </span>
                     </div>
                     <span className="font-mono font-bold text-red-600 dark:text-red-400">
                       -${Math.round(audit.reconciliation.totalWithdrawalsUSD).toLocaleString()}
@@ -1152,13 +1169,13 @@ export const DailyInventoryModal: React.FC<DailyInventoryModalProps> = ({
                     <div className="font-mono text-slate-600 dark:text-slate-300 mt-1 space-y-0.5">
                       {((audit.openingBalancesReport.openingAbdallahWithdrawalsSYP || 0) > 0 || (audit.openingBalancesReport.openingAbdallahWithdrawalsUSD || 0) > 0) && (
                         <div>
-                          عبدالله: {(audit.openingBalancesReport.openingAbdallahWithdrawalsSYP || 0).toLocaleString('en-US')} ل.س
+                          {ownerName}: {(audit.openingBalancesReport.openingAbdallahWithdrawalsSYP || 0).toLocaleString('en-US')} ل.س
                           {(audit.openingBalancesReport.openingAbdallahWithdrawalsUSD || 0) > 0 ? ` + $${(audit.openingBalancesReport.openingAbdallahWithdrawalsUSD || 0).toLocaleString('en-US')}` : ''}
                         </div>
                       )}
-                      {((audit.openingBalancesReport.openingPartnerWithdrawalsSYP || 0) > 0 || (audit.openingBalancesReport.openingPartnerWithdrawalsUSD || 0) > 0) && (
+                      {hasPartner && ((audit.openingBalancesReport.openingPartnerWithdrawalsSYP || 0) > 0 || (audit.openingBalancesReport.openingPartnerWithdrawalsUSD || 0) > 0) && (
                         <div>
-                          {audit.partnerSummary.partnerName || 'الشريك'}: {(audit.openingBalancesReport.openingPartnerWithdrawalsSYP || 0).toLocaleString('en-US')} ل.س
+                          {partnerLabel}: {(audit.openingBalancesReport.openingPartnerWithdrawalsSYP || 0).toLocaleString('en-US')} ل.س
                           {(audit.openingBalancesReport.openingPartnerWithdrawalsUSD || 0) > 0 ? ` + $${(audit.openingBalancesReport.openingPartnerWithdrawalsUSD || 0).toLocaleString('en-US')}` : ''}
                         </div>
                       )}
@@ -1453,13 +1470,13 @@ export const DailyInventoryModal: React.FC<DailyInventoryModalProps> = ({
           )}
 
           {/* TAB 6: PARTNERS */}
-          {activeTab === 'partners' && (
+          {activeTab === 'partners' && hasPartner && (
             <div className="space-y-4">
               {/* Partner Card */}
               <div className="p-4 rounded-2xl bg-purple-50 dark:bg-purple-950/20 border border-purple-200 dark:border-purple-900/40 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-xs sm:text-sm text-purple-900 dark:text-purple-200">
-                    حساب {audit.partnerSummary.partnerName || 'الشريك'} (رأس المال والمسحوبات)
+                    حساب {partnerLabel} (رأس المال والمسحوبات)
                   </span>
                   <span className="px-2 py-0.5 rounded-lg bg-purple-200 dark:bg-purple-900 text-purple-800 dark:text-purple-300 text-[10px] font-bold">
                     رأس مال: ${audit.partnerSummary.totalCapitalUSD.toLocaleString()}
@@ -1503,16 +1520,16 @@ export const DailyInventoryModal: React.FC<DailyInventoryModalProps> = ({
                 </div>
 
                 <div className="pt-2 text-xs font-bold text-purple-800 dark:text-purple-300 flex justify-between">
-                  <span>إجمالي مسحوبات الشريك بالدولار:</span>
+                  <span>إجمالي مسحوبات {partnerLabel} بالدولار:</span>
                   <span className="font-mono">${Math.round(audit.partnerSummary.partnerTotalWithdrawnUSD).toLocaleString()}</span>
                 </div>
               </div>
 
-              {/* Abdallah Card */}
+              {/* Owner Card */}
               <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/40 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-xs sm:text-sm text-amber-900 dark:text-amber-200">
-                    حساب عبدالله (المسحوبات الخاصة)
+                    حساب {ownerName} (المسحوبات الخاصة)
                   </span>
                   <span className="px-2 py-0.5 rounded-lg bg-amber-200 dark:bg-amber-900 text-amber-800 dark:text-amber-300 text-[10px] font-bold">
                     الإدارة والتشغيل
@@ -1556,7 +1573,7 @@ export const DailyInventoryModal: React.FC<DailyInventoryModalProps> = ({
                 </div>
 
                 <div className="pt-2 text-xs font-bold text-amber-800 dark:text-amber-300 flex justify-between">
-                  <span>إجمالي مسحوبات عبدالله بالدولار:</span>
+                  <span>إجمالي مسحوبات {ownerName} بالدولار:</span>
                   <span className="font-mono">${Math.round(audit.partnerSummary.abdallahTotalWithdrawnUSD).toLocaleString()}</span>
                 </div>
               </div>

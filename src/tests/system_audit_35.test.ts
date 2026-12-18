@@ -655,7 +655,7 @@ console.log('\n--- TEST 19: Backup & Restore Integrity ---');
 {
   const backupJSON = LocalDatabase.exportBackup();
   const parsed = JSON.parse(backupJSON);
-  assert(parsed.appName.includes('مركز العطايا'), 'Backup authenticity confirmed');
+  assert(parsed.appName.includes('الصادق'), 'Backup authenticity confirmed');
   assert(parsed.backupVersion === '2.5.0', 'Backup version 2.5.0');
   assert(Array.isArray(parsed.products), 'Backup contains products array');
   assert(Array.isArray(parsed.invoices), 'Backup contains invoices array');
@@ -987,7 +987,7 @@ console.log('\n--- TEST 35: Offline-First Data Persistence Integrity ---');
   const products = LocalDatabase.getProducts();
   const settings = LocalDatabase.getSettings();
   assert(products.length > 0, 'Products remain accessible in offline mode');
-  assert(settings.centerName.includes('العطايا'), 'Settings persist across app sessions');
+  assert(typeof settings.centerName === 'string' && settings.exchangeRate > 0, 'Settings persist across app sessions');
 }
 
 console.log('\n============================================================');

@@ -937,7 +937,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               type="text"
               value={paymentNotes}
               onChange={(e) => setPaymentNotes(e.target.value)}
-              placeholder="مثال: دفعة نقدية مع السائق عبدالله..."
+              placeholder="مثال: دفعة نقدية مع المندوب أو تحويل..."
               className="glass-input w-full h-11 px-3 text-xs"
             />
           </div>

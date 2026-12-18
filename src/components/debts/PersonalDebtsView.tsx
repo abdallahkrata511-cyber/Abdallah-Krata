@@ -286,7 +286,7 @@ export const PersonalDebtsView: React.FC<PersonalDebtsViewProps> = ({
               ديوني الشخصية والتزاماتها للمشروع
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              التزامات وذمم تخص مركز العطايا (تدخل في الميزانية وصافي القيمة) وتبقى أرصدة الدولار والليرة منفصلة لكل شخص
+              التزامات وذمم تخص المشروع (تدخل في الميزانية وصافي القيمة) وتبقى أرصدة الدولار والليرة منفصلة لكل شخص
             </p>
           </div>
         </div>
@@ -305,7 +305,7 @@ export const PersonalDebtsView: React.FC<PersonalDebtsViewProps> = ({
       <div className="glass-subcard p-3.5 rounded-xl border-amber-500/25 flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
         <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
         <span>
-          <strong>الربط المحاسبي بالمشروع:</strong> الديون المسجلة هنا تخص <strong>مركز العطايا</strong>؛ فتظهر في إجمالي الموجودات أو الالتزامات والميزانية العامة وصافي قيمة المشروع وتقرير الأرصدة الافتتاحية، ولا تغيّر رصيد الصندوق عند التسجيل كرصيد افتتاحي أو بدون حركة صندوق، ولا تُحسب كمصاريف أو أرباح أو رأس مال أو ديون موردين/عملاء.
+          <strong>الربط المحاسبي بالمشروع:</strong> الديون المسجلة هنا تخص <strong>المشروع والمتجر</strong>؛ فتظهر في إجمالي الموجودات أو الالتزامات والميزانية العامة وصافي قيمة المشروع وتقرير الأرصدة الافتتاحية، ولا تغيّر رصيد الصندوق عند التسجيل كرصيد افتتاحي أو بدون حركة صندوق، ولا تُحسب كمصاريف أو أرباح أو رأس مال أو ديون موردين/عملاء.
         </span>
       </div>
 
@@ -550,7 +550,7 @@ export const PersonalDebtsView: React.FC<PersonalDebtsViewProps> = ({
         isOpen={isAddModalOpen}
         onClose={() => setIsAddModalOpen(false)}
         title={editingDebt ? 'تعديل دين / التزام مشروع' : 'تسجيل دين أو رصيد افتتاحي للمشروع'}
-        subtitle="يتبع لمركز العطايا في الميزانية وصافي القيمة — يقبل الدولار أو الليرة أو كليهما معاً"
+        subtitle="يتبع للمشروع في الميزانية وصافي القيمة — يقبل الدولار أو الليرة أو كليهما معاً"
       >
         <form onSubmit={handleSave} className="space-y-4">
           {formError && (

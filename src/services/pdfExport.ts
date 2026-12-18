@@ -213,7 +213,7 @@ export const buildInvoiceHtml = (
       <!-- Header -->
       <div style="text-align: center; border-bottom: 2px dashed #94a3b8; padding-bottom: 12px; margin-bottom: 12px;">
         <h1 style="margin: 0 0 4px 0; font-size: ${is80mm ? '18px' : '22px'}; font-weight: 900; color: #153243;">
-          ${settings.centerName || 'مركز العطايا'}
+          ${escapeHtmlStr(settings.centerName?.trim() || 'الصادق')}
         </h1>
         ${settings.centerAddress ? `<div style="font-size: 11px; color: #64748b; margin-top: 2px;">${settings.centerAddress}</div>` : ''}
         ${settings.centerPhone ? `<div style="font-size: 11px; color: #334155; font-weight: 700; margin-top: 2px;">هاتف: ${settings.centerPhone}</div>` : ''}
@@ -317,7 +317,7 @@ export const buildInvoiceHtml = (
 
       <!-- Footer Note -->
       <div style="text-align: center; color: #64748b; font-size: 10px; margin-top: 14px; padding-top: 8px; border-top: 1px dashed #cbd5e1;">
-        ${settings.receiptFooter || 'شكراً لتعاملكم مع مركز العطايا - نتمنى لكم دوام التوفيق والبركة'}
+        ${escapeHtmlStr(settings.receiptFooter || 'شكراً لتعاملكم معنا - الصادق')}
       </div>
     </div>
   `;
@@ -554,13 +554,18 @@ export const buildInventoryAuditHtml = (
     day: 'numeric',
   });
 
+  const hasPartner = Boolean(settings.hasPartner);
+  const storeNameDisplay = escapeHtmlStr(settings.centerName?.trim() || 'الصادق');
+  const ownerDisplay = escapeHtmlStr((settings.ownerName || '').trim() || 'صاحب المشروع');
+  const partnerDisplay = escapeHtmlStr((settings.partnerName || '').trim() || auditData.partnerSummary?.partnerName || 'الشريك');
+
   return `
     <div style="font-family: Arial, sans-serif; direction: rtl; text-align: right; color: #1e293b; background: #ffffff; padding: 24px; max-width: 780px; margin: 0 auto; line-height: 1.5;">
       
       <!-- Header -->
       <div style="text-align: center; border-bottom: 2px solid #0f766e; padding-bottom: 16px; margin-bottom: 20px;">
         <h1 style="margin: 0; font-size: 22px; color: #0f766e; font-weight: bold;">
-          ${settings.centerName || 'مركز العطايا'}
+          ${storeNameDisplay}
         </h1>
         <div style="font-size: 16px; font-weight: bold; color: #1e293b; margin-top: 6px;">
           تقرير الجرد والمركز المالي اليومي الشامل (Jard)
@@ -649,10 +654,10 @@ export const buildInventoryAuditHtml = (
         </table>
       </div>
 
-      <!-- Section: Partners & Capital Accounts -->
+      <!-- Section: Partners / Owner Capital & Withdrawals -->
       <div style="margin-bottom: 20px;">
         <h3 style="font-size: 14px; font-weight: bold; background: #f1f5f9; padding: 8px 12px; border-radius: 8px; margin: 0 0 10px 0; color: #334155; border-right: 4px solid #8b5cf6;">
-          2. حسابات الشركاء والمسحوبات
+          ${hasPartner ? '2. حسابات الشركاء والمسحوبات' : `2. حساب ${ownerDisplay} والمسحوبات الشخصية`}
         </h3>
         <table style="width: 100%; border-collapse: collapse; font-size: 12px;">
           <thead>
@@ -665,15 +670,17 @@ export const buildInventoryAuditHtml = (
             </tr>
           </thead>
           <tbody>
+            ${hasPartner ? `
             <tr style="border-bottom: 1px solid #e2e8f0;">
-              <td style="padding: 8px; font-weight: bold;">${auditData.partnerSummary.partnerName || 'الشريك'}</td>
+              <td style="padding: 8px; font-weight: bold;">${partnerDisplay}</td>
               <td style="padding: 8px; font-weight: bold; color: #7c3aed;">$ ${auditData.partnerSummary.totalCapitalUSD.toLocaleString()}</td>
               <td style="padding: 8px;">${auditData.partnerSummary.partnerCashSYP.toLocaleString()} ل.س + $${auditData.partnerSummary.partnerCashUSD}</td>
               <td style="padding: 8px;">${auditData.partnerSummary.partnerGoodsSYP.toLocaleString()} ل.س + $${auditData.partnerSummary.partnerGoodsUSD}</td>
               <td style="padding: 8px; font-weight: bold; color: #b91c1c;">$ ${Math.round(auditData.partnerSummary.partnerTotalWithdrawnUSD).toLocaleString()}</td>
             </tr>
+            ` : ''}
             <tr style="border-bottom: 1px solid #e2e8f0;">
-              <td style="padding: 8px; font-weight: bold;">عبدالله (الإدارة)</td>
+              <td style="padding: 8px; font-weight: bold;">${ownerDisplay} (الإدارة)</td>
               <td style="padding: 8px; color: #64748b;">(مجهود وإدارة)</td>
               <td style="padding: 8px;">${auditData.partnerSummary.abdallahCashSYP.toLocaleString()} ل.س + $${auditData.partnerSummary.abdallahCashUSD}</td>
               <td style="padding: 8px;">${auditData.partnerSummary.abdallahGoodsSYP.toLocaleString()} ل.س + $${auditData.partnerSummary.abdallahGoodsUSD}</td>
@@ -709,7 +716,7 @@ export const buildInventoryAuditHtml = (
             ${(auditData.openingBalancesReport.openingWithdrawalsInUSD || 0) > 0 ? `
             <tr style="border-bottom: 1px solid #e2e8f0;">
               <td style="padding: 6px 8px; font-weight: bold;">المسحوبات الافتتاحية السابقة (بدون صندوق)</td>
-              <td style="padding: 6px 8px; color: #7c3aed;">عبدالله: ${(auditData.openingBalancesReport.openingAbdallahWithdrawalsSYP || 0).toLocaleString()} ل.س + $${(auditData.openingBalancesReport.openingAbdallahWithdrawalsUSD || 0).toLocaleString()} | الشريك: ${(auditData.openingBalancesReport.openingPartnerWithdrawalsSYP || 0).toLocaleString()} ل.س + $${(auditData.openingBalancesReport.openingPartnerWithdrawalsUSD || 0).toLocaleString()}</td>
+              <td style="padding: 6px 8px; color: #7c3aed;">${ownerDisplay}: ${(auditData.openingBalancesReport.openingAbdallahWithdrawalsSYP || 0).toLocaleString()} ل.س + $${(auditData.openingBalancesReport.openingAbdallahWithdrawalsUSD || 0).toLocaleString()}${hasPartner ? ` | ${partnerDisplay}: ${(auditData.openingBalancesReport.openingPartnerWithdrawalsSYP || 0).toLocaleString()} ل.س + $${(auditData.openingBalancesReport.openingPartnerWithdrawalsUSD || 0).toLocaleString()}` : ''}</td>
               <td style="padding: 6px 8px; font-weight: bold; color: #7c3aed;">المعادل: $ ${Math.round(auditData.openingBalancesReport.openingWithdrawalsInUSD || 0).toLocaleString()}</td>
             </tr>
             ` : ''}
@@ -750,7 +757,7 @@ export const buildInventoryAuditHtml = (
 
       <!-- Footer Note -->
       <div style="margin-top: 24px; text-align: center; font-size: 11px; color: #64748b; border-top: 1px solid #e2e8f0; padding-top: 12px;">
-        تم استخراج هذا التقرير تلقائياً عبر نظام المحاسبة والجرد بمركز العطايا | جميع الأرقام مطابقة للحركات الفعلية
+        تم استخراج هذا التقرير تلقائياً عبر نظام الصادق المحاسبي (${storeNameDisplay}) | جميع الأرقام مطابقة للحركات الفعلية
       </div>
     </div>
   `;
@@ -811,7 +818,7 @@ export const saveInventoryAuditPdfLocally = async (
   auditDateStr?: string
 ): Promise<InvoicePdfResult> => {
   const dateFormatted = auditDateStr || new Date().toISOString().slice(0, 10);
-  const filename = `jard-alataya-${dateFormatted}.pdf`;
+  const filename = `jard-alsadiq-${dateFormatted}.pdf`;
 
   try {
     const pdfDoc = await generateInventoryAuditPdfDoc(auditData, settings, auditDateStr);
@@ -849,7 +856,8 @@ export const shareInventoryAuditPdf = async (
   auditDateStr?: string
 ): Promise<InvoicePdfResult> => {
   const dateFormatted = auditDateStr || new Date().toISOString().slice(0, 10);
-  const filename = `jard-alataya-${dateFormatted}.pdf`;
+  const filename = `jard-alsadiq-${dateFormatted}.pdf`;
+  const storeDisplay = settings.centerName?.trim() || 'الصادق';
 
   try {
     const pdfDoc = await generateInventoryAuditPdfDoc(auditData, settings, auditDateStr);
@@ -864,8 +872,8 @@ export const shareInventoryAuditPdf = async (
       });
 
       await Share.share({
-        title: `تقرير الجرد اليومي - مركز العطايا`,
-        text: `تقرير الجرد والمركز المالي اليومي لمركز العطايا (${dateFormatted})`,
+        title: `تقرير الجرد اليومي - ${storeDisplay}`,
+        text: `تقرير الجرد والمركز المالي اليومي - ${storeDisplay} (${dateFormatted})`,
         url: fileResult.uri,
         dialogTitle: `مشاركة تقرير الجرد اليومي`,
       });
@@ -879,7 +887,7 @@ export const shareInventoryAuditPdf = async (
         await navigator.share({
           files: [file],
           title: `تقرير الجرد اليومي`,
-          text: `تقرير الجرد والمركز المالي اليومي لمركز العطايا`,
+          text: `تقرير الجرد والمركز المالي اليومي - ${storeDisplay}`,
         });
         return { success: true, filename };
       } else {
@@ -998,7 +1006,7 @@ export const buildSupplierStatementHtml = (
       <!-- Header -->
       <div style="border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: flex-start;">
         <div>
-          <h1 style="margin: 0; font-size: 20px; font-weight: 900; color: #0f172a;">${escapeHtmlStr(settings.centerName || 'مركز العطايا')}</h1>
+          <h1 style="margin: 0; font-size: 20px; font-weight: 900; color: #0f172a;">${escapeHtmlStr(settings.centerName?.trim() || 'الصادق')}</h1>
           <p style="margin: 3px 0 0 0; font-size: 11px; color: #475569;">سجل المحاسبة وإدارة حسابات الموردين وتوريد البضاعة</p>
         </div>
         <div style="text-align: left;">
@@ -1150,7 +1158,7 @@ export const exportSupplierStatementPdf = async (
 
       await Share.share({
         title: `كشف حساب المورد - ${supplier.name}`,
-        text: `كشف حساب المورد ${supplier.name} من مركز العطايا`,
+        text: `كشف حساب المورد ${supplier.name} - ${settings.centerName?.trim() || 'الصادق'}`,
         url: fileResult.uri,
         dialogTitle: `مشاركة كشف حساب المورد`,
       });
@@ -1255,7 +1263,7 @@ export const buildCustomerAuditHtml = (
       <!-- Header -->
       <div style="text-align: center; border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 14px;">
         <h1 style="margin: 0 0 4px 0; font-size: 20px; font-weight: 900; color: #153243;">
-          ${settings.centerName || 'مركز العطايا'}
+          ${escapeHtmlStr(settings.centerName?.trim() || 'الصادق')}
         </h1>
         <div style="font-size: 14px; font-weight: 800; color: #2563eb;">
           تقرير جرد وتدقيق ديون العملاء وأثر تغير سعر الصرف (Customer Audit)
@@ -1313,7 +1321,7 @@ export const buildCustomerAuditHtml = (
 
       <!-- Footer -->
       <div style="border-top: 1px solid #e2e8f0; padding-top: 12px; display: flex; justify-content: space-between; font-size: 10px; color: #64748b;">
-        <span>تطبيق مركز العطايا • نظام محاسبي دقيق ثنائي العملة</span>
+        <span>نظام الصادق المحاسبي • نظام محاسبي دقيق ثنائي العملة</span>
         <span>توقيع المحاسب / الإدارة: ..............................</span>
       </div>
     </div>
@@ -1369,7 +1377,7 @@ export const exportCustomerAuditPdf = async (
 
       await Share.share({
         title: `تقرير جرد ديون العملاء`,
-        text: `تقرير جرد ديون العملاء من مركز العطايا`,
+        text: `تقرير جرد ديون العملاء - ${settings.centerName?.trim() || 'الصادق'}`,
         url: fileResult.uri,
         dialogTitle: `مشاركة تقرير جرد ديون العملاء`,
       });
@@ -1531,8 +1539,8 @@ export const buildCustomerStatementHtml = (
       <div style="border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 16px;">
         <div style="display: flex; justify-content: space-between; align-items: flex-start;">
           <div>
-            <h1 style="font-size: 20px; font-weight: 900; margin: 0; color: #0f172a;">${escapeHtmlStr(settings.centerName)}</h1>
-            <p style="font-size: 12px; color: #475569; margin: 2px 0 0 0;">${escapeHtmlStr(settings.centerAddress || 'سوق الهال المركزي')}</p>
+            <h1 style="font-size: 20px; font-weight: 900; margin: 0; color: #0f172a;">${escapeHtmlStr(settings.centerName?.trim() || 'الصادق')}</h1>
+            <p style="font-size: 12px; color: #475569; margin: 2px 0 0 0;">${escapeHtmlStr(settings.centerAddress || '—')}</p>
             <p style="font-size: 11px; color: #64748b; margin: 2px 0 0 0;">هاتف: ${escapeHtmlStr(settings.centerPhone || '—')}</p>
           </div>
           <div style="text-align: left;">
@@ -1618,8 +1626,8 @@ export const buildCustomerStatementHtml = (
 
       <!-- Footer -->
       <div style="border-top: 1px solid #e2e8f0; padding-top: 12px; display: flex; justify-content: space-between; align-items: center; font-size: 10px; color: #64748b;">
-        <div>${escapeHtmlStr(settings.receiptFooter || 'شكراً لتعاملكم مع مركز العطايا')}</div>
-        <div style="text-align: left;">توقيع وختم المركز: .......................................</div>
+        <div>${escapeHtmlStr(settings.receiptFooter || 'شكراً لتعاملكم معنا - الصادق')}</div>
+        <div style="text-align: left;">توقيع وختم المتجر: .......................................</div>
       </div>
     </div>
   `;
@@ -1687,7 +1695,7 @@ export const exportCustomerStatementPdf = async (
       if (mode === 'share') {
         await Share.share({
           title: `كشف حساب العميل - ${customer.name}`,
-          text: `كشف حساب العميل ${customer.name} من مركز العطايا`,
+          text: `كشف حساب العميل ${customer.name} - ${settings.centerName?.trim() || 'الصادق'}`,
           url: fileResult.uri,
           dialogTitle: `مشاركة كشف حساب العميل`,
         });
@@ -1701,7 +1709,7 @@ export const exportCustomerStatementPdf = async (
         await navigator.share({
           files: [file],
           title: `كشف حساب العميل - ${customer.name}`,
-          text: `كشف حساب العميل ${customer.name} من مركز العطايا`,
+          text: `كشف حساب العميل ${customer.name} - ${settings.centerName?.trim() || 'الصادق'}`,
         });
         return { success: true, filename };
       } else {

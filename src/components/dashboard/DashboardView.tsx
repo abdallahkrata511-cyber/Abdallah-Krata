@@ -51,6 +51,7 @@ export interface DashboardViewProps {
   onOpenNewExpense?: () => void;
   onViewInvoice?: (invoice: Invoice) => void;
   onDataReload?: () => void;
+  onOpenSettings?: () => void;
   getCustomerBalance?: (customerId: string) => number;
   getSupplierBalance?: (supplierId: string) => number;
 }
@@ -68,6 +69,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenNewPayment,
   onOpenNewExpense,
   onDataReload,
+  onOpenSettings,
 }) => {
   const navigateTo = (tab: ActiveTab, action?: string) => {
     if (onNavigate) {
@@ -133,18 +135,37 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       .slice(0, 4);
   }, [invoices]);
 
+  const storeTitle = (settings.centerName || '').trim();
+  const hasPartner = Boolean(settings.hasPartner);
+
   return (
     <div className="space-y-5 max-w-2xl mx-auto pb-24 font-sans text-slate-900 dark:text-slate-100" dir="rtl">
       {/* 1. Top Header */}
       <div className="flex items-center justify-between pt-1 px-1">
         <div>
-          <div className="text-xs font-medium text-slate-500 dark:text-slate-400 font-display">
-            لوحة التحكم اليومية
+          <div className="text-xs font-medium text-slate-500 dark:text-slate-400 font-display flex items-center gap-1.5">
+            <span>الصادق المحاسبي</span>
+            <span>•</span>
+            <span>لوحة التحكم اليومية</span>
           </div>
-          <h1 className="text-xl sm:text-2xl font-black font-display tracking-tight text-slate-900 dark:text-white mt-0.5 flex items-center gap-1.5">
-            <span>مركز</span>
-            <span className="text-sky-600 dark:text-cyan-400">العطايا</span>
-          </h1>
+          <div className="mt-0.5 flex flex-wrap items-center gap-2">
+            <h1 className="text-xl sm:text-2xl font-black font-display tracking-tight text-slate-900 dark:text-white flex items-center gap-1.5">
+              {storeTitle ? (
+                <span>{storeTitle}</span>
+              ) : (
+                <span className="text-sky-600 dark:text-cyan-400">الصادق</span>
+              )}
+            </h1>
+            {!storeTitle && onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-cyan-500/10 border border-cyan-500/25 text-sky-700 dark:text-cyan-300 hover:bg-cyan-500/20 transition cursor-pointer font-display"
+              >
+                + أدخل اسم متجرك من الإعدادات
+              </button>
+            )}
+          </div>
         </div>
 
         <button
@@ -325,7 +346,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             الوصول السريع
           </h2>
           <span className="text-[11px] text-slate-500 dark:text-cyan-400/80 font-display">
-            مركز العطايا
+            {storeTitle || 'الصادق'}
           </span>
         </div>
 
@@ -445,7 +466,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </div>
 
       {/* 5. Secondary Shortcuts Row */}
-      <div className="grid grid-cols-3 gap-2 text-xs">
+      <div className={`grid ${hasPartner ? 'grid-cols-3' : 'grid-cols-2'} gap-2 text-xs`}>
         <button
           type="button"
           onClick={() => navigateTo('profits')}
@@ -454,14 +475,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <TrendingUp className="w-3.5 h-3.5 text-emerald-500" />
           <span>الأرباح</span>
         </button>
-        <button
-          type="button"
-          onClick={() => navigateTo('partners')}
-          className="glass-card p-3 rounded-2xl border border-slate-200/80 dark:border-slate-800 hover:border-cyan-400/40 flex items-center justify-center gap-1.5 font-bold text-slate-700 dark:text-slate-200 transition active:scale-95 cursor-pointer"
-        >
-          <Handshake className="w-3.5 h-3.5 text-purple-400" />
-          <span>الشركاء</span>
-        </button>
+        {hasPartner && (
+          <button
+            type="button"
+            onClick={() => navigateTo('partners')}
+            className="glass-card p-3 rounded-2xl border border-slate-200/80 dark:border-slate-800 hover:border-cyan-400/40 flex items-center justify-center gap-1.5 font-bold text-slate-700 dark:text-slate-200 transition active:scale-95 cursor-pointer"
+          >
+            <Handshake className="w-3.5 h-3.5 text-purple-400" />
+            <span>الشركاء</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={() => navigateTo('usd_exchange')}

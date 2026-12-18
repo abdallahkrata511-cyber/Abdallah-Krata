@@ -466,7 +466,7 @@ export function formatCustomerStatementWhatsAppText(
   endDate?: string
 ): string {
   const { customer } = statement;
-  const center = settings.centerName || 'مركز العطايا';
+  const center = settings.centerName?.trim() || 'الصادق';
   const todayStr = new Date().toLocaleDateString('ar-SY');
   const periodStr =
     startDate && endDate
@@ -1053,7 +1053,8 @@ export class LocalDatabase {
 
   // Settings
   static getSettings(): AppSettings {
-    const raw = loadItem<Partial<AppSettings>>(STORAGE_KEYS.SETTINGS, {});
+    const raw = loadItem<Partial<AppSettings> | null>(STORAGE_KEYS.SETTINGS, null);
+    const hasSavedSettings = Boolean(raw && typeof raw === 'object' && Object.keys(raw).length > 0);
     const merged: AppSettings = {
       ...DEFAULT_SETTINGS,
       ...(raw && typeof raw === 'object' ? raw : {}),
@@ -1070,6 +1071,29 @@ export class LocalDatabase {
     merged.initialCashSYP = toNum(merged.initialCashSYP);
     merged.initialCashUSD = toNum(merged.initialCashUSD);
     merged.partnerCapitalUSD = toNum(merged.partnerCapitalUSD);
+
+    if (raw && raw.hasPartner !== undefined) {
+      merged.hasPartner = Boolean(raw.hasPartner);
+    } else if (hasSavedSettings) {
+      const hasLegacyCapitalTxs = loadItem<any[]>(STORAGE_KEYS.PARTNER_CAPITAL_TRANSACTIONS, []).length > 0;
+      const hasLegacyPartnerWithdrawals = loadItem<any[]>(STORAGE_KEYS.CASH_TRANSACTIONS, []).some(
+        (tx) => tx && tx.category === 'partner_withdrawal'
+      );
+      merged.hasPartner = Boolean(
+        (raw?.partnerName && raw.partnerName.trim()) ||
+          merged.partnerCapitalUSD > 0 ||
+          hasLegacyCapitalTxs ||
+          hasLegacyPartnerWithdrawals
+      );
+    } else {
+      merged.hasPartner = DEFAULT_SETTINGS.hasPartner;
+    }
+
+    merged.ownerName =
+      typeof merged.ownerName === 'string' && merged.ownerName.trim().length > 0
+        ? merged.ownerName
+        : DEFAULT_SETTINGS.ownerName;
+
     return merged;
   }
 
@@ -5123,7 +5147,7 @@ export class LocalDatabase {
     const sanitized = list.map((e) => {
       if (e.person === 'أحمد' || e.person === 'محمد' || e.person === 'احمد') {
         changed = true;
-        return { ...e, person: 'عبدالله' };
+        return { ...e, person: (this.getSettings().ownerName || '').trim() || 'صاحب المشروع' };
       }
       return e;
     });
@@ -7041,7 +7065,11 @@ export class LocalDatabase {
             if (ctx.currency === 'USD') partnerCashUSD += ctx.amount;
             else partnerCashSYP += ctx.amount;
           }
-        } else if (ctx.category === 'abdallah_withdrawal' || ((ctx.category as string) === 'سحب عبدالله' && ctx.person === 'عبدالله')) {
+        } else if (
+          ctx.category === 'abdallah_withdrawal' ||
+          ((ctx.category as string) === 'سحب عبدالله' && ctx.person === 'عبدالله') ||
+          ((ctx.category as string) === `سحب ${(settings.ownerName || '').trim() || 'صاحب المشروع'}`)
+        ) {
           if (ctx.isOpeningNonCash) {
             if (ctx.currency === 'USD') abdallahOpeningUSD += ctx.amount;
             else abdallahOpeningSYP += ctx.amount;
@@ -7318,11 +7346,14 @@ export class LocalDatabase {
         continue;
       }
 
+      const ledgerSettings = this.getSettings();
+      const ledgerOwnerLabel = (ledgerSettings.ownerName || '').trim() || 'صاحب المشروع';
+      const ledgerPartnerLabel = (ledgerSettings.partnerName || '').trim() || 'الشريك';
       let catLabel = 'حركة نقدية';
       if (ctx.category === 'usd_purchase') catLabel = 'شراء دولار نقدي';
       else if (ctx.category === 'usd_sale') catLabel = 'بيع دولار نقدي';
-      else if (ctx.category === 'abdallah_withdrawal') catLabel = 'سحب عبدالله';
-      else if (ctx.category === 'partner_withdrawal') catLabel = 'سحب الشريك';
+      else if (ctx.category === 'abdallah_withdrawal') catLabel = `سحب ${ledgerOwnerLabel}`;
+      else if (ctx.category === 'partner_withdrawal') catLabel = `سحب ${ledgerPartnerLabel}`;
       else if (ctx.category === 'special_expense') catLabel = 'مصروف خاص';
       else if (ctx.category === 'cash_audit_adjustment') catLabel = 'تسوية جرد نقدي معتمد';
       else if (ctx.category === 'partner_capital_repayment') catLabel = 'سداد رأس مال الشريك';
@@ -7490,10 +7521,12 @@ export class LocalDatabase {
           if (item.currency === 'USD') operatingExpensesOutUSD += item.amount;
           else operatingExpensesOutSYP += item.amount;
         } else if (item.source === 'cash_tx') {
-          if (item.category === 'سحب عبدالله') {
+          const ownerCat = `سحب ${(settings.ownerName || '').trim() || 'صاحب المشروع'}`;
+          const partnerCat = `سحب ${(settings.partnerName || '').trim() || 'الشريك'}`;
+          if (item.category === 'سحب عبدالله' || item.category === ownerCat) {
             if (item.currency === 'USD') abdallahWithdrawalsUSD += item.amount;
             else abdallahWithdrawalsSYP += item.amount;
-          } else if (item.category === 'سحب الشريك') {
+          } else if (item.category === 'سحب الشريك' || item.category === partnerCat) {
             if (item.currency === 'USD') partnerWithdrawalsUSD += item.amount;
             else partnerWithdrawalsSYP += item.amount;
           } else if (item.category === 'سداد رأس مال الشريك') {
@@ -8689,7 +8722,7 @@ export class LocalDatabase {
       openingWithdrawalsList.push({
         id: ctx.id,
         person: isPartner ? 'partner' : 'abdallah',
-        personLabel: isPartner ? (settings.partnerName || 'الشريك') : 'عبدالله',
+        personLabel: isPartner ? (settings.partnerName || 'الشريك') : ((settings.ownerName || '').trim() || 'صاحب المشروع'),
         amount: ctx.amount,
         currency: ctx.currency,
         date: ctx.date || ctx.createdAt,
@@ -9350,7 +9383,7 @@ export class LocalDatabase {
       amount: absAmount,
       currency: cashAudit.currency,
       date: auditDate,
-      person: 'أمين الصندوق (عبدالله)',
+      person: `أمين الصندوق (${(settings.ownerName || '').trim() || 'صاحب المشروع'})`,
       notes: reason || cashAudit.reason || 'تسوية جرد نقدي معتمد من قبل المستخدم',
       exchangeRate: rate,
     });
@@ -9427,7 +9460,7 @@ export class LocalDatabase {
     const physicalAuditSessions = this.getPhysicalAuditSessions();
 
     const data = {
-      appName: 'مركز العطايا لتوزيع المواد الغذائية',
+      appName: 'الصادق',
       backupVersion: '2.5.0',
       databaseVersion: 6,
       createdAt: new Date().toISOString(),
@@ -9489,16 +9522,17 @@ export class LocalDatabase {
 
       const data = JSON.parse(jsonString);
 
-      // Validate authenticity
-      const isAlAtaya =
+      // Validate authenticity (supports current الصادق backups and legacy مركز العطايا backups)
+      const isCompatibleBackup =
+        data.appName?.includes('الصادق') ||
         data.appName?.includes('مركز العطايا') ||
         data.settings?.centerName?.includes('مركز العطايا') ||
         (Array.isArray(data.products) && Array.isArray(data.invoices));
 
-      if (!isAlAtaya) {
+      if (!isCompatibleBackup) {
         return {
           success: false,
-          message: 'الملف غير مطابق لتطبيق مركز العطايا لتوزيع المواد الغذائية',
+          message: 'الملف غير مطابق لتطبيق الصادق المحاسبي',
         };
       }
 
@@ -9749,15 +9783,18 @@ export class LocalDatabase {
     }
 
     // 4. Goods Withdrawals Out
+    const movSettings = this.getSettings();
+    const movOwnerLabel = (movSettings.ownerName || '').trim() || 'صاحب المشروع';
+    const movPartnerLabel = (movSettings.partnerName || '').trim() || 'الشريك';
     for (const w of withdrawals) {
       events.push({
         id: `mov_wd_${w.id}`,
         sortMs: new Date(w.date || w.createdAt).getTime(),
         date: w.date || w.createdAt,
         movementType: 'withdrawal',
-        title: `سحب بضاعة (${w.person === 'partner' ? 'الشريك' : 'عبدالله'})`,
+        title: `سحب بضاعة (${w.person === 'partner' ? movPartnerLabel : movOwnerLabel})`,
         referenceNumber: 'سحب',
-        counterpartyName: w.person === 'partner' ? 'الشريك' : 'عبدالله',
+        counterpartyName: w.person === 'partner' ? movPartnerLabel : movOwnerLabel,
         piecesIn: 0,
         piecesOut: w.totalPieces || 0,
         cartons: w.cartons || Math.floor((w.totalPieces || 0) / ppc),

@@ -38,6 +38,8 @@ interface PartnersViewProps {
   products: Product[];
   onUpdateSettings: (newSettings: AppSettings) => void;
   onRefreshData?: () => void;
+  onOpenSettings?: () => void;
+  onNavigateBack?: () => void;
 }
 
 export const PartnersView: React.FC<PartnersViewProps> = ({
@@ -45,7 +47,12 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
   products,
   onUpdateSettings,
   onRefreshData,
+  onOpenSettings,
+  onNavigateBack,
 }) => {
+  const hasPartner = Boolean(settings.hasPartner);
+  const ownerName = (settings.ownerName || '').trim() || 'صاحب المشروع';
+  const resolvedPartnerName = (settings.partnerName || '').trim() || 'الشريك';
   const [isGoodsModalOpen, setIsGoodsModalOpen] = useState(false);
   const [isCashWithdrawalOpen, setIsCashWithdrawalOpen] = useState(false);
   const [isCapitalModalOpen, setIsCapitalModalOpen] = useState(false);
@@ -149,7 +156,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
         sourceId: g.id,
         source: 'goods',
         person: g.person,
-        personLabel: isPartner ? (settings.partnerName || 'الشريك') : 'عبدالله',
+        personLabel: isPartner ? resolvedPartnerName : ownerName,
         type: 'سحب بضاعة',
         title: `سحب بضاعة: ${g.productName} (${g.cartons > 0 ? g.cartons + ' كرتونة ' : ''}${g.pieces > 0 ? g.pieces + ' قطعة' : ''}) بسعر التكلفة`,
         amountOriginal: g.totalCost,
@@ -166,7 +173,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
       const isPartner =
         c.category === 'partner_withdrawal' ||
         c.person === 'الشريك' ||
-        c.person === (settings.partnerName || 'الشريك');
+        c.person === resolvedPartnerName;
       const usdVal = c.currency === 'USD' ? c.amount : c.amount / rate;
       const isOpening = Boolean(c.isOpeningNonCash);
       const opType =
@@ -181,7 +188,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
         sourceId: c.id,
         source: isOpening ? 'opening' : 'cash',
         person: isPartner ? 'partner' : 'abdallah',
-        personLabel: isPartner ? (settings.partnerName || 'الشريك') : 'عبدالله',
+        personLabel: isPartner ? resolvedPartnerName : ownerName,
         type: opType,
         title:
           c.title ||
@@ -208,7 +215,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
         sourceId: tx.id,
         source: 'capital',
         person: 'partner',
-        personLabel: tx.partnerName || settings.partnerName || 'الشريك',
+        personLabel: tx.partnerName || resolvedPartnerName,
         type: 'رأس مال',
         title: isDeposit
           ? `إضافة رأس مال: ${tx.amount.toLocaleString()} ${tx.currency === 'USD' ? '$' : 'ل.س'}`
@@ -222,7 +229,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
     }
 
     return list.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  }, [goodsWithdrawals, cashTransactions, capitalSummary.transactions, rate, settings.partnerName]);
+  }, [goodsWithdrawals, cashTransactions, capitalSummary.transactions, rate, resolvedPartnerName, ownerName]);
 
   // Filtered log
   const filteredLog = useMemo(() => {
@@ -244,7 +251,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
 
     try {
       const isPartner = withdrawer === 'partner';
-      const personName = isPartner ? (settings.partnerName || 'الشريك') : 'عبدالله';
+      const personName = isPartner ? resolvedPartnerName : ownerName;
 
       LocalDatabase.addCashTransaction({
         type: 'out',
@@ -399,6 +406,46 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
   // Partner net current balance (Remaining Capital - Total Withdrawn)
   const partnerNetBalanceUSD = capitalSummary.remainingCapitalUSD - partnerSummary.partnerTotalWithdrawnUSD;
 
+  if (!hasPartner) {
+    return (
+      <div className="space-y-4 pb-24 font-display max-w-xl mx-auto" dir="rtl">
+        <div className="glass-card p-6 rounded-[28px] border border-slate-200/80 dark:border-cyan-500/20 shadow-sm text-center space-y-4">
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-slate-100 dark:bg-cyan-500/10 text-slate-600 dark:text-cyan-400 border border-slate-200 dark:border-cyan-500/25 flex items-center justify-center">
+            <Users className="w-7 h-7" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="text-lg font-black text-slate-900 dark:text-white">
+              نظام الشريك معطّل حالياً
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              تم إخفاء حسابات الشريك ورأس المال التشاركي من الواجهة لأن خيار «يوجد شريك» غير مفعّل في الإعدادات. جميع السجلات والحركات التاريخية محفوظة بأمان ولن يتم حذفها.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="btn-neon-primary px-4 py-2.5 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                فتح الإعدادات لتفعيل الشريك
+              </button>
+            )}
+            {onNavigateBack && (
+              <button
+                type="button"
+                onClick={onNavigateBack}
+                className="btn-glass-secondary px-4 py-2.5 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                العودة للوحة الرئيسية
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6 pb-24 font-display">
       {/* Header */}
@@ -412,7 +459,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
               الشركاء ورأس المال والحسابات الجارية
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              إدارة دقيقة لحركات رأس مال الشريك (يبدأ من 0 $)، مسحوبات الشركاء بالتكلفة، وحساب عبدالله
+              إدارة دقيقة لحركات رأس مال {resolvedPartnerName} (يبدأ من 0 $)، مسحوبات الشركاء بالتكلفة، وحساب {ownerName}
             </p>
           </div>
         </div>
@@ -784,7 +831,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
               </div>
               <div>
                 <h3 className="font-black text-base text-slate-900 dark:text-white">
-                  حساب عبدالله (الإدارة والتشغيل)
+                  حساب {ownerName} (الإدارة والتشغيل)
                 </h3>
                 <span className="text-xs text-slate-400">المسحوبات الشخصية النقدية وبضاعة المنزل</span>
               </div>
@@ -845,7 +892,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
           {/* Summary Totals */}
           <div className="p-4 rounded-2xl bg-amber-950/5 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 space-y-2">
             <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-300">
-              <span>إجمالي مسحوبات عبدالله المقومة بالدولار:</span>
+              <span>إجمالي مسحوبات {ownerName} المقومة بالدولار:</span>
               <span className="text-red-600 dark:text-red-400 font-black">
                 ${Math.round(partnerSummary.abdallahTotalWithdrawnUSD).toLocaleString()}
               </span>
@@ -877,7 +924,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
               <span>سجل حركات الشركاء والمسحوبات</span>
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              جميع الحركات المسجلة على حساب الشريك أو عبدالله مرتبة زمنياً
+              جميع الحركات المسجلة على حساب {resolvedPartnerName} أو {ownerName} مرتبة زمنياً
             </p>
           </div>
 
@@ -916,7 +963,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
-                عبدالله
+                {ownerName}
               </button>
             </div>
 
@@ -1092,7 +1139,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
         title={
           isOpeningNonCashWithdrawal
             ? 'تسجيل مسحوبات افتتاحية سابقة (بدون صندوق)'
-            : 'تسجيل سحب نقدي (كاش) للشريك أو عبدالله'
+            : `تسجيل سحب نقدي (كاش) لـ ${resolvedPartnerName} أو ${ownerName}`
         }
         subtitle={
           isOpeningNonCashWithdrawal
@@ -1162,7 +1209,7 @@ export const PartnersView: React.FC<PartnersViewProps> = ({
                 }`}
               >
                 <ShieldCheck className="w-4 h-4" />
-                <span>عبدالله</span>
+                <span>{ownerName}</span>
               </button>
             </div>
           </div>

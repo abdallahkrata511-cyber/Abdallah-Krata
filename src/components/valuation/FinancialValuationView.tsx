@@ -1090,7 +1090,7 @@ const FinancialValuationViewContent: React.FC<FinancialValuationViewProps> = ({
               <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
             )}
           </button>
-          {onNavigate && (
+          {onNavigate && Boolean(settings.hasPartner) && (
             <button
               type="button"
               onClick={() => onNavigate('partners')}
@@ -1149,13 +1149,15 @@ const FinancialValuationViewContent: React.FC<FinancialValuationViewProps> = ({
             </div>
             <div className="text-[11px] text-slate-600 dark:text-slate-300 space-y-1">
               <div className="flex justify-between">
-                <span>مسحوبات عبدالله (نقدي + بضاعة + افتتاحي):</span>
+                <span>مسحوبات {(settings.ownerName || '').trim() || 'صاحب المشروع'} (نقدي + بضاعة + افتتاحي):</span>
                 <span className="font-mono font-bold" dir="ltr">{fmtUSD(report.capitalAndWithdrawals.abdallahTotalWithdrawalsUSD)}</span>
               </div>
-              <div className="flex justify-between">
-                <span>مسحوبات {report.capitalAndWithdrawals.partnerName}:</span>
-                <span className="font-mono font-bold" dir="ltr">{fmtUSD(report.capitalAndWithdrawals.partnerTotalWithdrawalsUSD)}</span>
-              </div>
+              {Boolean(settings.hasPartner) && (
+                <div className="flex justify-between">
+                  <span>مسحوبات {report.capitalAndWithdrawals.partnerName}:</span>
+                  <span className="font-mono font-bold" dir="ltr">{fmtUSD(report.capitalAndWithdrawals.partnerTotalWithdrawalsUSD)}</span>
+                </div>
+              )}
               <div className="text-[10px] text-slate-500 pt-0.5">
                 * مسحوبات البضاعة مقيمة بالتكلفة وليست مصروفاً ولا تغير الربح.
               </div>

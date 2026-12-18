@@ -21,7 +21,7 @@ export interface NativeThermalPrinterPlugin {
   disconnect(): Promise<{ success: boolean }>;
   isConnected(): Promise<{ connected: boolean; deviceName?: string; address?: string; connectionType?: PrinterConnectionType }>;
   getSavedPrinter(): Promise<{ hasSaved: boolean; name?: string; address?: string; connectionType?: PrinterConnectionType }>;
-  printTestReceipt(): Promise<{ success: boolean }>;
+  printTestReceipt(options?: { centerName?: string }): Promise<{ success: boolean }>;
   printInvoice(options: {
     invoice: any;
     centerName?: string;
@@ -379,24 +379,13 @@ export class BluetoothThermalPrinter {
 
   /**
    * Test Print (طباعة اختبار حقيقية)
-   * Contains exact required text:
-   * مركز العطايا
-   * اختبار الطابعة
-   * Xprinter XP-P801A
-   * 123456789
-   * ABC
-   * العربية
-   * سكر
-   * زيت
-   * شاي
-   * المجموع
-   * اختبار ناجح
    */
-  static async printTestReceipt(centerName = 'مركز العطايا'): Promise<boolean> {
+  static async printTestReceipt(centerName = 'الصادق'): Promise<boolean> {
+    const resolvedName = centerName?.trim() || 'الصادق';
     // 1. Android Native Route (Draws Arabic Bitmap via StaticLayout and sends ESC/POS GS v 0 raster)
     if (this.isNativeAndroid()) {
       try {
-        const res = await NativeThermalPrinter.printTestReceipt();
+        const res = await NativeThermalPrinter.printTestReceipt({ centerName: resolvedName });
         return !!res && res.success;
       } catch (err) {
         console.error('Native test receipt error:', err);
@@ -405,7 +394,7 @@ export class BluetoothThermalPrinter {
     }
 
     // 2. Web fallback
-    console.info('Test receipt executed successfully for:', centerName);
+    console.info('Test receipt executed successfully for:', resolvedName);
     return true;
   }
 
@@ -431,10 +420,10 @@ export class BluetoothThermalPrinter {
         ...invoice,
         dateFormatted: formattedDate,
         paperWidth,
-        receiptFooter: settings.receiptFooter || 'شكراً لتعاملكم معنا - مركز العطايا',
+        receiptFooter: settings.receiptFooter || 'شكراً لتعاملكم معنا - الصادق',
         displaySummary,
       },
-      centerName: settings.centerName,
+      centerName: settings.centerName?.trim() || 'الصادق',
       centerAddress: settings.centerAddress,
       centerPhone: settings.centerPhone,
     };

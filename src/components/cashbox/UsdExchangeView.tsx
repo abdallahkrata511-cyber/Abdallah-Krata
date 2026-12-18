@@ -154,7 +154,7 @@ export const UsdExchangeView: React.FC<UsdExchangeViewProps> = ({
       <div className="glass-subcard p-4 rounded-2xl flex items-start gap-3 text-xs text-sky-900 dark:text-cyan-200">
         <AlertCircle className="w-5 h-5 text-cyan-500 shrink-0 mt-0.5" />
         <div className="space-y-0.5">
-          <span className="font-black block">قاعدة محاسبية في مركز العطايا:</span>
+          <span className="font-black block">قاعدة محاسبية في نظام الصادق:</span>
           <p className="text-slate-600 dark:text-slate-300">
             عملية شراء الدولار هي <strong>تحويل أصول نقدية بين رصيد الليرة ورصيد الدولار</strong> فقط، ولا تؤثر على الأرباح التشغيلية، ولا تعتبر مصاريف أو إيرادات. سعر الصرف المستخدم في كل عملية يثبت في سجله ولا يتغير بتغير سعر الصرف اليومي.
           </p>

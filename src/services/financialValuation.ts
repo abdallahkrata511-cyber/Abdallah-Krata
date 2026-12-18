@@ -794,14 +794,24 @@ export function computeTrueProjectValuation(
   }
 
   // Withdrawals Drilldowns
+  const ownerDisplayName = (settings.ownerName || '').trim() || 'صاحب المشروع';
+  const partnerDisplayName = (settings.partnerName || '').trim() || 'الشريك';
   const withdrawalsDrillItems: ValuationDrilldownRecord[] = [];
   for (const ctx of filteredCashTxs) {
     if (ctx.category === 'abdallah_withdrawal' || ctx.category === 'partner_withdrawal') {
+      const normalizedTitle =
+        ctx.title && ctx.title.trim() === 'سحب عبدالله'
+          ? `سحب ${ownerDisplayName}`
+          : ctx.title || (ctx.category === 'partner_withdrawal' ? `سحب ${partnerDisplayName}` : `سحب ${ownerDisplayName}`);
+      const normalizedParty =
+        ctx.category === 'abdallah_withdrawal' && (!ctx.person || ctx.person === 'عبدالله')
+          ? ownerDisplayName
+          : ctx.person;
       withdrawalsDrillItems.push({
         id: ctx.id,
-        title: ctx.title || (ctx.category === 'partner_withdrawal' ? 'سحب الشريك' : 'سحب عبدالله'),
+        title: normalizedTitle,
         date: ctx.date || ctx.createdAt,
-        counterparty: ctx.person,
+        counterparty: normalizedParty,
         originalAmount: ctx.amount,
         originalCurrency: ctx.currency,
         equivalentUSD: round2(toUSD(ctx.amount, ctx.currency)),
@@ -815,7 +825,7 @@ export function computeTrueProjectValuation(
       id: gw.id,
       title: `سحب بضاعة بالتكلفة: ${gw.productName}`,
       date: gw.date || gw.createdAt,
-      counterparty: gw.person === 'partner' ? settings.partnerName || 'الشريك' : 'عبدالله',
+      counterparty: gw.person === 'partner' ? partnerDisplayName : ownerDisplayName,
       originalAmount: gw.totalCost,
       originalCurrency: gw.currency,
       equivalentUSD: round2(toUSD(gw.totalCost, gw.currency)),

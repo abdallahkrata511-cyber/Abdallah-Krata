@@ -28,7 +28,7 @@ interface BluetoothPrinterModalProps {
 export const BluetoothPrinterModal: React.FC<BluetoothPrinterModalProps> = ({
   isOpen,
   onClose,
-  centerName = 'مركز العطايا',
+  centerName = 'الصادق',
 }) => {
   const [connectionMode, setConnectionMode] = useState<PrinterConnectionType>('bluetooth');
   const [isConnected, setIsConnected] = useState(false);

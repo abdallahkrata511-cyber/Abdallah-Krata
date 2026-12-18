@@ -533,13 +533,14 @@ public class ThermalPrinterPlugin extends Plugin {
 
     @PluginMethod
     public void printTestReceipt(PluginCall call) {
+        String centerName = call.getString("centerName", "الصادق");
         new Thread(() -> {
             try {
                 if (!ensureConnected(call)) {
                     return;
                 }
 
-                Bitmap testBitmap = EscPosRasterHelper.createTestReceiptBitmap();
+                Bitmap testBitmap = EscPosRasterHelper.createTestReceiptBitmap(centerName);
                 byte[] rasterBytes = EscPosRasterHelper.bitmapToEscPosRaster(testBitmap);
 
                 writeToActivePrinter(rasterBytes);
@@ -562,7 +563,7 @@ public class ThermalPrinterPlugin extends Plugin {
             return;
         }
 
-        String centerName = call.getString("centerName", "مركز العطايا لتوزيع المواد الغذائية");
+        String centerName = call.getString("centerName", "الصادق");
         String centerAddress = call.getString("centerAddress", "");
         String centerPhone = call.getString("centerPhone", "");
 

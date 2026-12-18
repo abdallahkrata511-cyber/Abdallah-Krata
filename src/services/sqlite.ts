@@ -1148,7 +1148,7 @@ export class SqliteService {
     let backupVerified = false;
     if (productList.length > 0 || batchList.length > 0 || invoiceList.length > 0 || purchaseList.length > 0) {
       const preMigrationBackup = JSON.stringify({
-        appName: 'مركز العطايا لتوزيع المواد الغذائية',
+        appName: 'الصادق',
         backupVersion: '2.4.0',
         databaseVersion: 3,
         preMigrationBackupForVersion: 4,
@@ -1276,7 +1276,7 @@ export class SqliteService {
     // 1. Pre-migration safety backup for suppliers & transactions before schema/record enrichment
     if (existingSuppliers.length > 0 || existingSupplierTxs.length > 0) {
       const safetyPayload = JSON.stringify({
-        appName: 'مركز العطايا لتوزيع المواد الغذائية',
+        appName: 'الصادق',
         preMigrationBackupForVersion: 5,
         createdAt: new Date().toISOString(),
         suppliers: existingSuppliers,
@@ -1385,7 +1385,7 @@ export class SqliteService {
       existingOtherPayments.length > 0
     ) {
       const safetyPayload = JSON.stringify({
-        appName: 'مركز العطايا لتوزيع المواد الغذائية',
+        appName: 'الصادق',
         preMigrationBackupForVersion: 6,
         createdAt: new Date().toISOString(),
         personalDebts: existingPersonalDebts,
@@ -1534,7 +1534,7 @@ export class SqliteService {
 
     // 1. Pre-migration safety backup before altering/promoting existing debt rows
     const safetyPayload = JSON.stringify({
-      appName: 'مركز العطايا لتوزيع المواد الغذائية',
+      appName: 'الصادق',
       preMigrationBackupForVersion: 7,
       createdAt: new Date().toISOString(),
       personalDebts: existingPersonalDebts,
@@ -1795,7 +1795,7 @@ export class SqliteService {
       (suppliers && suppliers.length > 0)
     ) {
       const preV10Backup = JSON.stringify({
-        appName: 'مركز العطايا',
+        appName: 'الصادق',
         databaseVersion: 9,
         preMigrationBackupForVersion: 10,
         createdAt: new Date().toISOString(),
@@ -1861,7 +1861,7 @@ export class SqliteService {
       (suppliers && suppliers.length > 0)
     ) {
       const preV11Backup = JSON.stringify({
-        appName: 'مركز العطايا',
+        appName: 'الصادق',
         databaseVersion: 10,
         preMigrationBackupForVersion: 11,
         createdAt: new Date().toISOString(),
@@ -2365,7 +2365,7 @@ export class SqliteService {
           exp.id,
           exp.amount,
           exp.currency,
-          exp.person || 'عبدالله',
+          exp.person || 'صاحب المشروع',
           exp.category,
           exp.date,
           exp.paymentStatus || 'paid',

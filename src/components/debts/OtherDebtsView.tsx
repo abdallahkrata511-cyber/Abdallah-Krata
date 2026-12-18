@@ -356,7 +356,7 @@ export const OtherDebtsView: React.FC<OtherDebtsViewProps> = ({
       <div className="glass-subcard p-3.5 rounded-xl flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200 border-amber-500/25">
         <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
         <span>
-          <strong>الربط المحاسبي بالمشروع:</strong> الديون والالتزامات المسجلة هنا تخص <strong>مركز العطايا</strong>؛ فتدخل في الميزانية العامة وصافي قيمة المشروع، ولا تغيّر رصيد الصندوق عند التسجيل كرصيد افتتاحي أو التزام بدون صندوق، ولا تُحسب كمصاريف أو أرباح أو رأس مال أو ديون موردين/عملاء.
+          <strong>الربط المحاسبي بالمشروع:</strong> الديون والالتزامات المسجلة هنا تخص <strong>المشروع والمتجر</strong>؛ فتدخل في الميزانية العامة وصافي قيمة المشروع، ولا تغيّر رصيد الصندوق عند التسجيل كرصيد افتتاحي أو التزام بدون صندوق، ولا تُحسب كمصاريف أو أرباح أو رأس مال أو ديون موردين/عملاء.
         </span>
       </div>
 

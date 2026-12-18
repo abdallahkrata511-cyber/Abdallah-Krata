@@ -34,6 +34,7 @@ interface BottomNavigationProps {
   onChangeTab?: (tab: ActiveTab) => void;
   onOpenNewInvoice?: () => void;
   onOpenSettings?: () => void;
+  hasPartner?: boolean;
 }
 
 export const BottomNavigation: React.FC<BottomNavigationProps> = ({
@@ -43,6 +44,7 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
   onChangeTab,
   onOpenNewInvoice,
   onOpenSettings,
+  hasPartner = true,
 }) => {
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   const [isQuickActionsOpen, setIsQuickActionsOpen] = useState(false);
@@ -116,7 +118,7 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
     {
       id: 'expenses' as ActiveTab,
       label: 'المصاريف التشغيلية',
-      subtitle: 'الوقود، الإيجار، وتكاليف مركز العطايا',
+      subtitle: 'الوقود، الإيجار، وتكاليف التشغيل اليومية',
       icon: Coins,
       color: 'bg-rose-500/10 text-rose-600 dark:text-rose-400',
     },
@@ -134,13 +136,17 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
       icon: TrendingUp,
       color: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
     },
-    {
-      id: 'partners' as ActiveTab,
-      label: 'الشركاء ورأس المال',
-      subtitle: 'إدارة رأس مال الشريك والمسحوبات الجارية',
-      icon: Handshake,
-      color: 'bg-purple-500/10 text-purple-600 dark:text-purple-400',
-    },
+    ...(hasPartner
+      ? [
+          {
+            id: 'partners' as ActiveTab,
+            label: 'الشركاء ورأس المال',
+            subtitle: 'إدارة رأس مال الشريك والمسحوبات الجارية',
+            icon: Handshake,
+            color: 'bg-purple-500/10 text-purple-600 dark:text-purple-400',
+          },
+        ]
+      : []),
     {
       id: 'usd_exchange' as ActiveTab,
       label: 'شراء وتصريف الدولار',
@@ -158,7 +164,7 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
     {
       id: 'personal_debts' as ActiveTab,
       label: 'ديوني الشخصية والتزاماتها للمشروع',
-      subtitle: 'أرصدة افتتاحية وديون شخصية تابعة لمركز العطايا',
+      subtitle: 'أرصدة افتتاحية وديون شخصية تابعة للمشروع',
       icon: UserMinus,
       color: 'bg-orange-500/10 text-orange-600 dark:text-orange-400',
     },
@@ -594,7 +600,7 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
                 <div className="flex items-center gap-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-cyan-400" />
                   <h3 className="text-base font-black text-slate-900 dark:text-white font-display">
-                    أقسام مركز العطايا
+                    أقسام تطبيق الصادق
                   </h3>
                 </div>
                 <button
@@ -665,7 +671,7 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
                     className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold text-xs transition active:scale-95 cursor-pointer font-display"
                   >
                     <SettingsIcon className="w-4 h-4 text-cyan-500" />
-                    <span>إعدادات المركز وطابعة البلوتوث والنسخ الاحتياطي</span>
+                    <span>إعدادات المتجر وطابعة البلوتوث والنسخ الاحتياطي</span>
                   </button>
                 )}
               </div>

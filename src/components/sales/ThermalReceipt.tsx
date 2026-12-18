@@ -692,7 +692,7 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
 
         {/* Receipt Footer */}
         <div className="mt-4 pt-3 border-t border-dashed border-slate-400 text-center text-[11px] text-slate-600">
-          <p>{settings.receiptFooter || 'شكراً لتعاملكم معنا - مركز العطايا'}</p>
+          <p>{settings.receiptFooter || 'شكراً لتعاملكم معنا - الصادق'}</p>
         </div>
       </div>
 

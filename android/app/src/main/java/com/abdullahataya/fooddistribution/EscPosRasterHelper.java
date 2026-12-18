@@ -92,20 +92,13 @@ public class EscPosRasterHelper {
     }
 
     /**
-     * Builds the exact Test Receipt specified in requirements:
-     * مركز العطايا
-     * اختبار الطابعة
-     * Xprinter XP-P801A
-     * 123456789
-     * ABC
-     * العربية
-     * سكر
-     * زيت
-     * شاي
-     * المجموع
-     * اختبار ناجح
+     * Builds the Test Receipt Bitmap for ESC/POS thermal printers.
      */
     public static Bitmap createTestReceiptBitmap() {
+        return createTestReceiptBitmap("الصادق");
+    }
+
+    public static Bitmap createTestReceiptBitmap(String centerName) {
         int width = PAPER_WIDTH_80MM_DOTS;
         // Pre-calculate needed height
         int estimatedHeight = 650;
@@ -134,8 +127,9 @@ public class EscPosRasterHelper {
 
         int y = 30;
 
-        // Header: مركز العطايا
-        y = drawCenteredText(canvas, "مركز العطايا", titlePaint, width, y) + 10;
+        // Header: اسم المتجر أو الصادق
+        String testHeader = (centerName != null && !centerName.trim().isEmpty()) ? centerName.trim() : "الصادق";
+        y = drawCenteredText(canvas, testHeader, titlePaint, width, y) + 10;
         // اختبار الطابعة
         y = drawCenteredText(canvas, "اختبار الطابعة", subtitlePaint, width, y) + 10;
         // Xprinter XP-P801A
@@ -228,7 +222,7 @@ public class EscPosRasterHelper {
         int y = 25;
 
         // 1. Center Name
-        String nameStr = centerName != null && !centerName.isEmpty() ? centerName : "مركز العطايا لتوزيع المواد الغذائية";
+        String nameStr = centerName != null && !centerName.trim().isEmpty() ? centerName.trim() : "الصادق";
         y = drawCenteredText(canvas, nameStr, headerPaint, width, y) + 8;
 
         if (centerAddress != null && !centerAddress.isEmpty()) {

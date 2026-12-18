@@ -38,18 +38,25 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   const [selectedPersonFilter, setSelectedPersonFilter] = useState<string>('all');
   const [deleteExpenseTarget, setDeleteExpenseTarget] = useState<Expense | null>(null);
 
+  const ownerName = (settings.ownerName || '').trim() || 'صاحب المشروع';
+  const normalizeExpensePerson = (p?: string) => {
+    const trimmed = (p || '').trim();
+    if (!trimmed || trimmed === 'عبدالله' || trimmed === 'صاحب المشروع') return ownerName;
+    return trimmed;
+  };
+
   // Form State
   const [amount, setAmount] = useState<number>(0);
   const [currency, setCurrency] = useState<Currency>(settings.baseCurrency);
   const [paymentStatus, setPaymentStatus] = useState<'paid' | 'accrued'>('paid');
-  const [person, setPerson] = useState<string>('عبدالله');
+  const [person, setPerson] = useState<string>(ownerName);
   const [customPerson, setCustomPerson] = useState<string>('');
   const [isCustomPerson, setIsCustomPerson] = useState<boolean>(false);
   const [category, setCategory] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
-  const quickPersons = ['عبدالله'];
+  const quickPersons = [ownerName];
   const commonCategories = [
     'بنزين سيارة التوزيع',
     'صيانة وتغيير زيت',
@@ -65,7 +72,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     setAmount(0);
     setCurrency(settings.baseCurrency);
     setPaymentStatus('paid');
-    setPerson('عبدالله');
+    setPerson(ownerName);
     setIsCustomPerson(false);
     setCustomPerson('');
     setCategory('');
@@ -105,8 +112,8 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   // Filter expenses
   const filteredExpenses = useMemo(() => {
     if (selectedPersonFilter === 'all') return expenses;
-    return expenses.filter((e) => e.person === selectedPersonFilter);
-  }, [expenses, selectedPersonFilter]);
+    return expenses.filter((e) => normalizeExpensePerson(e.person) === selectedPersonFilter);
+  }, [expenses, selectedPersonFilter, ownerName]);
 
   // Total Expenses in base currency
   const totalExpensesSYP = useMemo(() => {
@@ -192,7 +199,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="px-2 py-0.5 bg-cyan-500/15 text-sky-700 dark:text-cyan-300 font-bold text-xs rounded border border-cyan-500/25 flex items-center gap-1">
                       <User className="w-3 h-3" />
-                      <span>{exp.person}</span>
+                      <span>{normalizeExpensePerson(exp.person)}</span>
                     </span>
                     <h4 className="font-black text-sm text-slate-900 dark:text-slate-100 truncate">
                       {exp.category}
@@ -304,16 +311,16 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setPerson('عبدالله');
+                  setPerson(ownerName);
                   setIsCustomPerson(false);
                 }}
                 className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                  !isCustomPerson && person === 'عبدالله'
+                  !isCustomPerson && person === ownerName
                     ? 'bg-cyan-500/15 border-cyan-500 text-sky-800 dark:text-cyan-200 shadow-xs'
                     : 'glass-subcard text-slate-700 dark:text-slate-300'
                 }`}
               >
-                عبدالله
+                {ownerName}
               </button>
               <button
                 type="button"

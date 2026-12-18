@@ -27,7 +27,11 @@ export const GoodsWithdrawalModal: React.FC<GoodsWithdrawalModalProps> = ({
   products,
   onSuccess,
 }) => {
-  const [person, setPerson] = useState<'abdallah' | 'partner'>('partner');
+  const hasPartner = Boolean(settings.hasPartner);
+  const ownerName = (settings.ownerName || '').trim() || 'صاحب المشروع';
+  const partnerLabel = (settings.partnerName || '').trim() || 'الشريك';
+
+  const [person, setPerson] = useState<'abdallah' | 'partner'>(hasPartner ? 'partner' : 'abdallah');
   const [productId, setProductId] = useState<string>(products[0]?.id || '');
   const [cartons, setCartons] = useState<number>(0);
   const [pieces, setPieces] = useState<number>(0);
@@ -37,6 +41,7 @@ export const GoodsWithdrawalModal: React.FC<GoodsWithdrawalModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
+      setPerson(hasPartner ? 'partner' : 'abdallah');
       setCartons(0);
       setPieces(0);
       setNotes('');
@@ -46,7 +51,7 @@ export const GoodsWithdrawalModal: React.FC<GoodsWithdrawalModalProps> = ({
         setProductId(products[0].id);
       }
     }
-  }, [isOpen, products, productId]);
+  }, [isOpen, products, productId, hasPartner]);
 
   if (!isOpen) return null;
 
@@ -100,7 +105,7 @@ export const GoodsWithdrawalModal: React.FC<GoodsWithdrawalModalProps> = ({
       <form onSubmit={handleSubmit} className="space-y-4 font-display">
         {/* Accounting explanation */}
         <div className="p-3.5 bg-amber-50 dark:bg-amber-950/30 rounded-2xl border border-amber-200 dark:border-amber-900/40 text-xs text-amber-900 dark:text-amber-300 leading-relaxed">
-          <strong>قاعدة محاسبة الشركاء:</strong> تخصم هذه البضاعة من المخزون <strong>بسعر التكلفة الصافي للمورد</strong> وتسجل ديناً في حساب المسحوبات الشخصية دون احتساب أي أرباح، مع الحفاظ على سلامة الصندوق.
+          <strong>قاعدة المحاسبة:</strong> تخصم هذه البضاعة من المخزون <strong>بسعر التكلفة الصافي للمورد</strong> وتسجل في حساب المسحوبات الشخصية دون احتساب أي أرباح، مع الحفاظ على سلامة الصندوق.
         </div>
 
         {formError && (
@@ -115,19 +120,21 @@ export const GoodsWithdrawalModal: React.FC<GoodsWithdrawalModalProps> = ({
           <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
             صاحب المسحوب <span className="text-red-500">*</span>
           </label>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => setPerson('partner')}
-              className={`p-3 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer ${
-                person === 'partner'
-                  ? 'bg-cyan-500/15 border-cyan-500 text-sky-800 dark:text-cyan-200 shadow-xs'
-                  : 'glass-subcard text-slate-700 dark:text-slate-300'
-              }`}
-            >
-              <User className="w-4 h-4" />
-              <span>{settings.partnerName || 'الشريك'} (رأس المال)</span>
-            </button>
+          <div className={`grid ${hasPartner ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
+            {hasPartner && (
+              <button
+                type="button"
+                onClick={() => setPerson('partner')}
+                className={`p-3 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer ${
+                  person === 'partner'
+                    ? 'bg-cyan-500/15 border-cyan-500 text-sky-800 dark:text-cyan-200 shadow-xs'
+                    : 'glass-subcard text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                <User className="w-4 h-4" />
+                <span>{partnerLabel} (رأس المال)</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -139,7 +146,7 @@ export const GoodsWithdrawalModal: React.FC<GoodsWithdrawalModalProps> = ({
               }`}
             >
               <User className="w-4 h-4" />
-              <span>عبدالله (مسحوب شخصي)</span>
+              <span>{ownerName} (مسحوب شخصي)</span>
             </button>
           </div>
         </div>

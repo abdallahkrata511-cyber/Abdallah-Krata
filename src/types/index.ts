@@ -13,7 +13,8 @@ export interface AppSettings {
   initialCashSYP?: number; // رصيد الصندوق الافتتاحي بالليرة السورية
   initialCashUSD?: number; // رصيد الصندوق الافتتاحي بالدولار
   hasPartner?: boolean; // هل يوجد شريك في المشروع
-  partnerName?: string; // اسم الشريك (مثل: أبو عمر)
+  ownerName?: string; // اسم صاحب المشروع / أمين الصندوق
+  partnerName?: string; // اسم الشريك
   partnerCapitalUSD?: number; // إجمالي رأس مال الشريك المسجل بالدولار
 }
 

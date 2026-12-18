@@ -48,6 +48,10 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
   onUpdateSettings,
   onRefreshData,
 }) => {
+  const hasPartner = Boolean(settings.hasPartner);
+  const ownerName = (settings.ownerName || '').trim() || 'صاحب المشروع';
+  const partnerLabel = (settings.partnerName || '').trim() || 'الشريك';
+
   // Filter state
   const [timeFilter, setTimeFilter] = useState<TimeFilter>('all');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
@@ -63,7 +67,7 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
   const [txAmount, setTxAmount] = useState<number>(0);
   const [txCurrency, setTxCurrency] = useState<Currency>(settings.baseCurrency);
   const [txTitle, setTxTitle] = useState<string>('');
-  const [txPerson, setTxPerson] = useState<string>('عبدالله');
+  const [txPerson, setTxPerson] = useState<string>(ownerName);
   const [txNotes, setTxNotes] = useState<string>('');
   const [txDate, setTxDate] = useState<string>(new Date().toISOString().slice(0, 10));
   const [txFormError, setTxFormError] = useState<string | null>(null);
@@ -129,11 +133,11 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
     setTxFormError(null);
 
     if (category === 'abdallah_withdrawal') {
-      setTxPerson('عبدالله');
+      setTxPerson(ownerName);
     } else if (category === 'partner_withdrawal') {
-      setTxPerson(settings.partnerName || 'الشريك');
+      setTxPerson(partnerLabel);
     } else {
-      setTxPerson('عبدالله');
+      setTxPerson(ownerName);
     }
 
     setIsAddModalOpen(true);
@@ -154,9 +158,9 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
       const isDeposit = modalCategory === 'capital_deposit';
       const fallbackTitle =
         modalCategory === 'abdallah_withdrawal'
-          ? 'سحب شخصي - عبدالله'
+          ? `سحب شخصي - ${ownerName}`
           : modalCategory === 'partner_withdrawal'
-          ? `سحب شخصي - ${settings.partnerName || 'الشريك'}`
+          ? `سحب شخصي - ${partnerLabel}`
           : modalCategory === 'special_expense'
           ? 'مصروف خاص (غير تشغيلي)'
           : 'إيداع نقدي في الصندوق / رأس مال';
@@ -337,17 +341,19 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
               className="btn-neon-primary flex items-center gap-1.5 px-3 py-2 rounded-2xl text-xs transition active:scale-95 cursor-pointer font-display"
             >
               <Plus className="w-4 h-4" />
-              <span>سحب عبدالله</span>
+              <span>سحب {ownerName}</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => handleOpenAddModal('partner_withdrawal')}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold transition shadow-xs active:scale-95 cursor-pointer font-display"
-            >
-              <Plus className="w-4 h-4" />
-              <span>سحب الشريك</span>
-            </button>
+            {hasPartner && (
+              <button
+                type="button"
+                onClick={() => handleOpenAddModal('partner_withdrawal')}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold transition shadow-xs active:scale-95 cursor-pointer font-display"
+              >
+                <Plus className="w-4 h-4" />
+                <span>سحب {partnerLabel}</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -476,12 +482,12 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
       </div>
 
       {/* Secondary Outflows Breakdown Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-        {/* Abdallah Withdrawals */}
+      <div className={`grid grid-cols-2 ${hasPartner ? 'sm:grid-cols-5' : 'sm:grid-cols-4'} gap-2.5`}>
+        {/* Owner Withdrawals */}
         <div className="p-3 rounded-xl bg-blue-50/50 dark:bg-blue-950/20 border border-blue-200/70 dark:border-blue-900/40">
           <div className="flex items-center gap-1.5 text-blue-900 dark:text-blue-300 text-xs font-bold">
             <User className="w-3.5 h-3.5 text-blue-600" />
-            <span>سحوبات عبدالله</span>
+            <span>سحوبات {ownerName}</span>
           </div>
           <div className="text-sm font-black font-mono text-slate-900 dark:text-slate-100 mt-1">
             {summary.abdallahWithdrawalsSYP.toLocaleString('en-US')}{' '}
@@ -495,21 +501,23 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
         </div>
 
         {/* Partner Withdrawals */}
-        <div className="p-3 rounded-xl bg-purple-50/50 dark:bg-purple-950/20 border border-purple-200/70 dark:border-purple-900/40">
-          <div className="flex items-center gap-1.5 text-purple-900 dark:text-purple-300 text-xs font-bold">
-            <Users className="w-3.5 h-3.5 text-purple-600" />
-            <span>سحب الشريك</span>
-          </div>
-          <div className="text-sm font-black font-mono text-slate-900 dark:text-slate-100 mt-1">
-            {summary.partnerWithdrawalsSYP.toLocaleString('en-US')}{' '}
-            <span className="text-[10px] text-slate-500">ل.س</span>
-          </div>
-          {summary.partnerWithdrawalsUSD > 0 && (
-            <div className="text-xs font-mono text-emerald-600 dark:text-emerald-400">
-              {summary.partnerWithdrawalsUSD.toLocaleString('en-US')} $
+        {hasPartner && (
+          <div className="p-3 rounded-xl bg-purple-50/50 dark:bg-purple-950/20 border border-purple-200/70 dark:border-purple-900/40">
+            <div className="flex items-center gap-1.5 text-purple-900 dark:text-purple-300 text-xs font-bold">
+              <Users className="w-3.5 h-3.5 text-purple-600" />
+              <span>سحب {partnerLabel}</span>
             </div>
-          )}
-        </div>
+            <div className="text-sm font-black font-mono text-slate-900 dark:text-slate-100 mt-1">
+              {summary.partnerWithdrawalsSYP.toLocaleString('en-US')}{' '}
+              <span className="text-[10px] text-slate-500">ل.س</span>
+            </div>
+            {summary.partnerWithdrawalsUSD > 0 && (
+              <div className="text-xs font-mono text-emerald-600 dark:text-emerald-400">
+                {summary.partnerWithdrawalsUSD.toLocaleString('en-US')} $
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Special Expenses */}
         <div className="p-3 rounded-xl bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-900/40">
@@ -848,7 +856,7 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
                         {item.person && (
                           <span className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold flex items-center gap-1">
                             <User className="w-3 h-3 text-slate-400" />
-                            {item.person}
+                            {item.person === 'عبدالله' ? ownerName : item.person.replace('أمين الصندوق (عبدالله)', `أمين الصندوق (${ownerName})`)}
                           </span>
                         )}
                       </div>
@@ -923,9 +931,9 @@ export const CashBoxView: React.FC<CashBoxViewProps> = ({
           modalCategory === 'capital_deposit'
             ? 'إيداع نقدي جديد في الصندوق'
             : modalCategory === 'abdallah_withdrawal'
-            ? 'تسجيل سحب شخصي - عبدالله'
+            ? `تسجيل سحب شخصي - ${ownerName}`
             : modalCategory === 'partner_withdrawal'
-            ? 'تسجيل سحب شخصي - الشريك'
+            ? `تسجيل سحب شخصي - ${partnerLabel}`
             : 'تسجيل مصروف خاص (شخصي)'
         }
         maxWidth="md"

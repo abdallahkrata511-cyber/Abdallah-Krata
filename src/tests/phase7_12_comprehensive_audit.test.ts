@@ -111,7 +111,7 @@ async function runPhases7to12Tests() {
   assert(backupJson.length > 50, 'Backup exported as valid non-empty JSON string');
 
   const parsed = JSON.parse(backupJson);
-  assert(parsed.appName?.includes('مركز العطايا'), 'Backup header confirms Al-Ataya center origin');
+  assert(parsed.appName?.includes('الصادق'), 'Backup header confirms Al-Sadiq origin');
   assert(Array.isArray(parsed.products), 'Backup contains products array');
   assert(Array.isArray(parsed.invoices), 'Backup contains invoices array');
   assert(Array.isArray(parsed.inventoryBatches), 'Backup contains inventoryBatches array');

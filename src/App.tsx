@@ -1,5 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import React, { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import { App as CapApp } from '@capacitor/app';
 import {
   Product,
@@ -19,26 +18,98 @@ import {
   popSectionTab,
   pushSectionTab,
 } from './services/backNavigation';
+import { LicensingService, LicenseState } from './services/licensing';
 import { BottomNavigation } from './components/layout/BottomNavigation';
-import { DashboardView } from './components/dashboard/DashboardView';
-import { CashBoxView } from './components/cashbox/CashBoxView';
-import { ProductsView } from './components/products/ProductsView';
-import { PurchasesView } from './components/purchases/PurchasesView';
-import { SalesView } from './components/sales/SalesView';
-import { CustomersView } from './components/customers/CustomersView';
-import { SuppliersView } from './components/suppliers/SuppliersView';
-import { ExpensesView } from './components/expenses/ExpensesView';
-import { PartnersView } from './components/partners/PartnersView';
-import { UsdExchangeView } from './components/cashbox/UsdExchangeView';
-import { ProfitsView } from './components/profits/ProfitsView';
-import { OtherDebtsView } from './components/debts/OtherDebtsView';
-import { PersonalDebtsView } from './components/debts/PersonalDebtsView';
-import { FinancialValuationView } from './components/valuation/FinancialValuationView';
-import { ReportsView } from './components/reports/ReportsView';
-import { ReturnsExchangesView } from './components/returns/ReturnsExchangesView';
-import { SettingsModal } from './components/settings/SettingsModal';
+
+// Code-split heavy section views & modals cleanly for instant startup & light memory footprint
+const DashboardView = lazy(() =>
+  import('./components/dashboard/DashboardView').then((m) => ({ default: m.DashboardView }))
+);
+const CashBoxView = lazy(() =>
+  import('./components/cashbox/CashBoxView').then((m) => ({ default: m.CashBoxView }))
+);
+const ProductsView = lazy(() =>
+  import('./components/products/ProductsView').then((m) => ({ default: m.ProductsView }))
+);
+const PurchasesView = lazy(() =>
+  import('./components/purchases/PurchasesView').then((m) => ({ default: m.PurchasesView }))
+);
+const SalesView = lazy(() =>
+  import('./components/sales/SalesView').then((m) => ({ default: m.SalesView }))
+);
+const CustomersView = lazy(() =>
+  import('./components/customers/CustomersView').then((m) => ({ default: m.CustomersView }))
+);
+const SuppliersView = lazy(() =>
+  import('./components/suppliers/SuppliersView').then((m) => ({ default: m.SuppliersView }))
+);
+const ExpensesView = lazy(() =>
+  import('./components/expenses/ExpensesView').then((m) => ({ default: m.ExpensesView }))
+);
+const PartnersView = lazy(() =>
+  import('./components/partners/PartnersView').then((m) => ({ default: m.PartnersView }))
+);
+const UsdExchangeView = lazy(() =>
+  import('./components/cashbox/UsdExchangeView').then((m) => ({ default: m.UsdExchangeView }))
+);
+const ProfitsView = lazy(() =>
+  import('./components/profits/ProfitsView').then((m) => ({ default: m.ProfitsView }))
+);
+const OtherDebtsView = lazy(() =>
+  import('./components/debts/OtherDebtsView').then((m) => ({ default: m.OtherDebtsView }))
+);
+const PersonalDebtsView = lazy(() =>
+  import('./components/debts/PersonalDebtsView').then((m) => ({ default: m.PersonalDebtsView }))
+);
+const FinancialValuationView = lazy(() =>
+  import('./components/valuation/FinancialValuationView').then((m) => ({
+    default: m.FinancialValuationView,
+  }))
+);
+const ReportsView = lazy(() =>
+  import('./components/reports/ReportsView').then((m) => ({ default: m.ReportsView }))
+);
+const ReturnsExchangesView = lazy(() =>
+  import('./components/returns/ReturnsExchangesView').then((m) => ({
+    default: m.ReturnsExchangesView,
+  }))
+);
+const SettingsModal = lazy(() =>
+  import('./components/settings/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
+const ActivationScreen = lazy(() =>
+  import('./components/licensing/ActivationScreen').then((m) => ({ default: m.ActivationScreen }))
+);
+const AlSadiqActivatorView = lazy(() =>
+  import('./components/licensing/AlSadiqActivatorView').then((m) => ({
+    default: m.AlSadiqActivatorView,
+  }))
+);
+
+const ViewLoadingFallback: React.FC = () => (
+  <div className="space-y-4 animate-pulse py-4" aria-busy="true">
+    <div className="h-24 rounded-3xl bg-slate-200/70 dark:bg-slate-800/40 border border-cyan-500/10" />
+    <div className="grid grid-cols-2 gap-3">
+      <div className="h-28 rounded-2xl bg-slate-200/70 dark:bg-slate-800/35" />
+      <div className="h-28 rounded-2xl bg-slate-200/70 dark:bg-slate-800/35" />
+    </div>
+    <div className="h-44 rounded-3xl bg-slate-200/70 dark:bg-slate-800/30" />
+  </div>
+);
+
+function detectActivatorRoute(): boolean {
+  if (typeof window === 'undefined') return false;
+  const search = new URLSearchParams(window.location.search);
+  return (
+    search.get('mode') === 'activator' ||
+    window.location.hash === '#activator' ||
+    window.location.hash.startsWith('#activator?')
+  );
+}
 
 export default function App() {
+  const [isActivatorMode, setIsActivatorMode] = useState<boolean>(() => detectActivatorRoute());
+
   // Section-based Navigation Stack for true Android Back Button behavior
   const [navStack, setNavStack] = useState<ActiveTab[]>(['dashboard']);
   const navStackRef = useRef<ActiveTab[]>(navStack);
@@ -48,13 +119,23 @@ export default function App() {
   // Core Data States
   const [products, setProducts] = useState<Product[]>(() => LocalDatabase.getProducts());
   const [invoices, setInvoices] = useState<Invoice[]>(() => LocalDatabase.getInvoices());
-  const [purchaseInvoices, setPurchaseInvoices] = useState<PurchaseInvoice[]>(() => LocalDatabase.getPurchaseInvoices());
+  const [purchaseInvoices, setPurchaseInvoices] = useState<PurchaseInvoice[]>(() =>
+    LocalDatabase.getPurchaseInvoices()
+  );
   const [customers, setCustomers] = useState<Customer[]>(() => LocalDatabase.getCustomers());
-  const [customerPayments, setCustomerPayments] = useState<CustomerPayment[]>(() => LocalDatabase.getCustomerPayments());
+  const [customerPayments, setCustomerPayments] = useState<CustomerPayment[]>(() =>
+    LocalDatabase.getCustomerPayments()
+  );
   const [suppliers, setSuppliers] = useState<Supplier[]>(() => LocalDatabase.getSuppliers());
-  const [supplierTransactions, setSupplierTransactions] = useState<SupplierTransaction[]>(() => LocalDatabase.getSupplierTransactions());
+  const [supplierTransactions, setSupplierTransactions] = useState<SupplierTransaction[]>(() =>
+    LocalDatabase.getSupplierTransactions()
+  );
   const [expenses, setExpenses] = useState<Expense[]>(() => LocalDatabase.getExpenses());
   const [settings, setSettings] = useState<AppSettings>(() => LocalDatabase.getSettings());
+
+  // Commercial Trial & Licensing Guard State
+  const [licenseState, setLicenseState] = useState<LicenseState | null>(null);
+  const [isActivationModalOpen, setIsActivationModalOpen] = useState(false);
 
   // Modal states
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -63,6 +144,62 @@ export default function App() {
   const [quickActionModal, setQuickActionModal] = useState<string | null>(null);
   const quickActionRef = useRef<string | null>(quickActionModal);
   quickActionRef.current = quickActionModal;
+
+  useEffect(() => {
+    const syncRoute = () => setIsActivatorMode(detectActivatorRoute());
+    window.addEventListener('hashchange', syncRoute);
+    window.addEventListener('popstate', syncRoute);
+    return () => {
+      window.removeEventListener('hashchange', syncRoute);
+      window.removeEventListener('popstate', syncRoute);
+    };
+  }, []);
+
+  const refreshLicenseGuard = useCallback(async () => {
+    const current = await LicensingService.getLicenseState();
+    setLicenseState(current);
+    // Optional non-blocking online refresh if API URL configured & device online
+    LicensingService.refreshLicenseOnlineNonBlocking().then((updated) => {
+      if (updated) {
+        setLicenseState(updated);
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (isActivatorMode) return;
+    refreshLicenseGuard();
+
+    const onWindowFocus = () => {
+      refreshLicenseGuard();
+    };
+    const onWindowOnline = () => {
+      refreshLicenseGuard();
+    };
+    window.addEventListener('focus', onWindowFocus);
+    window.addEventListener('online', onWindowOnline);
+
+    let appStateHandle: { remove?: () => void } | null = null;
+    CapApp.addListener('appStateChange', ({ isActive }) => {
+      if (isActive) {
+        refreshLicenseGuard();
+      }
+    })
+      .then((h) => {
+        appStateHandle = h;
+      })
+      .catch(() => {
+        // Web browser environment
+      });
+
+    return () => {
+      window.removeEventListener('focus', onWindowFocus);
+      window.removeEventListener('online', onWindowOnline);
+      if (appStateHandle?.remove) {
+        appStateHandle.remove();
+      }
+    };
+  }, [isActivatorMode, refreshLicenseGuard]);
 
   // Navigate to tab cleanly without accumulating stale cross-tab history
   const navigateToTab = useCallback((nextTab: ActiveTab, preserveParent: boolean = false) => {
@@ -82,7 +219,6 @@ export default function App() {
 
   // Unified LIFO back step: top modal/picker/drawer/subview -> section back -> root exit/minimize
   const performBackStep = useCallback((fromPopState: boolean = false) => {
-    // 1. Always close topmost open dialog/modal/picker/drawer/subview first
     if (backNavigation.dispatchTop()) {
       if (fromPopState && typeof window !== 'undefined' && window.history?.pushState) {
         if (backNavigation.hasHandlers() || navStackRef.current.length > 1) {
@@ -92,16 +228,19 @@ export default function App() {
       return true;
     }
 
-    // 2. Clear any pending quick action trigger
     if (quickActionRef.current) {
       setQuickActionModal(null);
-      if (fromPopState && typeof window !== 'undefined' && window.history?.pushState && navStackRef.current.length > 1) {
+      if (
+        fromPopState &&
+        typeof window !== 'undefined' &&
+        window.history?.pushState &&
+        navStackRef.current.length > 1
+      ) {
         window.history.pushState({ appGuard: true }, '', window.location.hash || '#dashboard');
       }
       return true;
     }
 
-    // 3. Pop section stack cleanly toward dashboard
     const { nextStack, didPop } = popSectionTab(navStackRef.current);
     if (didPop) {
       setNavStack(nextStack);
@@ -110,7 +249,11 @@ export default function App() {
         if (fromPopState && nextStack.length > 1 && window.history.pushState) {
           window.history.pushState({ appGuard: true, tab: targetTab }, '', `#${targetTab}`);
         } else {
-          window.history.replaceState({ appRoot: targetTab === 'dashboard', tab: targetTab }, '', `#${targetTab}`);
+          window.history.replaceState(
+            { appRoot: targetTab === 'dashboard', tab: targetTab },
+            '',
+            `#${targetTab}`
+          );
         }
       }
       return true;
@@ -121,6 +264,7 @@ export default function App() {
 
   // Single global setup for Hardware Back Button, Escape key, and Browser popstate
   useEffect(() => {
+    if (isActivatorMode) return;
     if (typeof window !== 'undefined' && window.history?.replaceState) {
       window.history.replaceState({ appRoot: true, tab: 'dashboard' }, '', '#dashboard');
     }
@@ -146,7 +290,6 @@ export default function App() {
         capBackHandle = await CapApp.addListener('backButton', () => {
           const handled = performBackStep(false);
           if (!handled) {
-            // Only minimize/exit when already on root dashboard with zero open overlays
             CapApp.minimizeApp();
           }
         });
@@ -163,7 +306,7 @@ export default function App() {
         capBackHandle.remove();
       }
     };
-  }, [performBackStep]);
+  }, [isActivatorMode, performBackStep]);
 
   // Reload all state from LocalDatabase
   const reloadData = useCallback(() => {
@@ -193,9 +336,7 @@ export default function App() {
   }, [settings.themeMode]);
 
   // Product actions
-  const handleAddProduct = (
-    p: Omit<Product, 'id' | 'createdAt' | 'updatedAt'>
-  ) => {
+  const handleAddProduct = (p: Omit<Product, 'id' | 'createdAt' | 'updatedAt'>) => {
     LocalDatabase.addProduct(p);
     reloadData();
   };
@@ -302,9 +443,7 @@ export default function App() {
     return res;
   };
 
-  const handleAddCustomerPayment = (
-    p: Omit<CustomerPayment, 'id' | 'createdAt'>
-  ) => {
+  const handleAddCustomerPayment = (p: Omit<CustomerPayment, 'id' | 'createdAt'>) => {
     LocalDatabase.addCustomerPayment(p);
     reloadData();
   };
@@ -463,202 +602,245 @@ export default function App() {
     }
   };
 
+  // Dedicated route for "مُفعِّل الصادق" (?mode=activator or #activator)
+  if (isActivatorMode) {
+    return (
+      <Suspense fallback={<div className="min-h-screen bg-[#060B16]" />}>
+        <AlSadiqActivatorView
+          onExit={() => {
+            if (typeof window !== 'undefined') {
+              const url = new URL(window.location.href);
+              url.searchParams.delete('mode');
+              url.hash = '#dashboard';
+              window.history.replaceState({}, '', url.toString());
+            }
+            setIsActivatorMode(false);
+          }}
+        />
+      </Suspense>
+    );
+  }
+
+  // Wait for LicenseGuard initial check
+  if (!licenseState) {
+    return (
+      <div
+        dir="rtl"
+        className="min-h-screen bg-[#060B16] text-slate-200 flex items-center justify-center font-display"
+      >
+        <div className="text-center space-y-2">
+          <div className="w-10 h-10 border-2 border-cyan-400 border-t-transparent rounded-full animate-spin mx-auto" />
+          <div className="text-xs font-bold text-cyan-300">جاري تشغيل نظام الصادق...</div>
+        </div>
+      </div>
+    );
+  }
+
+  // Expired or clock-tampered trial lock screen (preserves full backup export & accounting DB)
+  if (licenseState.isBlocked) {
+    return (
+      <Suspense fallback={<div className="min-h-screen bg-[#060B16]" />}>
+        <ActivationScreen
+          licenseState={licenseState}
+          settings={settings}
+          allowDismiss={false}
+          onActivated={(nextState) => setLicenseState(nextState)}
+        />
+      </Suspense>
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-slate-100 flex flex-col antialiased selection:bg-cyan-500/30 selection:text-cyan-200 font-display transition-colors duration-200">
-      {/* Main Content Area */}
+    <div className="min-h-screen bg-slate-50 dark:bg-[#060B16] text-slate-900 dark:text-slate-100 flex flex-col antialiased selection:bg-cyan-500/30 selection:text-cyan-200 font-display transition-colors duration-150">
+      {/* Main Content Area — Instant view rendering with React.lazy code-splitting */}
       <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 pt-4 pb-24">
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={currentTab}
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.16, ease: 'easeOut' }}
-          >
-            {currentTab === 'dashboard' && (
-              <DashboardView
-                products={products}
-                invoices={invoices}
-                customers={customers}
-                suppliers={suppliers}
-                expenses={expenses}
-                settings={settings}
-                onNavigate={handleNavigate}
-                onDataReload={reloadData}
-                getCustomerBalance={getCustomerBalance}
-                getSupplierBalance={getSupplierBalance}
-              />
-            )}
+        <Suspense fallback={<ViewLoadingFallback />}>
+          {currentTab === 'dashboard' && (
+            <DashboardView
+              products={products}
+              invoices={invoices}
+              customers={customers}
+              suppliers={suppliers}
+              expenses={expenses}
+              settings={settings}
+              onNavigate={handleNavigate}
+              onDataReload={reloadData}
+              onOpenSettings={() => setIsSettingsOpen(true)}
+              getCustomerBalance={getCustomerBalance}
+              getSupplierBalance={getSupplierBalance}
+            />
+          )}
 
-            {currentTab === 'profits' && (
-              <ProfitsView
-                invoices={invoices}
-                expenses={expenses}
-                settings={settings}
-                products={products}
-              />
-            )}
+          {currentTab === 'profits' && (
+            <ProfitsView
+              invoices={invoices}
+              expenses={expenses}
+              settings={settings}
+              products={products}
+            />
+          )}
 
-            {currentTab === 'cashbox' && (
-              <CashBoxView
-                settings={settings}
-                onUpdateSettings={handleSaveSettings}
-                onRefreshData={reloadData}
-              />
-            )}
+          {currentTab === 'cashbox' && (
+            <CashBoxView
+              settings={settings}
+              onUpdateSettings={handleSaveSettings}
+              onRefreshData={reloadData}
+            />
+          )}
 
-            {currentTab === 'usd_exchange' && (
-              <UsdExchangeView
-                settings={settings}
-                onUpdateSettings={handleSaveSettings}
-                onRefreshData={reloadData}
-              />
-            )}
+          {currentTab === 'usd_exchange' && (
+            <UsdExchangeView
+              settings={settings}
+              onUpdateSettings={handleSaveSettings}
+              onRefreshData={reloadData}
+            />
+          )}
 
-            {currentTab === 'partners' && (
-              <PartnersView
-                settings={settings}
-                products={products}
-                onUpdateSettings={handleSaveSettings}
-                onRefreshData={reloadData}
-              />
-            )}
+          {currentTab === 'partners' && (
+            <PartnersView
+              settings={settings}
+              products={products}
+              onUpdateSettings={handleSaveSettings}
+              onRefreshData={reloadData}
+              onOpenSettings={() => setIsSettingsOpen(true)}
+              onNavigateBack={() => navigateToTab('dashboard')}
+            />
+          )}
 
-            {currentTab === 'products' && (
-              <ProductsView
-                products={products}
-                settings={settings}
-                onAddProduct={handleAddProduct}
-                onUpdateProduct={handleUpdateProduct}
-                onDeleteProduct={handleDeleteProduct}
-                onUpdateStock={handleUpdateStock}
-                isAddModalOpenInitially={quickActionModal === 'add-product'}
-                onCloseInitialModal={() => setQuickActionModal(null)}
-              />
-            )}
+          {currentTab === 'products' && (
+            <ProductsView
+              products={products}
+              settings={settings}
+              onAddProduct={handleAddProduct}
+              onUpdateProduct={handleUpdateProduct}
+              onDeleteProduct={handleDeleteProduct}
+              onUpdateStock={handleUpdateStock}
+              isAddModalOpenInitially={quickActionModal === 'add-product'}
+              onCloseInitialModal={() => setQuickActionModal(null)}
+            />
+          )}
 
-            {currentTab === 'purchases' && (
-              <PurchasesView
-                purchaseInvoices={purchaseInvoices}
-                products={products}
-                suppliers={suppliers}
-                settings={settings}
-                onCreatePurchaseInvoice={handleCreatePurchaseInvoice}
-                onUpdatePurchaseInvoice={handleUpdatePurchaseInvoice}
-                onDeletePurchaseInvoice={handleDeletePurchaseInvoice}
-                getSupplierBalance={getSupplierBalance}
-                onDataReload={reloadData}
-                isCreateModalOpenInitially={quickActionModal === 'new-purchase'}
-                onCloseInitialModal={() => setQuickActionModal(null)}
-              />
-            )}
+          {currentTab === 'purchases' && (
+            <PurchasesView
+              purchaseInvoices={purchaseInvoices}
+              products={products}
+              suppliers={suppliers}
+              settings={settings}
+              onCreatePurchaseInvoice={handleCreatePurchaseInvoice}
+              onUpdatePurchaseInvoice={handleUpdatePurchaseInvoice}
+              onDeletePurchaseInvoice={handleDeletePurchaseInvoice}
+              getSupplierBalance={getSupplierBalance}
+              onDataReload={reloadData}
+              isCreateModalOpenInitially={quickActionModal === 'new-purchase'}
+              onCloseInitialModal={() => setQuickActionModal(null)}
+            />
+          )}
 
-            {currentTab === 'sales' && (
-              <SalesView
-                invoices={invoices}
-                products={products}
-                customers={customers}
-                settings={settings}
-                onCreateInvoice={handleCreateInvoice}
-                onUpdateInvoice={handleUpdateInvoice}
-                onDeleteInvoice={handleDeleteInvoice}
-                onDataReload={reloadData}
-                isCreateModalOpenInitially={quickActionModal === 'new-invoice'}
-                onCloseInitialModal={() => setQuickActionModal(null)}
-              />
-            )}
+          {currentTab === 'sales' && (
+            <SalesView
+              invoices={invoices}
+              products={products}
+              customers={customers}
+              settings={settings}
+              onCreateInvoice={handleCreateInvoice}
+              onUpdateInvoice={handleUpdateInvoice}
+              onDeleteInvoice={handleDeleteInvoice}
+              onDataReload={reloadData}
+              isCreateModalOpenInitially={quickActionModal === 'new-invoice'}
+              onCloseInitialModal={() => setQuickActionModal(null)}
+            />
+          )}
 
-            {currentTab === 'returns' && (
-              <ReturnsExchangesView
-                settings={settings}
-                invoices={invoices}
-                purchaseInvoices={purchaseInvoices}
-                products={products}
-                onDataReload={reloadData}
-              />
-            )}
+          {currentTab === 'returns' && (
+            <ReturnsExchangesView
+              settings={settings}
+              invoices={invoices}
+              purchaseInvoices={purchaseInvoices}
+              products={products}
+              onDataReload={reloadData}
+            />
+          )}
 
-            {currentTab === 'reports' && (
-              <ReportsView
-                invoices={invoices}
-                products={products}
-                customers={customers}
-                settings={settings}
-              />
-            )}
+          {currentTab === 'reports' && (
+            <ReportsView
+              invoices={invoices}
+              products={products}
+              customers={customers}
+              settings={settings}
+            />
+          )}
 
-            {currentTab === 'customers' && (
-              <CustomersView
-                customers={customers}
-                invoices={invoices}
-                payments={customerPayments}
-                settings={settings}
-                onAddCustomer={handleAddCustomer}
-                onUpdateCustomer={handleUpdateCustomer}
-                onDeleteCustomer={handleDeleteCustomer}
-                onAddPayment={handleAddCustomerPayment}
-                onDeletePayment={handleDeleteCustomerPayment}
-                getCustomerBalance={getCustomerBalance}
-                isAddModalOpenInitially={quickActionModal === 'add-customer'}
-                isPaymentModalOpenInitially={quickActionModal === 'customer-payment'}
-                onCloseInitialModal={() => setQuickActionModal(null)}
-              />
-            )}
+          {currentTab === 'customers' && (
+            <CustomersView
+              customers={customers}
+              invoices={invoices}
+              payments={customerPayments}
+              settings={settings}
+              onAddCustomer={handleAddCustomer}
+              onUpdateCustomer={handleUpdateCustomer}
+              onDeleteCustomer={handleDeleteCustomer}
+              onAddPayment={handleAddCustomerPayment}
+              onDeletePayment={handleDeleteCustomerPayment}
+              getCustomerBalance={getCustomerBalance}
+              isAddModalOpenInitially={quickActionModal === 'add-customer'}
+              isPaymentModalOpenInitially={quickActionModal === 'customer-payment'}
+              onCloseInitialModal={() => setQuickActionModal(null)}
+            />
+          )}
 
-            {currentTab === 'suppliers' && (
-              <SuppliersView
-                suppliers={suppliers}
-                transactions={supplierTransactions}
-                purchaseInvoices={purchaseInvoices}
-                settings={settings}
-                onAddSupplier={handleAddSupplier}
-                onUpdateSupplier={handleUpdateSupplier}
-                onDeleteSupplier={handleDeleteSupplier}
-                onAddTransaction={handleAddSupplierTransaction}
-                onAddDualPayment={handleAddSupplierDualPayment}
-                onAddCurrencySettlement={handleAddSupplierCurrencySettlement}
-                onUpdateTransaction={handleUpdateSupplierTransaction}
-                onDeleteTransaction={handleDeleteSupplierTransaction}
-                onDeleteTransactions={handleDeleteSupplierTransactions}
-                getSupplierBalance={getSupplierBalance}
-              />
-            )}
+          {currentTab === 'suppliers' && (
+            <SuppliersView
+              suppliers={suppliers}
+              transactions={supplierTransactions}
+              purchaseInvoices={purchaseInvoices}
+              settings={settings}
+              onAddSupplier={handleAddSupplier}
+              onUpdateSupplier={handleUpdateSupplier}
+              onDeleteSupplier={handleDeleteSupplier}
+              onAddTransaction={handleAddSupplierTransaction}
+              onAddDualPayment={handleAddSupplierDualPayment}
+              onAddCurrencySettlement={handleAddSupplierCurrencySettlement}
+              onUpdateTransaction={handleUpdateSupplierTransaction}
+              onDeleteTransaction={handleDeleteSupplierTransaction}
+              onDeleteTransactions={handleDeleteSupplierTransactions}
+              getSupplierBalance={getSupplierBalance}
+            />
+          )}
 
-            {currentTab === 'other_debts' && (
-              <OtherDebtsView
-                settings={settings}
-                onRefreshData={reloadData}
-              />
-            )}
+          {currentTab === 'other_debts' && (
+            <OtherDebtsView
+              settings={settings}
+              onRefreshData={reloadData}
+            />
+          )}
 
-            {currentTab === 'personal_debts' && (
-              <PersonalDebtsView
-                settings={settings}
-                onRefreshData={reloadData}
-              />
-            )}
+          {currentTab === 'personal_debts' && (
+            <PersonalDebtsView
+              settings={settings}
+              onRefreshData={reloadData}
+            />
+          )}
 
-            {currentTab === 'financial_valuation' && (
-              <FinancialValuationView
-                settings={settings}
-                onRefreshData={reloadData}
-                onNavigate={handleNavigate}
-              />
-            )}
+          {currentTab === 'financial_valuation' && (
+            <FinancialValuationView
+              settings={settings}
+              onRefreshData={reloadData}
+              onNavigate={handleNavigate}
+            />
+          )}
 
-            {currentTab === 'expenses' && (
-              <ExpensesView
-                expenses={expenses}
-                settings={settings}
-                onAddExpense={handleAddExpense}
-                onSettleExpense={handleSettleExpense}
-                onDeleteExpense={handleDeleteExpense}
-                isAddModalOpenInitially={quickActionModal === 'add-expense'}
-                onCloseInitialModal={() => setQuickActionModal(null)}
-              />
-            )}
-          </motion.div>
-        </AnimatePresence>
+          {currentTab === 'expenses' && (
+            <ExpensesView
+              expenses={expenses}
+              settings={settings}
+              onAddExpense={handleAddExpense}
+              onSettleExpense={handleSettleExpense}
+              onDeleteExpense={handleDeleteExpense}
+              isAddModalOpenInitially={quickActionModal === 'add-expense'}
+              onCloseInitialModal={() => setQuickActionModal(null)}
+            />
+          )}
+        </Suspense>
       </main>
 
       {/* Bottom Navigation for Phone / Mobile UX */}
@@ -670,16 +852,43 @@ export default function App() {
           setQuickActionModal('new-invoice');
         }}
         onOpenSettings={() => setIsSettingsOpen(true)}
+        hasPartner={Boolean(settings.hasPartner)}
       />
 
       {/* Settings & Backup Modal */}
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        settings={settings}
-        onSaveSettings={handleSaveSettings}
-        onDataReload={reloadData}
-      />
+      {isSettingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsModal
+            isOpen={isSettingsOpen}
+            onClose={() => setIsSettingsOpen(false)}
+            settings={settings}
+            onSaveSettings={handleSaveSettings}
+            onDataReload={reloadData}
+            licenseBadgeText={licenseState.badgeText}
+            isLicensed={licenseState.isLicensed}
+            onOpenActivation={() => {
+              setIsSettingsOpen(false);
+              setIsActivationModalOpen(true);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {/* Optional License Activation Dialog during Trial or Licensed View */}
+      {isActivationModalOpen && (
+        <Suspense fallback={null}>
+          <ActivationScreen
+            licenseState={licenseState}
+            settings={settings}
+            allowDismiss
+            onClose={() => setIsActivationModalOpen(false)}
+            onActivated={(nextState) => {
+              setLicenseState(nextState);
+              setIsActivationModalOpen(false);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

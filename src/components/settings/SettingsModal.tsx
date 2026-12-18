@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   Settings,
   Save,
@@ -10,6 +10,8 @@ import {
   ShieldCheck,
   Sun,
   Moon,
+  KeyRound,
+  UserCheck,
 } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { Share } from '@capacitor/share';
@@ -26,6 +28,9 @@ interface SettingsModalProps {
   settings: AppSettings;
   onSaveSettings: (settings: AppSettings) => void;
   onDataReload: () => void;
+  licenseBadgeText?: string;
+  isLicensed?: boolean;
+  onOpenActivation?: () => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -34,22 +39,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   onSaveSettings,
   onDataReload,
+  licenseBadgeText,
+  isLicensed,
+  onOpenActivation,
 }) => {
   const [formData, setFormData] = useState<AppSettings>({ ...settings });
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
   const [isBtModalOpen, setIsBtModalOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    if (isOpen) {
+      setFormData({
+        ...settings,
+        ownerName: settings.ownerName || 'صاحب المشروع',
+      });
+    }
+  }, [isOpen, settings]);
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    onSaveSettings(formData);
+    onSaveSettings({
+      ...formData,
+      centerName: (formData.centerName || '').trim(),
+      ownerName: (formData.ownerName || '').trim() || 'صاحب المشروع',
+      partnerName: (formData.partnerName || '').trim(),
+    });
     onClose();
   };
 
   const handleExportBackup = async () => {
     try {
       const jsonStr = LocalDatabase.exportBackup();
-      const fileName = `AlAtaya_Backup_${new Date().toISOString().slice(0, 10)}.json`;
+      const fileName = `AlSadiq_Backup_${new Date().toISOString().slice(0, 10)}.json`;
+      const storeLabel = (settings.centerName || '').trim() || 'الصادق';
 
       if (Capacitor.isNativePlatform()) {
         try {
@@ -60,8 +83,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             encoding: Encoding.UTF8,
           });
           await Share.share({
-            title: 'نسخة احتياطية - مركز العطايا',
-            text: `نسخة احتياطية لقاعدة بيانات ${settings.centerName || 'مركز العطايا'} (${new Date().toLocaleDateString('ar-SY')})`,
+            title: 'نسخة احتياطية - تطبيق الصادق',
+            text: `نسخة احتياطية لقاعدة بيانات ${storeLabel} (${new Date().toLocaleDateString('ar-SY')})`,
             url: writeRes.uri,
             dialogTitle: 'مشاركة أو حفظ النسخة الاحتياطية',
           });
@@ -114,22 +137,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       <Modal
         isOpen={isOpen}
         onClose={onClose}
-        title="إعدادات المركز وقاعدة البيانات"
+        title="إعدادات المتجر والنظام — الصادق"
         maxWidth="max-w-lg"
       >
         <form onSubmit={handleSave} className="space-y-4 text-slate-800 dark:text-slate-200 font-display text-right">
-          {/* Center Name */}
+          {/* Store Name (separate from fixed product brand الصادق) */}
           <div>
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-              اسم المركز التجاري / الشركة
+              اسم المتجر أو الشركة (يظهر في الفواتير والتقارير)
             </label>
             <input
               type="text"
-              required
-              value={formData.centerName}
+              value={formData.centerName || ''}
               onChange={(e) => setFormData({ ...formData, centerName: e.target.value })}
+              placeholder="مثال: سوبرماركت النور / تجارة المواد الغذائية (اختياري)"
               className="glass-input w-full h-11 px-3.5 rounded-xl text-sm font-semibold"
             />
+          </div>
+
+          {/* Owner / Cashier Name */}
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              اسم صاحب المشروع / أمين الصندوق
+            </label>
+            <div className="relative">
+              <input
+                type="text"
+                value={formData.ownerName ?? ''}
+                onChange={(e) => setFormData({ ...formData, ownerName: e.target.value })}
+                placeholder="صاحب المشروع"
+                className="glass-input w-full h-11 px-3.5 rounded-xl text-sm font-semibold"
+              />
+            </div>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
+              يظهر هذا الاسم في الصندوق والمسحوبات والتقارير بدلاً من أي اسم ثابت.
+            </p>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -247,21 +289,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="flex items-center justify-between">
                 <div>
                   <span className="text-xs font-bold text-slate-800 dark:text-slate-200 block">
-                    الشريك وحساب رأس المال:
+                    نظام الشريك وحركات رأس المال:
                   </span>
                   <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    تفعيل حساب الشريك وحركات رأس المال (يبدأ من 0 $ ويُحدد بالحركات الموثقة)
+                    فعّله فقط عند وجود شريك (إيقافه يخفي تبويب وأزرار الشريك دون حذف أي سجل تاريخي)
                   </span>
                 </div>
                 <input
                   type="checkbox"
-                  checked={formData.hasPartner ?? true}
+                  checked={Boolean(formData.hasPartner)}
                   onChange={(e) => setFormData({ ...formData, hasPartner: e.target.checked })}
                   className="w-4 h-4 rounded text-cyan-500 focus:ring-cyan-400"
                 />
               </div>
 
-              {(formData.hasPartner ?? true) && (
+              {Boolean(formData.hasPartner) && (
                 <div className="pt-1">
                   <div>
                     <label className="text-[11px] font-bold text-slate-600 dark:text-slate-400 block mb-0.5">
@@ -272,7 +314,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       value={formData.partnerName || ''}
                       onChange={(e) => setFormData({ ...formData, partnerName: e.target.value })}
                       className="glass-input w-full h-9 px-2.5 rounded-lg text-xs"
-                      placeholder="اسم الشريك..."
+                      placeholder="أدخل اسم الشريك..."
                     />
                     <p className="text-[10px] text-slate-400 mt-1">
                       يتم تسجيل حركات رأس المال (إيداع أو استرداد) من صفحة الشركاء وتُحسب بدقة بدون قيم ثابتة.
@@ -354,6 +396,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
           </div>
 
+          {/* License & Trial Card */}
+          {onOpenActivation && (
+            <div className="glass-subcard p-4 border border-cyan-500/30 rounded-2xl flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-cyan-500/15 text-cyan-400 border border-cyan-500/30 flex items-center justify-center shrink-0">
+                  {isLicensed ? <UserCheck className="w-5 h-5 text-emerald-400" /> : <KeyRound className="w-5 h-5" />}
+                </div>
+                <div>
+                  <h4 className="text-xs font-bold text-slate-900 dark:text-cyan-200">
+                    ترخيص تطبيق الصادق
+                  </h4>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {licenseBadgeText || (isLicensed ? 'نسخة مفعّلة بشكل دائم لهذا الجهاز' : 'الفترة التجريبية المجانية نشطة')}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenActivation();
+                }}
+                className="px-3 py-2 bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-400/40 text-cyan-200 text-xs font-bold rounded-xl transition cursor-pointer shrink-0"
+              >
+                {isLicensed ? 'تفاصيل الترخيص' : 'تفعيل النسخة'}
+              </button>
+            </div>
+          )}
+
           {/* Submit button */}
           <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800 flex justify-end">
             <button
@@ -371,7 +442,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       <BluetoothPrinterModal
         isOpen={isBtModalOpen}
         onClose={() => setIsBtModalOpen(false)}
-        centerName={formData.centerName}
+        centerName={(formData.centerName || '').trim() || 'الصادق'}
       />
     </>
   );

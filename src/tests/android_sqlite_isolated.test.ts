@@ -440,7 +440,7 @@ async function runAndroidIsolatedTests() {
   assert(backupJson.length > 100, 'Backup exported as valid non-empty JSON');
 
   const parsed = JSON.parse(backupJson);
-  assert(parsed.appName?.includes('مركز العطايا'), 'Backup verified authentic Al-Ataya center origin');
+  assert(parsed.appName?.includes('الصادق'), 'Backup verified authentic Al-Sadiq origin');
   assert(Array.isArray(parsed.products) && parsed.products.length > 0, 'Backup contains products');
   assert(Array.isArray(parsed.inventoryBatches) && parsed.inventoryBatches.length > 0, 'Backup contains inventoryBatches');
 

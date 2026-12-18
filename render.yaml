@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: alsadiq-license-server
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev --legacy-peer-deps
+    startCommand: npm run license-server
+    healthCheckPath: /api/licenses/health
+    envVars:
+      - key: LICENSE_ED25519_PRIVATE_KEY
+        sync: false
+      - key: ACTIVATOR_ADMIN_TOKEN
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: LICENSE_DATA_DIR
+        value: ./data
