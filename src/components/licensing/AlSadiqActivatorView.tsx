@@ -34,6 +34,7 @@ export const AlSadiqActivatorView: React.FC<{ onExit?: () => void }> = ({ onExit
   const [merchantName, setMerchantName] = useState('');
   const [plan, setPlan] = useState<'permanent' | 'commercial_lifetime'>('permanent');
   const [notes, setNotes] = useState('');
+  const [allowReissue, setAllowReissue] = useState(false);
 
   const [isIssuing, setIsIssuing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -54,7 +55,7 @@ export const AlSadiqActivatorView: React.FC<{ onExit?: () => void }> = ({ onExit
 
     const cleanBase = apiUrl.trim().replace(/\/+$/, '');
     if (!cleanBase) {
-      setErrorMsg('يرجى إدخال رابط خادم التوقيع الخارجي (Signer API URL) أو ضبط VITE_LICENSE_API_URL.');
+      setErrorMsg('يرجى إدخال رابط خادم التوقيع الخارجي (Cloudflare Worker URL) أو ضبط VITE_LICENSE_API_URL.');
       return;
     }
     if (!adminToken.trim()) {
@@ -80,10 +81,20 @@ export const AlSadiqActivatorView: React.FC<{ onExit?: () => void }> = ({ onExit
           merchantName: merchantName.trim(),
           plan,
           notes: notes.trim(),
+          allowReissue,
         }),
       });
 
       const data = await response.json().catch(() => ({}));
+      if (response.status === 409 && data?.existingCertificate) {
+        setErrorMsg(
+          data?.error ||
+            'يوجد ترخيص فعّال مسجّل مسبقاً لهذا الجهاز. تم عرض الشهادة الحالية أدناه لتجنب الإصدار المكرر.'
+        );
+        setIssuedCert(data.existingCertificate as LicenseCertificate);
+        return;
+      }
+
       if (!response.ok || !data?.certificate) {
         setErrorMsg(data?.error || `فشل إصدار الشهادة من الخادم (HTTP ${response.status}).`);
         return;
@@ -91,6 +102,7 @@ export const AlSadiqActivatorView: React.FC<{ onExit?: () => void }> = ({ onExit
 
       const cert: LicenseCertificate = data.certificate;
       setIssuedCert(cert);
+      setAllowReissue(false);
       setSessionHistory((prev) => [{ certificate: cert, createdAt: new Date().toISOString() }, ...prev]);
     } catch (err: any) {
       setErrorMsg(err?.message || 'تعذر الاتصال بخادم التوقيع الخارجي.');
@@ -153,7 +165,7 @@ export const AlSadiqActivatorView: React.FC<{ onExit?: () => void }> = ({ onExit
       '# 1) المفتاح العام (يوضع في إعدادات بناء التطبيق / GitHub):',
       `VITE_LICENSE_PUBLIC_KEY=${generatedKeys.publicKeyHex}`,
       '',
-      '# 2) الأسرار الخاصة بالخادم فقط (توضع في Render فقط):',
+      '# 2) الأسرار الخاصة بخادم Cloudflare Workers فقط (Cloudflare Secrets):',
       `LICENSE_ED25519_PRIVATE_KEY=${generatedKeys.privateKeyBase64}`,
       `ACTIVATOR_ADMIN_TOKEN=${generatedKeys.adminToken}`,
       '',
@@ -315,7 +327,7 @@ export const AlSadiqActivatorView: React.FC<{ onExit?: () => void }> = ({ onExit
               <div className="p-3 rounded-2xl bg-[#071020] border border-rose-500/30 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-bold text-rose-300" dir="ltr">
-                    LICENSE_ED25519_PRIVATE_KEY <span className="text-slate-400 font-normal">(سري — للخادم Render فقط!)</span>
+                    LICENSE_ED25519_PRIVATE_KEY <span className="text-slate-400 font-normal">(سري — في Cloudflare Secrets فقط!)</span>
                   </span>
                   <button
                     type="button"
@@ -459,6 +471,16 @@ export const AlSadiqActivatorView: React.FC<{ onExit?: () => void }> = ({ onExit
               />
             </div>
           </div>
+
+          <label className="flex items-center gap-2.5 text-xs text-slate-300 cursor-pointer select-none pt-1">
+            <input
+              type="checkbox"
+              checked={allowReissue}
+              onChange={(e) => setAllowReissue(e.target.checked)}
+              className="w-4 h-4 rounded border-cyan-500/40 bg-[#0B1528] text-cyan-500 focus:ring-cyan-400"
+            />
+            <span>السماح بإعادة إصدار شهادة بديلة إذا كان هذا الجهاز مرخّصاً مسبقاً</span>
+          </label>
 
           {errorMsg && (
             <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-200 text-xs font-bold">
