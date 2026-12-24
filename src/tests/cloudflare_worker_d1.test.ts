@@ -4,14 +4,19 @@ import path from 'node:path';
 import initSqlJs, { type Database as SqlJsDatabase } from 'sql.js';
 import { LocalDatabase } from '../services/db';
 import { SqliteService } from '../services/sqlite';
-import { verifySignedCertificate } from '../services/ed25519';
-import { generateLocalEd25519Credentials } from '../services/ed25519Keygen';
+import { formatLicensePayload, verifySignedCertificate } from '../services/ed25519';
+import {
+  generateLocalEd25519Credentials,
+  generateLocalEd25519CredentialsWebCrypto,
+  verifyKeyPairCompatibility,
+} from '../services/ed25519Keygen';
 import {
   LicensingService,
   resetWebGuardForTests,
   setWebGuardIdentityForTests,
 } from '../services/licensing';
 import { createWorkerHandler } from '../../worker/index';
+import { signEd25519Base64 } from '../../worker/crypto';
 import type {
   D1Database,
   D1PreparedStatement,
@@ -395,7 +400,76 @@ async function runTests() {
   }
   const wranglerRaw = fs.readFileSync(path.resolve('wrangler.jsonc'), 'utf8');
   assert(!wranglerRaw.includes('BEGIN PRIVATE KEY') && !wranglerRaw.includes('alsadiq_adm_'), 'wrangler.jsonc contains zero secrets');
-  console.log('✓ [8/8] Worker Node-free check & zero-secret repo audit passed');
+
+  const keygenSrc = fs.readFileSync(path.resolve('src/services/ed25519Keygen.ts'), 'utf8');
+  for (const forbidden of ['fetch(', 'XMLHttpRequest', 'sendBeacon', 'localStorage', 'sessionStorage', 'console.log']) {
+    assert(!keygenSrc.includes(forbidden), `ed25519Keygen.ts must not contain ${forbidden}`);
+  }
+  console.log('✓ [8/9] Worker Node-free check & zero-secret / zero-leak audit passed');
+
+  // 9. Native Web Crypto API Ed25519 keygen -> PKCS8 Base64 + 64-char Hex -> Worker sign -> Client verify
+  const wcCreds = await generateLocalEd25519CredentialsWebCrypto();
+  assert.equal(wcCreds.engine, 'webcrypto', 'Uses native Web Crypto API Ed25519 generation');
+  assert.equal(wcCreds.selfVerified, true, 'Generated keypair passes real local self-verification');
+  assert.match(wcCreds.publicKeyHex, /^[0-9a-f]{64}$/, 'Public key is 64-char lowercase hex');
+  const pkcs8Decoded = Buffer.from(wcCreds.privateKeyBase64, 'base64');
+  assert.equal(pkcs8Decoded.length, 48, 'PKCS8 DER Ed25519 private key is 48 bytes');
+  assert.equal(
+    pkcs8Decoded.subarray(0, 16).toString('hex'),
+    '302e020100300506032b657004220420',
+    'PKCS8 header matches RFC 8410 Ed25519'
+  );
+  assert.equal(
+    wcCreds.privateKeyBase64.includes('\n'),
+    false,
+    'Private key is exported as clean single-line PKCS8 Base64'
+  );
+
+  // Real Worker signing using the exported PKCS8 Base64 private key
+  const testDeviceId = 'ASQ-2468-ACE0-1357-9BDF';
+  const testCertData = {
+    licenseId: 'LIC-20261224-ABCD1234',
+    deviceId: testDeviceId,
+    plan: 'permanent' as const,
+    issuedAt: '2026-12-24T14:00:00.000Z',
+    merchantName: 'اختبار حقيقي للتوافق',
+    notes: 'Web Crypto Ed25519',
+  };
+  const testSig = await signEd25519Base64(formatLicensePayload(testCertData), wcCreds.privateKeyBase64);
+  const realCert = { product: 'alsadiq' as const, version: 1 as const, ...testCertData, signature: testSig };
+
+  assert.equal(
+    verifySignedCertificate(realCert, testDeviceId, wcCreds.publicKeyHex).valid,
+    true,
+    'Client offline verifier accepts signature from Web Crypto generated PKCS8 key'
+  );
+  assert.equal(
+    verifySignedCertificate({ ...realCert, merchantName: 'تعديل مزور' }, testDeviceId, wcCreds.publicKeyHex).valid,
+    false,
+    'Client offline verifier rejects tampered payload'
+  );
+  assert.equal(
+    verifySignedCertificate(realCert, 'ASQ-0000-1111-2222-3333', wcCreds.publicKeyHex).valid,
+    false,
+    'Client offline verifier rejects wrong deviceId'
+  );
+  const otherWcCreds = await generateLocalEd25519CredentialsWebCrypto();
+  assert.equal(
+    verifySignedCertificate(realCert, testDeviceId, otherWcCreds.publicKeyHex).valid,
+    false,
+    'Client offline verifier rejects signature under a different public key'
+  );
+  assert.equal(
+    await verifyKeyPairCompatibility(wcCreds.privateKeyBase64, wcCreds.publicKeyHex),
+    true,
+    'verifyKeyPairCompatibility accepts matching keypair'
+  );
+  assert.equal(
+    await verifyKeyPairCompatibility(wcCreds.privateKeyBase64, otherWcCreds.publicKeyHex),
+    false,
+    'verifyKeyPairCompatibility rejects mismatched keypair'
+  );
+  console.log('✓ [9/9] Native Web Crypto Ed25519 keygen, PKCS8 export & Worker/Client real signing verified');
 
   console.log('\n============================================================');
   console.log('🏁 ALL CLOUDFLARE WORKER + D1 + ED25519 TESTS PASSED 100%! ✓');

@@ -14,8 +14,9 @@ import {
 } from 'lucide-react';
 import { LicenseCertificate } from '../../services/ed25519';
 import {
-  generateLocalEd25519Credentials,
-  type GeneratedEd25519Credentials,
+  generateLocalEd25519CredentialsWebCrypto,
+  verifyKeyPairCompatibility,
+  type GeneratedWebCryptoEd25519Credentials,
 } from '../../services/ed25519Keygen';
 import { getConfiguredLicenseApiUrl } from '../../services/licensing';
 
@@ -42,9 +43,11 @@ export const AlSadiqActivatorView: React.FC<{ onExit?: () => void }> = ({ onExit
   const [copiedJson, setCopiedJson] = useState(false);
   const [sessionHistory, setSessionHistory] = useState<IssuedRecord[]>([]);
 
-  // Local phone-only key generator state (strictly in RAM, never persisted or sent)
+  // Local admin-only key generator state (strictly in React RAM, never persisted or sent)
   const [isKeygenOpen, setIsKeygenOpen] = useState(false);
-  const [generatedKeys, setGeneratedKeys] = useState<GeneratedEd25519Credentials | null>(null);
+  const [isGeneratingKeys, setIsGeneratingKeys] = useState(false);
+  const [isVerifyingKeys, setIsVerifyingKeys] = useState(false);
+  const [generatedKeys, setGeneratedKeys] = useState<GeneratedWebCryptoEd25519Credentials | null>(null);
   const [revealPrivateKeys, setRevealPrivateKeys] = useState(false);
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
@@ -139,12 +142,33 @@ export const AlSadiqActivatorView: React.FC<{ onExit?: () => void }> = ({ onExit
     URL.revokeObjectURL(url);
   };
 
-  const handleGenerateKeys = () => {
+  const handleGenerateKeys = async () => {
     setErrorMsg(null);
-    const creds = generateLocalEd25519Credentials();
-    setGeneratedKeys(creds);
-    setRevealPrivateKeys(false);
-    setIsKeygenOpen(true);
+    setIsGeneratingKeys(true);
+    try {
+      const creds = await generateLocalEd25519CredentialsWebCrypto();
+      setGeneratedKeys(creds);
+      setRevealPrivateKeys(false);
+      setIsKeygenOpen(true);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'تعذر توليد مفاتيح Ed25519 محلياً في هذا المتصفح.');
+    } finally {
+      setIsGeneratingKeys(false);
+    }
+  };
+
+  const handleReVerifyKeys = async () => {
+    if (!generatedKeys) return;
+    setIsVerifyingKeys(true);
+    try {
+      const ok = await verifyKeyPairCompatibility(
+        generatedKeys.privateKeyBase64,
+        generatedKeys.publicKeyHex
+      );
+      setGeneratedKeys((prev) => (prev ? { ...prev, selfVerified: ok } : null));
+    } finally {
+      setIsVerifyingKeys(false);
+    }
   };
 
   const handleCopyKeyField = async (field: string, value: string) => {
@@ -251,10 +275,15 @@ export const AlSadiqActivatorView: React.FC<{ onExit?: () => void }> = ({ onExit
             <div className="flex items-center gap-2">
               <button
                 type="button"
+                disabled={isGeneratingKeys}
                 onClick={handleGenerateKeys}
-                className="btn-neon-primary px-4 py-2 rounded-xl text-xs font-black cursor-pointer"
+                className="btn-neon-primary px-4 py-2 rounded-xl text-xs font-black cursor-pointer disabled:opacity-60"
               >
-                {generatedKeys ? 'توليد مفاتيح جديدة' : 'توليد المفاتيح ورمز الإدارة الآن'}
+                {isGeneratingKeys
+                  ? 'جاري التوليد محلياً...'
+                  : generatedKeys
+                  ? 'توليد مفاتيح جديدة'
+                  : 'توليد المفاتيح ورمز الإدارة الآن'}
               </button>
               {generatedKeys && (
                 <button
@@ -270,6 +299,38 @@ export const AlSadiqActivatorView: React.FC<{ onExit?: () => void }> = ({ onExit
 
           {isKeygenOpen && generatedKeys && (
             <div className="space-y-3 pt-2 border-t border-slate-700/70">
+              {/* Local engine & cryptographic self-test status */}
+              <div
+                className={`p-3 rounded-2xl border text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+                  generatedKeys.selfVerified
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                    : 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+                }`}
+              >
+                <div className="space-y-0.5">
+                  <div className="font-bold">
+                    {generatedKeys.selfVerified
+                      ? 'تم الاختبار المحلي بنجاح: المفتاح العام يتحقق من توقيع المفتاح الخاص ✓'
+                      : 'تنبيه: فشل التحقق التلقائي من تطابق الزوج — أعد التوليد.'}
+                  </div>
+                  <div className="text-[10px] text-slate-300">
+                    محرك التوليد:{' '}
+                    {generatedKeys.engine === 'webcrypto'
+                      ? 'Web Crypto API الأصلي (crypto.subtle Ed25519)'
+                      : 'محرك RFC 8032 الاحتياطي مع Web Crypto العشوائي'}
+                    {' • '}لم يُرسل أي سر للإنترنت ولم يُخزّن محلياً.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isVerifyingKeys}
+                  onClick={handleReVerifyKeys}
+                  className="btn-glass-secondary px-2.5 py-1 rounded-lg text-[10px] font-bold cursor-pointer disabled:opacity-60"
+                >
+                  {isVerifyingKeys ? 'جاري الفحص...' : 'إعادة اختبار التطابق'}
+                </button>
+              </div>
+
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11px] font-bold text-amber-300">
                   احفظ هذه القيم الآن قبل إغلاق الصفحة؛ لن يتم تخزينها تلقائياً لحمايتك.
@@ -295,6 +356,7 @@ export const AlSadiqActivatorView: React.FC<{ onExit?: () => void }> = ({ onExit
                     type="button"
                     onClick={() => {
                       setGeneratedKeys(null);
+                      setRevealPrivateKeys(false);
                       setIsKeygenOpen(false);
                     }}
                     className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-200 text-[11px] font-bold cursor-pointer"
@@ -367,6 +429,22 @@ export const AlSadiqActivatorView: React.FC<{ onExit?: () => void }> = ({ onExit
                 </div>
                 <div dir="ltr" className="font-mono text-[11px] text-slate-200 break-all select-all">
                   {revealPrivateKeys ? generatedKeys.adminToken : '••••••••••••••••••••••••••••••••••••••••••••••••'}
+                </div>
+              </div>
+
+              <div className="p-3 rounded-2xl bg-slate-900/70 border border-slate-700/70 text-[11px] text-slate-300 leading-relaxed space-y-1">
+                <div className="font-bold text-slate-100">أين تضع كل قيمة بعد النسخ؟</div>
+                <div>
+                  • <code dir="ltr" className="text-cyan-300">VITE_LICENSE_PUBLIC_KEY</code> (Hex 64 خانة) → يُوضع في إعدادات بناء التطبيق (GitHub / بيئة البناء) فقط.
+                </div>
+                <div>
+                  • <code dir="ltr" className="text-rose-300">LICENSE_ED25519_PRIVATE_KEY</code> (PKCS8 Base64) → يُوضع كـ <strong>Secret</strong> داخل لوحة Cloudflare Worker فقط (ممنوع وضعه في GitHub أو التطبيق).
+                </div>
+                <div>
+                  • <code dir="ltr" className="text-amber-300">ACTIVATOR_ADMIN_TOKEN</code> → يُوضع كـ <strong>Secret</strong> داخل Cloudflare Worker وتدخله يدوياً هنا عند إصدار ترخيص.
+                </div>
+                <div className="text-amber-200/90 pt-0.5">
+                  تنبيه: إذا حمّلت ملف .txt، احذفه من هاتفك وامسح الحافظة بعد لصق القيم في أماكنها.
                 </div>
               </div>
             </div>
