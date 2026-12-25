@@ -11,8 +11,17 @@ import {
   EyeOff,
   AlertCircle,
   MessageCircle,
+  Activity,
+  CheckCircle2,
+  XCircle,
+  Loader2,
 } from 'lucide-react';
-import { LicenseCertificate } from '../../services/ed25519';
+import {
+  LicenseCertificate,
+  decodeKeyOrSigBytes,
+  getConfiguredPublicKeyHex,
+  verifyEd25519Signature,
+} from '../../services/ed25519';
 import {
   generateLocalEd25519CredentialsWebCrypto,
   verifyKeyPairCompatibility,
@@ -20,16 +29,55 @@ import {
 } from '../../services/ed25519Keygen';
 import { getConfiguredLicenseApiUrl } from '../../services/licensing';
 
+const DEFAULT_WORKER_API_URL = 'https://alsadiq-license-worker.abdallahkrata5-11.workers.dev';
+const SELFTEST_MESSAGE_PREFIX = 'ALSADIQ-SELFTEST-V1|';
+
 interface IssuedRecord {
   certificate: LicenseCertificate;
   createdAt: string;
 }
 
+interface SelfTestStep {
+  status: 'pass' | 'fail' | 'skipped';
+  label: string;
+  detail: string;
+}
+
+interface ServerSelfTestReport {
+  overallOk: boolean;
+  testedAt: string;
+  keySource: 'VITE_LICENSE_PUBLIC_KEY' | 'manual' | 'missing';
+  keyFingerprint?: string;
+  steps: {
+    connectivity: SelfTestStep;
+    signing: SelfTestStep;
+    verification: SelfTestStep;
+  };
+}
+
+function generateClientNonceHex(byteLength: number = 16): string {
+  const bytes = new Uint8Array(byteLength);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function maskPublicKey(hex: string): string {
+  const clean = hex.trim().toLowerCase();
+  if (clean.length < 16) return clean;
+  return `${clean.slice(0, 8)}…${clean.slice(-6)}`;
+}
+
 export const AlSadiqActivatorView: React.FC<{ onExit?: () => void }> = ({ onExit }) => {
   // SECURITY: Admin Bearer Token & API URL remain strictly in React memory state (never localStorage/sessionStorage).
-  const [apiUrl, setApiUrl] = useState<string>(() => getConfiguredLicenseApiUrl());
+  const envPublicKeyHex = getConfiguredPublicKeyHex();
+  const [apiUrl, setApiUrl] = useState<string>(
+    () => getConfiguredLicenseApiUrl() || DEFAULT_WORKER_API_URL
+  );
   const [adminToken, setAdminToken] = useState('');
   const [showToken, setShowToken] = useState(false);
+  const [manualPublicKeyHex, setManualPublicKeyHex] = useState('');
 
   const [deviceId, setDeviceId] = useState('');
   const [merchantName, setMerchantName] = useState('');
@@ -50,6 +98,334 @@ export const AlSadiqActivatorView: React.FC<{ onExit?: () => void }> = ({ onExit
   const [generatedKeys, setGeneratedKeys] = useState<GeneratedWebCryptoEd25519Credentials | null>(null);
   const [revealPrivateKeys, setRevealPrivateKeys] = useState(false);
   const [copiedField, setCopiedField] = useState<string | null>(null);
+
+  // Safe non-issuing Worker connectivity + Ed25519 sign/verify diagnostic state
+  const [isTestingServer, setIsTestingServer] = useState(false);
+  const [selfTestReport, setSelfTestReport] = useState<ServerSelfTestReport | null>(null);
+
+  const handleTestServerAndSignature = async () => {
+    setErrorMsg(null);
+    setSelfTestReport(null);
+
+    const cleanBase = apiUrl.trim().replace(/\/+$/, '');
+    if (!cleanBase) {
+      setErrorMsg('يرجى إدخال رابط خادم التوقيع (Cloudflare Worker URL).');
+      return;
+    }
+
+    const activePublicKeyHex = envPublicKeyHex || manualPublicKeyHex.trim().toLowerCase();
+    const keySource: ServerSelfTestReport['keySource'] = envPublicKeyHex
+      ? 'VITE_LICENSE_PUBLIC_KEY'
+      : manualPublicKeyHex.trim()
+      ? 'manual'
+      : 'missing';
+
+    setIsTestingServer(true);
+
+    const makeAbort = (ms: number) => {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), ms) : null;
+      return { signal: controller?.signal, clear: () => timer && clearTimeout(timer) };
+    };
+
+    try {
+      // Step 1: Health check (read-only)
+      let healthBody: any = null;
+      const healthReq = makeAbort(10000);
+      try {
+        const healthRes = await fetch(`${cleanBase}/api/licenses/health`, {
+          method: 'GET',
+          signal: healthReq.signal,
+        });
+        healthBody = await healthRes.json().catch(() => null);
+        if (!healthRes.ok || !healthBody?.ok) {
+          setSelfTestReport({
+            overallOk: false,
+            testedAt: new Date().toISOString(),
+            keySource,
+            keyFingerprint: activePublicKeyHex ? maskPublicKey(activePublicKeyHex) : undefined,
+            steps: {
+              connectivity: {
+                status: 'fail',
+                label: 'اتصال Worker وقاعدة D1',
+                detail: healthBody?.error || `فشل الفحص (HTTP ${healthRes.status}). تحقق من الرابط وCORS.`,
+              },
+              signing: {
+                status: 'skipped',
+                label: 'اختبار التوقيع عبر الخادم',
+                detail: 'تم الإيقاف لحين نجاح الاتصال بـ Worker.',
+              },
+              verification: {
+                status: 'skipped',
+                label: 'التحقق بالمفتاح العام',
+                detail: 'لم يتم التنفيذ.',
+              },
+            },
+          });
+          return;
+        }
+      } catch (err: any) {
+        setSelfTestReport({
+          overallOk: false,
+          testedAt: new Date().toISOString(),
+          keySource,
+          keyFingerprint: activePublicKeyHex ? maskPublicKey(activePublicKeyHex) : undefined,
+          steps: {
+            connectivity: {
+              status: 'fail',
+              label: 'اتصال Worker وقاعدة D1',
+              detail:
+                err?.name === 'AbortError'
+                  ? 'انتهت مهلة الاتصال بالخادم.'
+                  : 'تعذر الاتصال بالخادم. تحقق من الإنترنت وإعداد ALLOWED_ORIGINS في Cloudflare.',
+            },
+            signing: {
+              status: 'skipped',
+              label: 'اختبار التوقيع عبر الخادم',
+              detail: 'تم الإيقاف لحين نجاح الاتصال.',
+            },
+            verification: {
+              status: 'skipped',
+              label: 'التحقق بالمفتاح العام',
+              detail: 'لم يتم التنفيذ.',
+            },
+          },
+        });
+        return;
+      } finally {
+        healthReq.clear();
+      }
+
+      const connectivityStep: SelfTestStep = {
+        status:
+          healthBody.privateKeyConfigured && healthBody.adminTokenConfigured ? 'pass' : 'fail',
+        label: 'اتصال Worker وقاعدة D1',
+        detail: `متصل (${healthBody.storage || 'D1'}) • المفتاح الخاص: ${
+          healthBody.privateKeyConfigured ? 'مهيأ ✓' : 'مفقود ✕'
+        } • رمز الإدارة: ${healthBody.adminTokenConfigured ? 'مهيأ ✓' : 'مفقود ✕'}`,
+      };
+
+      if (!healthBody.privateKeyConfigured || !healthBody.adminTokenConfigured) {
+        setSelfTestReport({
+          overallOk: false,
+          testedAt: new Date().toISOString(),
+          keySource,
+          keyFingerprint: activePublicKeyHex ? maskPublicKey(activePublicKeyHex) : undefined,
+          steps: {
+            connectivity: connectivityStep,
+            signing: {
+              status: 'skipped',
+              label: 'اختبار التوقيع عبر الخادم',
+              detail: 'أضف الأسرار المفقودة في إعدادات Cloudflare Worker أولاً.',
+            },
+            verification: {
+              status: 'skipped',
+              label: 'التحقق بالمفتاح العام',
+              detail: 'لم يتم التنفيذ.',
+            },
+          },
+        });
+        return;
+      }
+
+      if (!adminToken.trim()) {
+        setSelfTestReport({
+          overallOk: false,
+          testedAt: new Date().toISOString(),
+          keySource,
+          keyFingerprint: activePublicKeyHex ? maskPublicKey(activePublicKeyHex) : undefined,
+          steps: {
+            connectivity: connectivityStep,
+            signing: {
+              status: 'skipped',
+              label: 'اختبار التوقيع عبر الخادم',
+              detail: 'أدخل رمز الإدارة السري (Admin Token) لتشغيل اختبار التوقيع.',
+            },
+            verification: {
+              status: 'skipped',
+              label: 'التحقق بالمفتاح العام',
+              detail: 'بانتظار اختبار التوقيع.',
+            },
+          },
+        });
+        return;
+      }
+
+      // Step 2: Safe non-issuing Ed25519 sign test (ZERO D1 writes, NO certificate created)
+      const clientNonce = generateClientNonceHex(16);
+      let signBody: any = null;
+      const signReq = makeAbort(10000);
+      try {
+        const signRes = await fetch(`${cleanBase}/api/licenses/test-sign`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken.trim()}`,
+          },
+          body: JSON.stringify({ nonce: clientNonce }),
+          signal: signReq.signal,
+        });
+        signBody = await signRes.json().catch(() => null);
+
+        const validResponseShape =
+          signRes.ok &&
+          signBody?.ok === true &&
+          signBody?.mode === 'selftest_no_license' &&
+          signBody?.dbWritten === false &&
+          !signBody?.certificate &&
+          typeof signBody?.message === 'string' &&
+          signBody.message.startsWith(SELFTEST_MESSAGE_PREFIX) &&
+          signBody.message.includes(clientNonce) &&
+          typeof signBody?.signature === 'string';
+
+        if (!validResponseShape) {
+          setSelfTestReport({
+            overallOk: false,
+            testedAt: new Date().toISOString(),
+            keySource,
+            keyFingerprint: activePublicKeyHex ? maskPublicKey(activePublicKeyHex) : undefined,
+            steps: {
+              connectivity: connectivityStep,
+              signing: {
+                status: 'fail',
+                label: 'اختبار التوقيع عبر الخادم',
+                detail:
+                  signBody?.error ||
+                  `فشل اختبار التوقيع (HTTP ${signRes.status}). تأكد من نشر آخر نسخة من Worker وصحة رمز الإدارة.`,
+              },
+              verification: {
+                status: 'skipped',
+                label: 'التحقق بالمفتاح العام',
+                detail: 'تم الإيقاف لعدم وجود توقيع اختبار صالح.',
+              },
+            },
+          });
+          return;
+        }
+      } catch (err: any) {
+        setSelfTestReport({
+          overallOk: false,
+          testedAt: new Date().toISOString(),
+          keySource,
+          keyFingerprint: activePublicKeyHex ? maskPublicKey(activePublicKeyHex) : undefined,
+          steps: {
+            connectivity: connectivityStep,
+            signing: {
+              status: 'fail',
+              label: 'اختبار التوقيع عبر الخادم',
+              detail:
+                err?.name === 'AbortError'
+                  ? 'انتهت مهلة طلب اختبار التوقيع.'
+                  : 'تعذر الوصول إلى POST /api/licenses/test-sign.',
+            },
+            verification: {
+              status: 'skipped',
+              label: 'التحقق بالمفتاح العام',
+              detail: 'لم يتم التنفيذ.',
+            },
+          },
+        });
+        return;
+      } finally {
+        signReq.clear();
+      }
+
+      const signingStep: SelfTestStep = {
+        status: 'pass',
+        label: 'اختبار التوقيع عبر الخادم',
+        detail: 'نجح التوقيع بـ Ed25519 على رسالة اختبار معزولة • لم يُنشأ ترخيص ولم تتم كتابة في D1 ✓',
+      };
+
+      // Step 3: Local Ed25519 signature verification against VITE_LICENSE_PUBLIC_KEY (plus tamper rejection)
+      if (!activePublicKeyHex) {
+        setSelfTestReport({
+          overallOk: false,
+          testedAt: signBody.testedAt || new Date().toISOString(),
+          keySource: 'missing',
+          steps: {
+            connectivity: connectivityStep,
+            signing: signingStep,
+            verification: {
+              status: 'fail',
+              label: 'التحقق بالمفتاح العام',
+              detail:
+                'المتغير VITE_LICENSE_PUBLIC_KEY غير مهيأ في هذه النسخة. أضفه في إعدادات بناء Pages أو أدخله مؤقتاً أدناه للاختبار.',
+            },
+          },
+        });
+        return;
+      }
+
+      const pubBytes = decodeKeyOrSigBytes(activePublicKeyHex, 32);
+      const sigBytes = decodeKeyOrSigBytes(signBody.signature, 64);
+      if (!pubBytes || !/^[0-9a-f]{64}$/i.test(activePublicKeyHex)) {
+        setSelfTestReport({
+          overallOk: false,
+          testedAt: signBody.testedAt || new Date().toISOString(),
+          keySource,
+          keyFingerprint: maskPublicKey(activePublicKeyHex),
+          steps: {
+            connectivity: connectivityStep,
+            signing: signingStep,
+            verification: {
+              status: 'fail',
+              label: 'التحقق بالمفتاح العام',
+              detail: 'صيغة المفتاح العام غير صالحة (المتوقع 64 خانة Hex).',
+            },
+          },
+        });
+        return;
+      }
+      if (!sigBytes) {
+        setSelfTestReport({
+          overallOk: false,
+          testedAt: signBody.testedAt || new Date().toISOString(),
+          keySource,
+          keyFingerprint: maskPublicKey(activePublicKeyHex),
+          steps: {
+            connectivity: connectivityStep,
+            signing: signingStep,
+            verification: {
+              status: 'fail',
+              label: 'التحقق بالمفتاح العام',
+              detail: 'صيغة التوقيع العائد من الخادم غير صالحة.',
+            },
+          },
+        });
+        return;
+      }
+
+      const enc = new TextEncoder();
+      const msgBytes = enc.encode(signBody.message);
+      const tamperedBytes = enc.encode(`${signBody.message}|TAMPERED`);
+      const sigValid = verifyEd25519Signature(msgBytes, sigBytes, pubBytes);
+      const tamperRejected = !verifyEd25519Signature(tamperedBytes, sigBytes, pubBytes);
+
+      const verificationOk = sigValid && tamperRejected;
+      const sourceLabel =
+        keySource === 'VITE_LICENSE_PUBLIC_KEY' ? 'VITE_LICENSE_PUBLIC_KEY' : 'المفتاح المُدخل مؤقتاً';
+
+      setSelfTestReport({
+        overallOk: verificationOk,
+        testedAt: signBody.testedAt || new Date().toISOString(),
+        keySource,
+        keyFingerprint: maskPublicKey(activePublicKeyHex),
+        steps: {
+          connectivity: connectivityStep,
+          signing: signingStep,
+          verification: {
+            status: verificationOk ? 'pass' : 'fail',
+            label: 'التحقق بالمفتاح العام',
+            detail: verificationOk
+              ? `التوقيع يطابق ${sourceLabel} (${maskPublicKey(activePublicKeyHex)}) وتم رفض الرسالة المعدّلة ✓`
+              : `عدم تطابق: التوقيع الصادر من Worker لا يطابق ${sourceLabel} (${maskPublicKey(activePublicKeyHex)}). تأكد أن المفتاح الخاص في Cloudflare يطابق العام.`,
+          },
+        },
+      });
+    } finally {
+      setIsTestingServer(false);
+    }
+  };
 
   const handleIssueCertificate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -466,7 +842,7 @@ export const AlSadiqActivatorView: React.FC<{ onExit?: () => void }> = ({ onExit
                 dir="ltr"
                 value={apiUrl}
                 onChange={(e) => setApiUrl(e.target.value)}
-                placeholder="https://license-api.yourdomain.com"
+                placeholder={DEFAULT_WORKER_API_URL}
                 className="w-full px-3.5 py-2.5 rounded-xl bg-[#0B1528] border border-cyan-500/25 text-xs text-white font-mono focus:outline-none focus:border-cyan-400"
               />
             </div>
@@ -495,6 +871,109 @@ export const AlSadiqActivatorView: React.FC<{ onExit?: () => void }> = ({ onExit
                 </button>
               </div>
             </div>
+          </div>
+
+          {/* Safe Connectivity & Ed25519 Sign/Verify Self-Test */}
+          <div className="p-3.5 rounded-2xl bg-[#071020] border border-cyan-500/20 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="space-y-0.5">
+                <div className="text-xs font-bold text-slate-100 flex items-center gap-1.5">
+                  <Activity className="w-4 h-4 text-cyan-400" />
+                  <span>فحص الخادم وتطابق مفاتيح التوقيع (اختبار آمن بدون ترخيص)</span>
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  مصدر المفتاح العام:{' '}
+                  {envPublicKeyHex ? (
+                    <span className="text-emerald-300 font-mono" dir="ltr">
+                      VITE_LICENSE_PUBLIC_KEY ({maskPublicKey(envPublicKeyHex)})
+                    </span>
+                  ) : (
+                    <span className="text-amber-300">
+                      VITE_LICENSE_PUBLIC_KEY غير مهيأ في هذه النسخة
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={isTestingServer}
+                onClick={handleTestServerAndSignature}
+                className="btn-glass-secondary px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60 border border-cyan-400/30 text-cyan-200"
+              >
+                {isTestingServer ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Activity className="w-3.5 h-3.5" />
+                )}
+                <span>{isTestingServer ? 'جاري الفحص...' : 'اختبار اتصال وتوقيع الخادم'}</span>
+              </button>
+            </div>
+
+            {!envPublicKeyHex && (
+              <div>
+                <label className="block text-[11px] text-slate-300 mb-1">
+                  مفتاح عام مؤقت للاختبار فقط (اختياري — يُستخدم فقط إذا لم يُضبط VITE_LICENSE_PUBLIC_KEY عند البناء)
+                </label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={manualPublicKeyHex}
+                  onChange={(e) => setManualPublicKeyHex(e.target.value)}
+                  placeholder="64 خانة Hex..."
+                  autoComplete="off"
+                  className="w-full px-3 py-2 rounded-xl bg-[#0B1528] border border-amber-500/30 text-[11px] text-white font-mono focus:outline-none focus:border-amber-400"
+                />
+              </div>
+            )}
+
+            {selfTestReport && (
+              <div
+                className={`p-3 rounded-xl border text-[11px] space-y-2 ${
+                  selfTestReport.overallOk
+                    ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-100'
+                    : 'bg-rose-500/10 border-rose-500/35 text-rose-100'
+                }`}
+              >
+                <div className="font-black flex items-center gap-1.5">
+                  {selfTestReport.overallOk ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  ) : (
+                    <XCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                  )}
+                  <span>
+                    {selfTestReport.overallOk
+                      ? 'نجح الاختبار الكامل: الاتصال والتوقيع والتحقق متطابقة 100% (دون إصدار أي ترخيص أو كتابة في D1).'
+                      : 'لم يكتمل الاختبار بنجاح — راجع التفاصيل أدناه.'}
+                  </span>
+                </div>
+                <div className="space-y-1.5 pr-1">
+                  {[
+                    selfTestReport.steps.connectivity,
+                    selfTestReport.steps.signing,
+                    selfTestReport.steps.verification,
+                  ].map((step) => (
+                    <div key={step.label} className="flex items-start gap-2 leading-relaxed">
+                      <span
+                        className={`mt-0.5 font-mono text-[10px] px-1.5 py-0.5 rounded shrink-0 ${
+                          step.status === 'pass'
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : step.status === 'fail'
+                            ? 'bg-rose-500/20 text-rose-300'
+                            : 'bg-slate-700/60 text-slate-300'
+                        }`}
+                      >
+                        {step.status === 'pass' ? 'نجح' : step.status === 'fail' ? 'فشل' : 'متخطى'}
+                      </span>
+                      <div>
+                        <span className="font-bold text-slate-100">{step.label}: </span>
+                        <span className="text-slate-200">{step.detail}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

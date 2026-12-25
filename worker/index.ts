@@ -25,23 +25,43 @@ export interface WorkerRuntimeOptions {
   nowProvider?: () => number;
 }
 
+const DEFAULT_ALLOWED_ORIGINS = ['https://alsadiq-activator.pages.dev'];
+const SELFTEST_NONCE_REGEX = /^[a-fA-F0-9]{16,64}$/;
+export const SELFTEST_MESSAGE_PREFIX = 'ALSADIQ-SELFTEST-V1';
+
+function normalizeOrigin(raw: string): string {
+  return raw.trim().replace(/\/+$/, '');
+}
+
+function generateServerNonceHex(byteLength: number = 16): string {
+  const bytes = new Uint8Array(byteLength);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
 function resolveAllowedOrigin(request: Request, configuredOrigins?: string): string | null {
   const origin = request.headers.get('origin');
   if (!origin) return null;
+  const normalizedIncoming = normalizeOrigin(origin);
 
-  const list = (configuredOrigins || '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const list = [
+    ...DEFAULT_ALLOWED_ORIGINS,
+    ...(configuredOrigins || '')
+      .split(',')
+      .map(normalizeOrigin)
+      .filter(Boolean),
+  ];
 
-  if (list.includes(origin)) {
-    return origin;
+  if (list.includes(normalizedIncoming)) {
+    return normalizedIncoming;
   }
 
   try {
-    const reqOrigin = new URL(request.url).origin;
-    if (origin === reqOrigin) {
-      return origin;
+    const reqOrigin = normalizeOrigin(new URL(request.url).origin);
+    if (normalizedIncoming === reqOrigin) {
+      return normalizedIncoming;
     }
   } catch {
     return null;
@@ -365,6 +385,88 @@ export function createWorkerHandler(options: WorkerRuntimeOptions = {}) {
           serverNow: nowMs,
           expired,
           daysRemaining,
+        },
+        corsHeaders
+      );
+    }
+
+    // 2b. Safe Admin Self-Test Signing Endpoint (NO license created, ZERO D1 writes on valid calls)
+    if (request.method === 'POST' && pathname === '/api/licenses/test-sign') {
+      const failBucketKey = `adm_fail:${ipHash}`;
+      if (await isRateLimitBlocked(env.DB, failBucketKey, nowMs)) {
+        return jsonResponse(
+          429,
+          { error: 'تم حظر المحاولات المتكررة مؤقتاً لحماية لوحة الإدارة.' },
+          corsHeaders
+        );
+      }
+
+      const expectedAdminToken = (env.ACTIVATOR_ADMIN_TOKEN || '').trim();
+      if (!expectedAdminToken) {
+        return jsonResponse(
+          503,
+          { error: 'خادم التوقيع غير مكتمل الإعداد (ACTIVATOR_ADMIN_TOKEN مفقود).' },
+          corsHeaders
+        );
+      }
+
+      const authHeader = request.headers.get('authorization') || '';
+      const providedToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      const tokenMatches = await timingSafeTokenMatches(providedToken, expectedAdminToken);
+      if (!tokenMatches) {
+        await checkAndIncrementRateLimit(
+          env.DB,
+          failBucketKey,
+          nowMs,
+          ADMIN_FAIL_WINDOW_MS,
+          ADMIN_FAIL_MAX_ATTEMPTS,
+          true
+        );
+        return jsonResponse(
+          401,
+          { error: 'رمز الإدارة (Admin Token) غير صحيح أو غير مصرح به.' },
+          corsHeaders
+        );
+      }
+
+      // Only accept a strict hex nonce for replay protection; ignore any payload/deviceId fields
+      // so this endpoint can NEVER be abused to sign a real ALSADIQ-LIC-V1 license certificate.
+      const body = await readJsonSafely(request);
+      if (!body) {
+        return jsonResponse(400, { error: 'بيانات الطلب غير صالحة.' }, corsHeaders);
+      }
+      const rawNonce = typeof body.nonce === 'string' ? body.nonce.trim().toLowerCase() : '';
+      const clientNonce = SELFTEST_NONCE_REGEX.test(rawNonce) ? rawNonce : '';
+      const serverNonce = generateServerNonceHex(16);
+      const testedAt = new Date(nowMs).toISOString();
+      const testMessage = [
+        SELFTEST_MESSAGE_PREFIX,
+        testedAt,
+        serverNonce,
+        ...(clientNonce ? [clientNonce] : []),
+      ].join('|');
+
+      let signature: string;
+      try {
+        signature = await signEd25519Base64(testMessage, env.LICENSE_ED25519_PRIVATE_KEY);
+      } catch (err: any) {
+        return jsonResponse(
+          503,
+          { error: err?.message || 'تعذر استخدام مفتاح التوقيع الخاص في الخادم.' },
+          corsHeaders
+        );
+      }
+
+      return jsonResponse(
+        200,
+        {
+          ok: true,
+          mode: 'selftest_no_license',
+          algorithm: 'Ed25519',
+          message: testMessage,
+          signature,
+          testedAt,
+          dbWritten: false,
         },
         corsHeaders
       );

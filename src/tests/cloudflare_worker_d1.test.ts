@@ -4,7 +4,12 @@ import path from 'node:path';
 import initSqlJs, { type Database as SqlJsDatabase } from 'sql.js';
 import { LocalDatabase } from '../services/db';
 import { SqliteService } from '../services/sqlite';
-import { formatLicensePayload, verifySignedCertificate } from '../services/ed25519';
+import {
+  decodeKeyOrSigBytes,
+  formatLicensePayload,
+  verifyEd25519Signature,
+  verifySignedCertificate,
+} from '../services/ed25519';
 import {
   generateLocalEd25519Credentials,
   generateLocalEd25519CredentialsWebCrypto,
@@ -469,7 +474,152 @@ async function runTests() {
     false,
     'verifyKeyPairCompatibility rejects mismatched keypair'
   );
-  console.log('✓ [9/9] Native Web Crypto Ed25519 keygen, PKCS8 export & Worker/Client real signing verified');
+  console.log('✓ [9/10] Native Web Crypto Ed25519 keygen, PKCS8 export & Worker/Client real signing verified');
+
+  // 10. Safe non-issuing POST /api/licenses/test-sign & CORS https://alsadiq-activator.pages.dev
+  const pagesOrigin = 'https://alsadiq-activator.pages.dev';
+  const pagesCorsEmptyEnv = await workerFetch(
+    new Request('https://alsadiq-license-worker.abdallahkrata5-11.workers.dev/api/licenses/test-sign', {
+      method: 'OPTIONS',
+      headers: { origin: pagesOrigin },
+    }),
+    { ...env, ALLOWED_ORIGINS: '' }
+  );
+  assert.equal(pagesCorsEmptyEnv.status, 204, 'Allows https://alsadiq-activator.pages.dev even if ALLOWED_ORIGINS unset');
+  assert.equal(pagesCorsEmptyEnv.headers.get('access-control-allow-origin'), pagesOrigin);
+
+  const pagesCorsSlash = await workerFetch(
+    new Request('https://alsadiq-license-worker.abdallahkrata5-11.workers.dev/api/licenses/health', {
+      method: 'GET',
+      headers: { origin: pagesOrigin },
+    }),
+    { ...env, ALLOWED_ORIGINS: 'https://alsadiq-activator.pages.dev/' }
+  );
+  assert.equal(pagesCorsSlash.status, 200);
+  assert.equal(pagesCorsSlash.headers.get('access-control-allow-origin'), pagesOrigin);
+
+  const testSignUnauth = await callWorker('POST', '/api/licenses/test-sign', {
+    origin: pagesOrigin,
+  }, { nonce: '0123456789abcdef0123456789abcdef' });
+  assert.equal(testSignUnauth.status, 401, 'test-sign rejects missing admin Bearer token');
+
+  // Snapshot ALL D1 table counts & wrap DB with a write spy before calling valid test-sign
+  const countTable = async (table: string) => {
+    const row = await d1Db.prepare(`SELECT COUNT(*) AS c FROM ${table}`).first<{ c: number }>();
+    return Number(row?.c ?? 0);
+  };
+  const tables = ['licenses', 'license_issuance_logs', 'device_trials', 'hardware_trial_anchors', 'rate_limit_buckets'];
+  const countsBefore = await Promise.all(tables.map(countTable));
+
+  let writeCalls = 0;
+  const spyDb: D1Database = {
+    prepare(query: string): D1PreparedStatement {
+      const inner = d1Db.prepare(query);
+      const wrapStmt = (stmt: D1PreparedStatement): D1PreparedStatement => ({
+        bind(...values: unknown[]) {
+          return wrapStmt(stmt.bind(...values));
+        },
+        first: (col?: string) => stmt.first(col),
+        all: () => stmt.all(),
+        async run() {
+          writeCalls += 1;
+          return await stmt.run();
+        },
+      });
+      return wrapStmt(inner);
+    },
+    async batch(statements: D1PreparedStatement[]) {
+      writeCalls += 1;
+      return await d1Db.batch(statements);
+    },
+  };
+
+  const clientNonce = 'aabbccddeeff00112233445566778899';
+  const spoofedPayload = formatLicensePayload({
+    licenseId: 'LIC-FAKE-0001',
+    deviceId: 'ASQ-9999-8888-7777-6666',
+    plan: 'commercial_lifetime',
+    issuedAt: '2026-12-24T16:00:00.000Z',
+    merchantName: 'محاولة تزوير',
+  });
+  const testSignRes = await workerFetch(
+    new Request('https://alsadiq-license-worker.abdallahkrata5-11.workers.dev/api/licenses/test-sign', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${creds.adminToken}`,
+        origin: pagesOrigin,
+        'cf-connecting-ip': '203.0.113.55',
+      },
+      body: JSON.stringify({
+        nonce: clientNonce,
+        payload: spoofedPayload,
+        deviceId: 'ASQ-9999-8888-7777-6666',
+        plan: 'commercial_lifetime',
+      }),
+    }),
+    { ...env, DB: spyDb }
+  );
+  assert.equal(testSignRes.status, 200);
+  assert.equal(testSignRes.headers.get('access-control-allow-origin'), pagesOrigin);
+  assert.equal(writeCalls, 0, 'Valid POST /api/licenses/test-sign executes ZERO D1 writes');
+
+  const testSignBody = await testSignRes.json() as any;
+  assert.equal(testSignBody.ok, true);
+  assert.equal(testSignBody.mode, 'selftest_no_license');
+  assert.equal(testSignBody.dbWritten, false);
+  assert.equal(testSignBody.certificate, undefined, 'Must never return a license certificate object');
+  assert.equal(testSignBody.message.startsWith('ALSADIQ-SELFTEST-V1|'), true);
+  assert.equal(testSignBody.message.includes(clientNonce), true, 'Includes client nonce for replay protection');
+  assert.equal(testSignBody.message.includes('ALSADIQ-LIC-V1'), false, 'Ignores spoofed license payload');
+  assert.equal(testSignBody.message.includes('ASQ-9999-8888-7777-6666'), false, 'Ignores spoofed deviceId');
+
+  const countsAfter = await Promise.all(tables.map(countTable));
+  assert.deepEqual(countsAfter, countsBefore, 'Zero rows modified across all D1 tables');
+
+  const sigBytes = decodeKeyOrSigBytes(testSignBody.signature, 64);
+  const pubBytes = decodeKeyOrSigBytes(creds.publicKeyHex, 32);
+  assert.ok(sigBytes && pubBytes);
+  const msgBytes = new TextEncoder().encode(testSignBody.message);
+  assert.equal(verifyEd25519Signature(msgBytes, sigBytes, pubBytes), true, 'Test signature verifies with matching public key');
+  assert.equal(
+    verifyEd25519Signature(new TextEncoder().encode(`${testSignBody.message}|TAMPERED`), sigBytes, pubBytes),
+    false,
+    'Tampered test message is rejected'
+  );
+  assert.equal(
+    verifyEd25519Signature(msgBytes, sigBytes, decodeKeyOrSigBytes(otherWcCreds.publicKeyHex, 32)!),
+    false,
+    'Wrong public key rejects test signature'
+  );
+
+  // Even if an attacker tries to wrap the test-sign signature into a certificate, verifySignedCertificate MUST reject it
+  const forgedCertCheck = verifySignedCertificate(
+    {
+      product: 'alsadiq',
+      version: 1,
+      licenseId: 'LIC-FAKE-0001',
+      deviceId: 'ASQ-9999-8888-7777-6666',
+      plan: 'commercial_lifetime',
+      issuedAt: '2026-12-24T16:00:00.000Z',
+      merchantName: 'محاولة تزوير',
+      signature: testSignBody.signature,
+    },
+    'ASQ-9999-8888-7777-6666',
+    creds.publicKeyHex
+  );
+  assert.equal(forgedCertCheck.valid, false, 'Test signature cannot be forged into a license certificate');
+
+  // Verify config files match required Worker URL and Pages origin
+  const wranglerCheck = JSON.parse(fs.readFileSync(path.resolve('wrangler.jsonc'), 'utf8'));
+  assert.equal(wranglerCheck.vars?.ALLOWED_ORIGINS, pagesOrigin);
+  const activatorSrc = fs.readFileSync(path.resolve('src/components/licensing/AlSadiqActivatorView.tsx'), 'utf8');
+  assert.ok(activatorSrc.includes('https://alsadiq-license-worker.abdallahkrata5-11.workers.dev'));
+  assert.ok(activatorSrc.includes('/api/licenses/health'));
+  assert.ok(activatorSrc.includes('/api/licenses/test-sign'));
+  assert.ok(activatorSrc.includes('getConfiguredPublicKeyHex'));
+  assert.ok(activatorSrc.includes('verifyEd25519Signature'));
+  console.log('✓ [10/10] Safe /api/licenses/test-sign (zero D1 writes), CORS origin & anti-forgery verified');
 
   console.log('\n============================================================');
   console.log('🏁 ALL CLOUDFLARE WORKER + D1 + ED25519 TESTS PASSED 100%! ✓');

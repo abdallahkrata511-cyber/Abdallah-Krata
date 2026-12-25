@@ -7,6 +7,9 @@
   "observability": {
     "enabled": true
   },
+  "vars": {
+    "ALLOWED_ORIGINS": "https://alsadiq-activator.pages.dev"
+  },
   "d1_databases": [
     {
       "binding": "DB",
